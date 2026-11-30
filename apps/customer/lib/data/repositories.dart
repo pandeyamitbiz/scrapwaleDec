@@ -129,7 +129,8 @@ class CustomerController extends Notifier<CustomerState> {
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     final profiles = (p.getStringList(_kProfiles) ?? [])
-        .map((e) => Profile.values.firstWhere((x) => x.name == e))
+        .map((e) => Profile.values.where((x) => x.name == e).firstOrNull)
+        .whereType<Profile>()
         .toSet();
     final active = Profile.values.firstWhere(
       (e) => e.name == p.getString(_kActive),
@@ -249,8 +250,12 @@ class AddressesController extends Notifier<List<Address>> {
     required Profile profile,
   }) {
     final first = of(profile).isEmpty;
+    // Next id after the highest existing one, so deleting an address never reuses an id.
+    final next = state
+        .map((e) => int.tryParse(e.id.substring(1)) ?? 0)
+        .fold(0, (m, n) => n > m ? n : m);
     final a = Address(
-      id: 'a${state.length + 1}',
+      id: 'a${next + 1}',
       label: label,
       line: line,
       area: area,

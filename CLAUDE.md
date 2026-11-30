@@ -1,4 +1,4 @@
-# Scrapwale (`com.ameetpandey.scrapwale`)
+# Scrapwale (customer `com.ameetpandey.thescrapwale`, vendor `com.ameetpandey.thescrapwalevendor`)
 
 Three-sided doorstep scrap marketplace (customer, vendor, admin). India, English/Hindi. Built in Claude Code (no Lovable).
 
