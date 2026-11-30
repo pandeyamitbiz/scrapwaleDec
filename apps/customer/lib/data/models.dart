@@ -184,10 +184,15 @@ class KycDraft {
     this.pan = '',
     this.gstDoc = false,
     this.panDoc = false,
+    this.gstPath = '',
+    this.panPath = '',
     this.addressId = '',
     this.confirmed = false,
   });
   final String biz, type, owner, gst, pan, addressId;
+
+  /// Local file paths of the captured documents (mock: not uploaded yet).
+  final String gstPath, panPath;
   final bool gstDoc, panDoc, confirmed;
   KycDraft copyWith({
     String? biz,
@@ -197,6 +202,8 @@ class KycDraft {
     String? pan,
     bool? gstDoc,
     bool? panDoc,
+    String? gstPath,
+    String? panPath,
     String? addressId,
     bool? confirmed,
   }) => KycDraft(
@@ -207,6 +214,8 @@ class KycDraft {
     pan: pan ?? this.pan,
     gstDoc: gstDoc ?? this.gstDoc,
     panDoc: panDoc ?? this.panDoc,
+    gstPath: gstPath ?? this.gstPath,
+    panPath: panPath ?? this.panPath,
     addressId: addressId ?? this.addressId,
     confirmed: confirmed ?? this.confirmed,
   );

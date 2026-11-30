@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -36,7 +38,6 @@ class _KycScreenState extends ConsumerState<KycScreen> {
   int _step = 1;
   final Set<String> _err = {};
   bool _submitting = false, _fail = false;
-  bool _up1 = false, _up2 = false;
   late final _biz = TextEditingController(text: ref.read(kycDraftProvider).biz);
   late final _owner = TextEditingController(
     text: ref.read(kycDraftProvider).owner,
@@ -133,15 +134,10 @@ class _KycScreenState extends ConsumerState<KycScreen> {
   }
 
   Future<void> _doc(int n) async {
-    if ((n == 1 && _up1) || (n == 2 && _up2)) return;
-    setState(() {
-      n == 1 ? _up1 = true : _up2 = true;
-      _err.remove('d$n');
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (!mounted) return;
-    _up((d) => n == 1 ? d.copyWith(gstDoc: true) : d.copyWith(panDoc: true));
-    setState(() => n == 1 ? _up1 = false : _up2 = false);
+    final path = await captureImage(context, ref);
+    if (path == null || !mounted) return;
+    _up((d) => n == 1 ? d.copyWith(gstDoc: true, gstPath: path) : d.copyWith(panDoc: true, panPath: path));
+    setState(() => _err.remove('d$n'));
   }
 
   Future<void> _newAddress() async {
@@ -192,10 +188,10 @@ class _KycScreenState extends ConsumerState<KycScreen> {
     ),
   );
 
-  Widget _docRow(int n, String file, String label) {
+  Widget _docRow(int n, String label) {
     final c = context.c;
     final done = n == 1 ? _d.gstDoc : _d.panDoc;
-    final up = n == 1 ? _up1 : _up2;
+    final path = n == 1 ? _d.gstPath : _d.panPath;
     final e = _err.contains('d$n');
     return Padding(
       padding: const EdgeInsets.only(top: Sp.s3),
@@ -211,10 +207,13 @@ class _KycScreenState extends ConsumerState<KycScreen> {
           children: [
             Row(
               children: [
-                IconTile(
-                  done ? LucideIcons.circleCheck : LucideIcons.clipboardList,
-                  size: 20,
-                ),
+                if (done && path.isNotEmpty)
+                  CaptureThumb(path: path, size: Sp.s12)
+                else
+                  IconTile(
+                    done ? LucideIcons.circleCheck : LucideIcons.clipboardList,
+                    size: 20,
+                  ),
                 const SizedBox(width: Sp.s3),
                 Expanded(
                   child: Column(
@@ -222,9 +221,7 @@ class _KycScreenState extends ConsumerState<KycScreen> {
                     children: [
                       Text(label, style: context.tt.labelMedium),
                       Text(
-                        done
-                            ? '$file.jpg · ${ref.t('kyAdded')}'
-                            : (up ? ref.t('kyUp') : 'JPG, PNG'),
+                        done ? ref.t('kyAdded') : 'JPG, PNG',
                         style: context.tt.bodySmall!.copyWith(
                           color: c.textMuted,
                         ),
@@ -235,8 +232,8 @@ class _KycScreenState extends ConsumerState<KycScreen> {
                 const SizedBox(width: Sp.s2),
                 SecondaryButton(
                   fit: true,
-                  label: ref.t(done ? 'kyRepl' : (up ? 'kyUp' : 'kyAdd')),
-                  onPressed: up ? null : () => _doc(n),
+                  label: ref.t(done ? 'kyRepl' : 'kyAdd'),
+                  onPressed: () => _doc(n),
                 ),
               ],
             ),
@@ -334,8 +331,8 @@ class _KycScreenState extends ConsumerState<KycScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _head(ref.t('ky3T'), ref.t('ky3B')),
-            _docRow(1, 'gst-certificate', ref.t('kyDoc1')),
-            _docRow(2, 'pan-card', ref.t('kyDoc2')),
+            _docRow(1, ref.t('kyDoc1')),
+            _docRow(2, ref.t('kyDoc2')),
           ],
         );
       case 4:
@@ -520,15 +517,14 @@ class KycStatusScreen extends ConsumerStatefulWidget {
   ConsumerState<KycStatusScreen> createState() => _KycStatusScreenState();
 }
 
-class _KycStatusScreenState extends ConsumerState<KycStatusScreen> {
-  bool _loading = true, _checking = false, _still = false;
+class _KycStatusScreenState extends ConsumerState<KycStatusScreen>
+    with LoadStateMixin {
+  bool _checking = false, _still = false;
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('kyc');
   }
 
   Future<void> _check() async {
@@ -549,7 +545,13 @@ class _KycStatusScreenState extends ConsumerState<KycStatusScreen> {
     final c = context.c;
     void home() => context.go('/home');
     final bar = BackBtn(onTap: home);
-    if (_loading) {
+    if (loadFailed) {
+      return FlowScaffold(
+        leading: bar,
+        body: ErrorState(titleKey: 'kyErrT', onRetry: retryLoad, pad: false),
+      );
+    }
+    if (loading) {
       return FlowScaffold(
         leading: bar,
         body: const Column(
@@ -650,7 +652,7 @@ class _KycStatusScreenState extends ConsumerState<KycStatusScreen> {
             onPressed: () {
               ref
                   .read(kycDraftProvider.notifier)
-                  .update((x) => x.copyWith(gstDoc: false, confirmed: false));
+                  .update((x) => x.copyWith(gstDoc: false, gstPath: '', confirmed: false));
               context.pushReplacement('/kyc');
             },
           ),

@@ -14,6 +14,7 @@ abstract class AuthRepository {
   Future<OtpCheck> verifyOtp(String phone, String code);
   Future<void> signInWithGoogle();
   Future<void> signOut();
+  Future<void> deleteAccount();
 }
 
 const _kSession = 'ts_cust_session';
@@ -69,6 +70,14 @@ class MockAuthRepository implements AuthRepository {
     for (final k in [_kSession, _kName, _kProfiles, _kActive, _kKyc]) {
       await p.remove(k);
     }
+  }
+
+  /// Backend later: DELETE account endpoint that hard-deletes personal data and anonymises
+  /// the order and payment records the law makes us keep.
+  @override
+  Future<void> deleteAccount() async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    await signOut();
   }
 }
 
@@ -197,6 +206,11 @@ class CustomerController extends Notifier<CustomerState> {
 
   Future<void> signOut() async {
     await ref.read(authRepoProvider).signOut();
+    state = const CustomerState(loaded: true);
+  }
+
+  Future<void> deleteAccount() async {
+    await ref.read(authRepoProvider).deleteAccount();
     state = const CustomerState(loaded: true);
   }
 

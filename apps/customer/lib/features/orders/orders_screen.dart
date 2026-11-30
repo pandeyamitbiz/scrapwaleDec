@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -24,16 +25,13 @@ class OrdersTab extends ConsumerStatefulWidget {
   ConsumerState<OrdersTab> createState() => _OrdersTabState();
 }
 
-class _OrdersTabState extends ConsumerState<OrdersTab> {
+class _OrdersTabState extends ConsumerState<OrdersTab> with LoadStateMixin {
   int _seg = 0;
-  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('orders', ms: 1200);
   }
 
   @override
@@ -84,7 +82,11 @@ class _OrdersTabState extends ConsumerState<OrdersTab> {
           ),
         ),
         Expanded(
-          child: _loading
+          child: loadFailed
+              ? SingleChildScrollView(
+                  child: ErrorState(titleKey: 'coErrT', onRetry: retryLoad),
+                )
+              : loading
               ? const Padding(
                   padding: EdgeInsets.all(Sp.s4),
                   child: Column(

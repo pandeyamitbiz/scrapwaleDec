@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -17,17 +18,14 @@ class RatesTab extends ConsumerStatefulWidget {
   ConsumerState<RatesTab> createState() => _RatesTabState();
 }
 
-class _RatesTabState extends ConsumerState<RatesTab> {
+class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
   String _q = '';
-  bool _loading = true;
   final _ctrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 700), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('rates', ms: 700);
   }
 
   @override
@@ -68,7 +66,22 @@ class _RatesTabState extends ConsumerState<RatesTab> {
           ),
         ),
         Expanded(
-          child: _loading
+          child: loadFailed
+              ? SingleChildScrollView(
+                  child: ErrorState(titleKey: 'rkErrT', onRetry: retryLoad),
+                )
+              : customerCity == 'none'
+              ? ListView(
+                  padding: const EdgeInsets.all(Sp.s4),
+                  children: [
+                    EmptyCard(
+                      icon: LucideIcons.mapPin,
+                      title: ref.t('rkCityT'),
+                      body: ref.t('rkCityB'),
+                    ),
+                  ],
+                )
+              : loading
               ? const Padding(
                   padding: EdgeInsets.all(Sp.s4),
                   child: Column(

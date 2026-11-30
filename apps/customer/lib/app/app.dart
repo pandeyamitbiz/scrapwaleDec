@@ -8,6 +8,7 @@ import '../core/theme/app_theme.dart';
 import '../data/models.dart';
 import '../features/orders/orders_screen.dart';
 import '../features/account/account_screen.dart';
+import '../features/account/account_extra_screens.dart';
 import '../features/account/offers_screens.dart';
 import '../features/orders/reschedule_screen.dart';
 import '../features/auth/auth_screens.dart';
@@ -76,6 +77,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         (s) => RescheduleScreen(orderId: s.pathParameters['id']!),
       ),
       r('/addresses', (_) => const AddressesScreen()),
+      r('/notifications', (_) => const NotificationsScreen()),
+      r('/help', (_) => const HelpScreen()),
+      r('/delete-account', (_) => const DeleteAccountScreen()),
+      r('/privacy', (_) => const LegalScreen(privacy: true)),
+      r('/terms', (_) => const LegalScreen(privacy: false)),
       GoRoute(
         path: '/add-address',
         pageBuilder: (_, s) => _page<Address>(s, const AddAddressScreen()),

@@ -5,10 +5,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
+import 'account_extra_screens.dart';
 import 'offers_screens.dart';
 
 /// `.row` with a 28 px tile, label + caption, trailing widget, bottom divider.
@@ -70,15 +72,11 @@ class AccountTab extends ConsumerStatefulWidget {
   ConsumerState<AccountTab> createState() => _AccountTabState();
 }
 
-class _AccountTabState extends ConsumerState<AccountTab> {
-  bool _loading = true;
-
+class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('account', ms: 1200);
   }
 
   Widget _profileRow(CustomerState cs, Profile p, String sub) {
@@ -119,7 +117,16 @@ class _AccountTabState extends ConsumerState<AccountTab> {
       alignment: Alignment.centerLeft,
       child: Text(ref.t('acT'), style: context.tt.labelLarge),
     );
-    if (_loading) {
+    if (loadFailed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          head,
+          ErrorState(titleKey: 'acErrT', onRetry: retryLoad),
+        ],
+      );
+    }
+    if (loading) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -321,13 +328,16 @@ class _AccountTabState extends ConsumerState<AccountTab> {
               _Row(
                 icon: LucideIcons.bell,
                 title: ref.t('acNotif'),
-                sub: ref.t('acNotifS'),
+                sub: ref.t('acSub', {
+                  'a': ref.watch(notifPrefsProvider).onCount,
+                  'b': 3,
+                }),
                 trailing: Icon(
                   LucideIcons.chevronRight,
                   size: 20,
                   color: c.text,
                 ),
-                onTap: () => showToast(context, ref.t('acNotif')),
+                onTap: () => context.push('/notifications'),
               ),
               _Row(
                 icon: LucideIcons.messageCircle,
@@ -338,7 +348,29 @@ class _AccountTabState extends ConsumerState<AccountTab> {
                   size: 20,
                   color: c.text,
                 ),
-                onTap: () => showToast(context, ref.t('acHelpToast')),
+                onTap: () => context.push('/help'),
+              ),
+              _Row(
+                icon: LucideIcons.shieldCheck,
+                title: ref.t('acPriv'),
+                sub: ref.t('acPrivS'),
+                trailing: Icon(
+                  LucideIcons.chevronRight,
+                  size: 20,
+                  color: c.text,
+                ),
+                onTap: () => context.push('/privacy'),
+              ),
+              _Row(
+                icon: LucideIcons.fileText,
+                title: ref.t('acTerms'),
+                sub: ref.t('acTermsS'),
+                trailing: Icon(
+                  LucideIcons.chevronRight,
+                  size: 20,
+                  color: c.text,
+                ),
+                onTap: () => context.push('/terms'),
                 divider: false,
               ),
               const SizedBox(height: Sp.s3),
@@ -349,6 +381,15 @@ class _AccountTabState extends ConsumerState<AccountTab> {
                   danger: true,
                   flush: true,
                   onPressed: () => _logoutSheet(context),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextBtn(
+                  label: ref.t('acDel'),
+                  danger: true,
+                  flush: true,
+                  onPressed: () => context.push('/delete-account'),
                 ),
               ),
             ],

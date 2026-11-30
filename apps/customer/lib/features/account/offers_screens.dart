@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -87,17 +89,15 @@ class OffersScreen extends ConsumerStatefulWidget {
   ConsumerState<OffersScreen> createState() => _OffersScreenState();
 }
 
-class _OffersScreenState extends ConsumerState<OffersScreen> {
-  bool _loading = true;
+class _OffersScreenState extends ConsumerState<OffersScreen>
+    with LoadStateMixin {
   String _cs = 'none'; // none | checking | bad | exp | dup
   final _code = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('coupons');
   }
 
   @override
@@ -219,6 +219,15 @@ class _OffersScreenState extends ConsumerState<OffersScreen> {
                         },
                       ),
                     ),
+                    SizedBox(
+                      height: Sp.s8,
+                      child: TextBtn(
+                        label: ref.t('cfShare'),
+                        compact: true,
+                        flush: true,
+                        onPressed: () => shareText(context, ref, ref.t('cfShareText', {'c': o.code!})),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -257,7 +266,13 @@ class _OffersScreenState extends ConsumerState<OffersScreen> {
   Widget build(BuildContext context) {
     final cs = ref.watch(customerProvider);
     final bar = _bar(ref, context, ref.t('cfT'));
-    if (_loading) {
+    if (loadFailed) {
+      return FlowScaffold(
+        leading: bar,
+        body: ErrorState(titleKey: 'cfErrT', onRetry: retryLoad, pad: false),
+      );
+    }
+    if (loading) {
       return FlowScaffold(
         leading: bar,
         body: const Column(
@@ -386,15 +401,12 @@ class RatingsReceivedScreen extends ConsumerStatefulWidget {
       _RatingsReceivedScreenState();
 }
 
-class _RatingsReceivedScreenState extends ConsumerState<RatingsReceivedScreen> {
-  bool _loading = true;
-
+class _RatingsReceivedScreenState extends ConsumerState<RatingsReceivedScreen>
+    with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('ratings');
   }
 
   @override
@@ -402,7 +414,13 @@ class _RatingsReceivedScreenState extends ConsumerState<RatingsReceivedScreen> {
     final c = context.c;
     final cs = ref.watch(customerProvider);
     final bar = _bar(ref, context, ref.t('rrT'));
-    if (_loading) {
+    if (loadFailed) {
+      return FlowScaffold(
+        leading: bar,
+        body: ErrorState(titleKey: 'rrErrT', onRetry: retryLoad, pad: false),
+      );
+    }
+    if (loading) {
       return FlowScaffold(
         leading: bar,
         body: const Column(

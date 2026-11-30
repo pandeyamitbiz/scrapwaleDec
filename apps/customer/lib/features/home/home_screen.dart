@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -97,15 +98,11 @@ class HomeTab extends ConsumerStatefulWidget {
   ConsumerState<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends ConsumerState<HomeTab> {
-  bool _loading = true;
-
+class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('home', ms: 1200);
   }
 
   Widget _kycMsg(CustomerState cs) {
@@ -184,7 +181,17 @@ class _HomeTabState extends ConsumerState<HomeTab> {
       ),
     );
 
-    if (_loading) {
+    if (loadFailed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          head,
+          ErrorState(titleKey: 'ehErrT', onRetry: retryLoad),
+        ],
+      );
+    }
+
+    if (loading) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

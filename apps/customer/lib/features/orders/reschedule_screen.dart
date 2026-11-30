@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/repositories.dart';
 import '../pickup/slots.dart';
@@ -17,17 +18,16 @@ class RescheduleScreen extends ConsumerStatefulWidget {
   ConsumerState<RescheduleScreen> createState() => _RescheduleScreenState();
 }
 
-class _RescheduleScreenState extends ConsumerState<RescheduleScreen> {
-  bool _loading = true, _saving = false, _fail = false;
+class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
+    with LoadStateMixin {
+  bool _saving = false, _fail = false;
   int _day = -1, _slot = -1;
   String _err = '';
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 800), () {
-      if (mounted) setState(() => _loading = false);
-    });
+    startLoad('reschedule', ms: 800);
   }
 
   Future<void> _go() async {
@@ -77,7 +77,13 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen> {
         Text(ref.t('rsT'), style: context.tt.labelLarge),
       ],
     );
-    if (_loading || o == null) {
+    if (loadFailed) {
+      return FlowScaffold(
+        leading: bar,
+        body: ErrorState(titleKey: 'rsErrT', onRetry: retryLoad, pad: false),
+      );
+    }
+    if (loading || o == null) {
       return FlowScaffold(
         leading: bar,
         body: const Column(

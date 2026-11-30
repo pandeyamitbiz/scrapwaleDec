@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -25,21 +26,21 @@ class SummaryScreen extends ConsumerStatefulWidget {
   ConsumerState<SummaryScreen> createState() => _SummaryScreenState();
 }
 
-class _SummaryScreenState extends ConsumerState<SummaryScreen> {
-  bool _loading = true;
-
+class _SummaryScreenState extends ConsumerState<SummaryScreen>
+    with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      final o = ref
-          .read(ordersProvider)
-          .where((e) => e.id == widget.orderId)
-          .firstOrNull;
-      if (widget.prompt && o != null && o.rating == null) _promptSheet(o);
-    });
+    startLoad(
+      'summary',
+      onLoaded: () {
+        final o = ref
+            .read(ordersProvider)
+            .where((e) => e.id == widget.orderId)
+            .firstOrNull;
+        if (widget.prompt && o != null && o.rating == null) _promptSheet(o);
+      },
+    );
   }
 
   void _promptSheet(Order o) {
@@ -95,7 +96,13 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
         Text(ref.t('smT'), style: context.tt.labelLarge),
       ],
     );
-    if (_loading || o == null) {
+    if (loadFailed) {
+      return FlowScaffold(
+        leading: bar,
+        body: ErrorState(titleKey: 'smErrT', onRetry: retryLoad, pad: false),
+      );
+    }
+    if (loading || o == null) {
       return FlowScaffold(
         leading: bar,
         body: const Column(

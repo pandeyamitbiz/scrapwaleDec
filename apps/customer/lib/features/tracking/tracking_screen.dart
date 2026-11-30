@@ -6,12 +6,17 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
 import '../orders/orders_screen.dart';
+
+// TODO(backend): use the assigned vendor's real number from the order. Placeholder until then.
+const kVendorPhone = '+91 90000 00001';
 
 const _stepKeys = ['tkS1', 'tkS2', 'tkS3', 'tkS4', 'tkS5', 'tkS6'];
 
@@ -34,7 +39,7 @@ class TrackingScreen extends ConsumerStatefulWidget {
 }
 
 class _TrackingScreenState extends ConsumerState<TrackingScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, LoadStateMixin {
   late final AnimationController _drive = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 8),
@@ -46,6 +51,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
   @override
   void initState() {
     super.initState();
+    startLoad('tracking', ms: 600);
     _r1 = Timer(
       const Duration(seconds: 3),
       () => mounted ? setState(() => _radius = 5) : null,
@@ -344,6 +350,31 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       ],
     );
     if (o == null) return FlowScaffold(leading: bar, body: const SizedBox());
+    if (loadFailed) {
+      return FlowScaffold(
+        leading: bar,
+        body: ErrorState(
+          titleKey: 'tkErrT',
+          bodyKey: 'tkErrB',
+          onRetry: retryLoad,
+          pad: false,
+        ),
+      );
+    }
+    if (loading) {
+      return FlowScaffold(
+        leading: bar,
+        body: const Column(
+          children: [
+            Skeleton(height: Sp.s16 * 2),
+            SizedBox(height: Sp.s3),
+            Skeleton(height: Sp.s16),
+            SizedBox(height: Sp.s3),
+            Skeleton(height: Sp.s16 * 2),
+          ],
+        ),
+      );
+    }
 
     // Drive the van along the route while the vendor is en route.
     if (_last != o.status) {
@@ -371,8 +402,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
     );
     final callBtn = PrimaryButton(
       label: ref.t('tkCall'),
-      icon: LucideIcons.messageCircle,
-      onPressed: () => showToast(context, ref.t('tkCallToast')),
+      icon: LucideIcons.phone,
+      onPressed: () => callNumber(context, ref, kVendorPhone),
     );
     Widget noCancel() => Text(
       ref.t('tkNoCancel'),
