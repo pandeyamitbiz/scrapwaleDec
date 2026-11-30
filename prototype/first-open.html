@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scrapwale prototype: first-open flow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/design-tokens.css">
+<link rel="stylesheet" href="core.css">
+<link rel="stylesheet" href="vendor.css">
+</head>
+<body>
+<div class="stage">
+  <aside class="panel" aria-label="Review controls">
+    <h2>Customer app: first-open and Home</h2>
+    <p class="t-caption muted">Review only. Jump to any screen or state. Prototype code for OTP: 123456.</p>
+    <h3>Language</h3>
+    <div class="seg" id="seg-lang"></div>
+    <h3>Theme</h3>
+    <div class="seg" id="seg-theme"></div>
+    <div id="jumps"></div>
+  </aside>
+  <main class="phone" id="phone" aria-live="polite"></main>
+</div>
+<script src="core.js"></script>
+<script src="flow-base.js"></script>
+<script src="customer-home.js"></script>
+<script src="customer-rates.js"></script>
+<script src="customer-orders.js"></script>
+<script src="customer-account.js"></script>
+<script src="customer-link.js"></script>
+<script src="customer-pickup.js"></script>
+<script src="customer-track.js"></script>
+<script src="customer-rate.js"></script>
+<script src="customer-kyc.js"></script>
+<script src="customer-offers.js"></script>
+<script src="customer-resched.js"></script>
+<script>boot();</script>
+</body>
+</html>

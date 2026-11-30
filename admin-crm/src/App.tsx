@@ -1,0 +1,122 @@
+import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { useAuth } from './auth';
+import { repo } from './data/repo';
+import type { Permission } from './data/types';
+import { Login } from './pages/Login';
+import { DashboardPage } from './pages/Dashboard';
+import { OrderDetailPage, OrdersPage } from './pages/Orders';
+import { VendorDetailPage, VendorsPage } from './pages/Vendors';
+import { AuditPage, CustomersPage, DeletionsPage, LeadsPage, PaymentsPage } from './pages/Lists';
+import { FeePlansPage, PriceMatrixPage } from './pages/Pricing';
+import { CatalogPage, CitiesPage } from './pages/Catalog';
+import { ZonesPage } from './pages/Zones';
+import { RolesPage } from './pages/Roles';
+import { RatingsPage } from './pages/Ratings';
+import { TemplatesPage } from './pages/Templates';
+import { HealthPage, SettingsPage } from './pages/System';
+
+interface NavItem { to: string; label: string; perm: Permission; group: string; badge?: 'kyc' | 'disputes' | 'reports' }
+const NAV: NavItem[] = [
+  { to: '/orders', label: 'Orders', perm: 'orders.view', group: 'Operations', badge: 'disputes' },
+  { to: '/vendors', label: 'Vendors', perm: 'vendors.view', group: 'Operations', badge: 'kyc' },
+  { to: '/ratings', label: 'Ratings', perm: 'ratings.moderate', group: 'Operations', badge: 'reports' },
+  { to: '/customers', label: 'Customers', perm: 'customers.view', group: 'Operations' },
+  { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog' },
+  { to: '/zones', label: 'Zones', perm: 'pricing.edit', group: 'Catalog' },
+  { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
+  { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Catalog' },
+  { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
+  { to: '/payments', label: 'Payments', perm: 'payments.view', group: 'Money' },
+  { to: '/templates', label: 'Notification templates', perm: 'templates.edit', group: 'Inbox' },
+  { to: '/leads', label: 'Website leads', perm: 'leads.view', group: 'Inbox' },
+  { to: '/deletions', label: 'Deletion requests', perm: 'deletions.manage', group: 'Inbox' },
+  { to: '/health', label: 'System health', perm: 'health.view', group: 'System' },
+  { to: '/audit', label: 'Audit log', perm: 'audit.view', group: 'System' },
+  { to: '/roles', label: 'Roles', perm: 'roles.edit', group: 'System' },
+  { to: '/settings', label: 'Settings', perm: 'settings.edit', group: 'System' },
+];
+
+function Guard({ perm, children }: { perm?: Permission; children: ReactNode }) {
+  const { staff, can } = useAuth();
+  const loc = useLocation();
+  if (!staff) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
+  if (perm && !can(perm)) {
+    return <div className="banner err">Your role ({staff.role}) cannot open this page. Ask a Super Admin if you need access.</div>;
+  }
+  return <>{children}</>;
+}
+
+function Shell({ children }: { children: ReactNode }) {
+  const { staff, can, signOut } = useAuth();
+  const { data } = useQuery({ queryKey: ['dashboard'], queryFn: () => repo.dashboard(), enabled: can('orders.view') || can('vendors.view') });
+  const badge = (b?: NavItem['badge']) => (b === 'kyc' ? data?.kycPending : b === 'reports' ? data?.ratingReports : b === 'disputes' ? (data?.disputes ?? 0) + (data?.needsAdmin ?? 0) : 0);
+  let last = '';
+  return (
+    <div className="shell">
+      <aside className="side">
+        <div className="brand"><i /><span>Scrapwale Admin</span></div>
+        <nav aria-label="Main">
+          <NavLink to="/" end><span className="lbl">Dashboard</span></NavLink>
+          {NAV.filter((n) => can(n.perm)).map((n) => {
+            const head = n.group !== last ? <div className="group" key={n.group}>{n.group}</div> : null;
+            last = n.group;
+            const c = badge(n.badge);
+            return (
+              <span key={n.to}>{head}
+                <NavLink to={n.to}><span className="lbl">{n.label}</span>{c ? <span className="count" title="Needs attention">{c}</span> : null}</NavLink>
+              </span>
+            );
+          })}
+        </nav>
+      </aside>
+      <div className="main">
+        <header className="top">
+          <span className="muted small">admin.thescrapwale.com · mock data</span>
+          <span className="row small">{staff?.name} <span className="muted">({staff?.role})</span>
+            <button className="btn sm" onClick={signOut}>Sign out</button></span>
+        </header>
+        <main className="content">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export function App() {
+  const { staff } = useAuth();
+  return (
+    <Routes>
+      <Route path="/login" element={staff ? <Navigate to="/" replace /> : <Login />} />
+      <Route path="/*" element={
+        <Guard>
+          <Shell>
+            <Routes>
+              <Route index element={<DashboardPage />} />
+              <Route path="orders" element={<Guard perm="orders.view"><OrdersPage /></Guard>} />
+              <Route path="orders/:id" element={<Guard perm="orders.view"><OrderDetailPage /></Guard>} />
+              <Route path="ratings" element={<Guard perm="ratings.moderate"><RatingsPage /></Guard>} />
+              <Route path="vendors" element={<Guard perm="vendors.view"><VendorsPage /></Guard>} />
+              <Route path="vendors/:id" element={<Guard perm="vendors.view"><VendorDetailPage /></Guard>} />
+              <Route path="customers" element={<Guard perm="customers.view"><CustomersPage /></Guard>} />
+              <Route path="catalog" element={<Guard perm="catalog.edit"><CatalogPage /></Guard>} />
+              <Route path="cities" element={<Guard perm="catalog.edit"><CitiesPage /></Guard>} />
+              <Route path="templates" element={<Guard perm="templates.edit"><TemplatesPage /></Guard>} />
+              <Route path="roles" element={<Guard perm="roles.edit"><RolesPage /></Guard>} />
+              <Route path="zones" element={<Guard perm="pricing.edit"><ZonesPage /></Guard>} />
+              <Route path="prices" element={<Guard perm="pricing.edit"><PriceMatrixPage /></Guard>} />
+              <Route path="plans" element={<Guard perm="plans.edit"><FeePlansPage /></Guard>} />
+              <Route path="payments" element={<Guard perm="payments.view"><PaymentsPage /></Guard>} />
+              <Route path="leads" element={<Guard perm="leads.view"><LeadsPage /></Guard>} />
+              <Route path="deletions" element={<Guard perm="deletions.manage"><DeletionsPage /></Guard>} />
+              <Route path="health" element={<Guard perm="health.view"><HealthPage /></Guard>} />
+              <Route path="audit" element={<Guard perm="audit.view"><AuditPage /></Guard>} />
+              <Route path="settings" element={<Guard perm="settings.edit"><SettingsPage /></Guard>} />
+              <Route path="*" element={<div className="empty">This page does not exist.</div>} />
+            </Routes>
+          </Shell>
+        </Guard>
+      } />
+    </Routes>
+  );
+}

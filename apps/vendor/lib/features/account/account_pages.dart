@@ -1,0 +1,388 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/i18n/strings.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/widgets.dart';
+import '../../data/account_data.dart';
+import '../../data/models.dart';
+import '../../data/vendor_data.dart';
+import '../home/home_screen.dart';
+import '../trip/trip_screen.dart' show confirmSheet;
+
+/// Shared bottom sheet shell (5.6 Bottom sheet).
+Future<T?> showInfoSheet<T>(BuildContext context, Widget Function(BuildContext) builder) {
+  final c = context.c;
+  return showModalBottomSheet<T>(
+    context: context,
+    backgroundColor: c.surface,
+    showDragHandle: true,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Sp.s5))),
+    builder: builder,
+  );
+}
+
+Widget _heading(BuildContext context, String text, {double top = Sp.s6}) =>
+    Padding(padding: EdgeInsets.only(top: top, bottom: Sp.s3), child: Text(text, style: context.tt.labelMedium));
+
+Widget _errorBlock(WidgetRef ref, String titleKey, VoidCallback retry) => Column(children: [
+      MessageBanner(kind: MsgKind.error, title: ref.t(titleKey), body: ref.t('errB')),
+      const SizedBox(height: Sp.s4),
+      PrimaryButton(label: ref.t('retry'), onPressed: retry),
+    ]);
+
+// ============================================================== manage plan
+
+class ManagePlanScreen extends ConsumerStatefulWidget {
+  const ManagePlanScreen({super.key});
+  @override
+  ConsumerState<ManagePlanScreen> createState() => _ManagePlanState();
+}
+
+class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
+  String _plan = 'm';
+  bool _busy = false, _failed = false;
+
+  Future<void> _pay() async {
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final ok = await ref.read(billingRepoProvider).pay(_plan);
+      if (!mounted) return;
+      if (ok) {
+        HapticFeedback.mediumImpact();
+        ref.invalidate(accountProvider);
+        ref.invalidate(paymentsProvider);
+        showToast(context, ref.t('mpPaid'));
+      } else {
+        setState(() => _failed = true);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _invoice(PaymentRecord p) {
+    showInfoSheet<void>(
+      context,
+      (ctx) => Consumer(
+        builder: (ctx, ref, _) {
+          final lang = ref.watch(langProvider);
+          Widget line(String k, String v) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: Sp.s2),
+                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Text(ref.t(k), style: ctx.tt.bodyMedium!.copyWith(color: ctx.c.textMuted)),
+                  Text(v, style: ctx.tt.labelMedium),
+                ]),
+              );
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.s4, 0, Sp.s4, Sp.s4),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(ref.t('mpInv'), style: ctx.tt.titleMedium),
+              const SizedBox(height: Sp.s3),
+              line('mpInvNo', p.invoiceNo),
+              line('mpDate', fmtDate(lang, p.date)),
+              line('mpPlan', ref.t(p.planId == 'm' ? 'mo' : 'yr')),
+              line('mpAmt', rupees(p.amount)),
+              const SizedBox(height: Sp.s4),
+              PrimaryButton(
+                label: ref.t('mpCopy'),
+                icon: Icons.copy,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: p.invoiceNo));
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) showToast(context, ref.t('mpCopied'));
+                },
+              ),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final lang = ref.watch(langProvider);
+    final acct = ref.watch(accountProvider);
+    final pays = ref.watch(paymentsProvider);
+    final amt = plans.firstWhere((p) => p.id == _plan).amount;
+
+    final current = acct.when(
+      loading: () => const Skeleton(height: Sp.s16 * 2),
+      error: (_, _) => _errorBlock(ref, 'aErrT', () => ref.invalidate(accountProvider)),
+      data: (a) {
+        final (name, note) = switch (a.sub) {
+          SubStatus.trial => (ref.t('aPlanTrial'), ref.t('aPlanTrialR')),
+          SubStatus.active => (ref.t('aPlanM'), ref.t('aPlanR')),
+          _ => (ref.t('aPlanEnd'), ref.t('aPlanEndR')),
+        };
+        final ended = a.sub == SubStatus.expired || a.sub == SubStatus.grace;
+        return AppCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(ref.t('aPlanT'), style: context.tt.bodySmall),
+            const SizedBox(height: Sp.s1),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text(name, style: context.tt.titleMedium),
+              Flexible(child: Text(note, textAlign: TextAlign.end, style: context.tt.bodySmall!.copyWith(color: ended ? c.dangerText : c.textMuted))),
+            ]),
+          ]),
+        );
+      },
+    );
+
+    Widget history() => pays.when(
+          loading: () => const Column(children: [Skeleton(height: Sp.s12), SizedBox(height: Sp.s2), Skeleton(height: Sp.s12)]),
+          error: (_, _) => _errorBlock(ref, 'errT', () => ref.invalidate(paymentsProvider)),
+          data: (list) => list.isEmpty
+              ? Text(ref.t('mpNone'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted))
+              : Column(children: [
+                  for (final p in list)
+                    InkWell(
+                      onTap: () => _invoice(p),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: Sp.s12),
+                        padding: const EdgeInsets.symmetric(vertical: Sp.s3),
+                        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.border))),
+                        child: Row(children: [
+                          const IconTile(Icons.receipt_long_outlined, size: 16),
+                          const SizedBox(width: Sp.s3),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(ref.t(p.planId == 'm' ? 'mo' : 'yr'), style: context.tt.labelMedium),
+                              Text('${fmtDate(lang, p.date)} · ${p.invoiceNo}', style: context.tt.bodySmall),
+                            ]),
+                          ),
+                          Text(rupees(p.amount), style: context.tt.labelLarge),
+                          Icon(Icons.chevron_right, color: c.textMuted),
+                        ]),
+                      ),
+                    ),
+                ]),
+        );
+
+    return FlowScaffold(
+      leading: BackBtn(onTap: () => context.pop()),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(ref.t('mpT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.t('plB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+        const SizedBox(height: Sp.s4),
+        current,
+        _heading(context, ref.t('mpChoose')),
+        for (final p in plans) ...[
+          OptionTile(
+            selected: _plan == p.id,
+            onTap: () => setState(() => _plan = p.id),
+            title: ref.t(p.id == 'm' ? 'mo' : 'yr'),
+            subtitle: ref.t(p.id == 'm' ? 'moS' : 'yrS'),
+            trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(rupees(p.amount), style: context.tt.displayMedium),
+              if (p.id == 'y') Text(ref.t('save'), style: context.tt.bodySmall!.copyWith(color: c.success)),
+            ]),
+          ),
+          const SizedBox(height: Sp.s3),
+        ],
+        if (_failed) MessageBanner(kind: MsgKind.error, title: ref.t('payFT'), body: ref.t('payFB')) else MessageBanner(kind: MsgKind.info, body: ref.t('payInfo')),
+        _heading(context, ref.t('mpHist')),
+        history(),
+      ]),
+      footer: PrimaryButton(label: ref.t('pay', {'a': rupees(amt).substring(1)}), loading: _busy, onPressed: _pay),
+    );
+  }
+}
+
+// ============================================================ shop details
+
+class ShopDetailsScreen extends ConsumerWidget {
+  const ShopDetailsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(shopDetailsProvider);
+    return async.when(
+      data: (d) => _ShopForm(initial: d),
+      loading: () => FlowScaffold(
+        leading: BackBtn(onTap: () => context.pop()),
+        body: const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16)]),
+      ),
+      error: (_, _) => FlowScaffold(leading: BackBtn(onTap: () => context.pop()), body: _errorBlock(ref, 'errT', () => ref.invalidate(shopDetailsProvider))),
+    );
+  }
+}
+
+class _ShopForm extends ConsumerStatefulWidget {
+  const _ShopForm({required this.initial});
+  final ShopDetails initial;
+  @override
+  ConsumerState<_ShopForm> createState() => _ShopFormState();
+}
+
+class _ShopFormState extends ConsumerState<_ShopForm> {
+  late final _shop = TextEditingController(text: widget.initial.shop);
+  late final _owner = TextEditingController(text: widget.initial.owner);
+  late final _biz = TextEditingController(text: widget.initial.biz);
+  late final _gst = TextEditingController(text: widget.initial.gst);
+  late final _addr = TextEditingController(text: widget.initial.addr);
+  Map<String, String> _errs = {};
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    for (final c in [_shop, _owner, _biz, _gst, _addr]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  ShopDetails _cur() => widget.initial.copyWith(shop: _shop.text, owner: _owner.text, biz: _biz.text, gst: _gst.text.trim().toUpperCase(), addr: _addr.text);
+
+  bool get _dirty {
+    final a = _cur(), b = widget.initial;
+    return a.shop.trim() != b.shop || a.owner.trim() != b.owner || a.needsRecheck(b);
+  }
+
+  Serve get _serve => ref.read(profileProvider).serve;
+
+  Future<void> _save() async {
+    final cur = _cur();
+    final errs = cur.validate(_serve);
+    if (errs.isNotEmpty) {
+      setState(() => _errs = errs);
+      return;
+    }
+    if (!_dirty) {
+      context.pop();
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _errs = {};
+    });
+    try {
+      final recheck = await ref.read(shopRepoProvider).save(cur);
+      if (!mounted) return;
+      ref.invalidate(shopDetailsProvider);
+      ref.invalidate(accountProvider);
+      ref.read(homeProvider.notifier).setNames(cur.shop.trim(), cur.owner.trim());
+      showToast(context, ref.t(recheck ? 'sdRecheck' : 'sdSaved'));
+      context.pop();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showToast(context, ref.t('errT'));
+      }
+    }
+  }
+
+  Future<void> _leave() async {
+    final discard = await confirmSheet(context, title: ref.t('sdDiscT'), body: ref.t('sdDiscB'), keepLabel: ref.t('sdKeep'), actLabel: ref.t('sdDisc'), destructive: true);
+    if (discard == true && mounted) context.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final needsBiz = _serve != Serve.household;
+    final recheck = _cur().needsRecheck(widget.initial);
+    String? err(String k) => _errs[k] == null ? null : ref.t(_errs[k]!);
+
+    return PopScope(
+      canPop: !_dirty || _busy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: FlowScaffold(
+        leading: BackBtn(onTap: () => _dirty ? _leave() : context.pop()),
+        body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(ref.t('aShop'), style: context.tt.titleLarge),
+          const SizedBox(height: Sp.s2),
+          Text(ref.t('sdB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+          const SizedBox(height: Sp.s6),
+          LabeledField(label: ref.t('shop'), controller: _shop, error: err('shop'), onChanged: (_) => setState(() {})),
+          const SizedBox(height: Sp.s4),
+          LabeledField(label: ref.t('owner'), controller: _owner, error: err('owner'), onChanged: (_) => setState(() {})),
+          const SizedBox(height: Sp.s4),
+          Text(ref.t('contact'), style: context.tt.labelMedium),
+          const SizedBox(height: Sp.s1),
+          Container(
+            constraints: const BoxConstraints(minHeight: Sp.s12),
+            padding: const EdgeInsets.symmetric(horizontal: Sp.s4),
+            decoration: BoxDecoration(color: c.sunken, borderRadius: Rd.mdR, border: Border.all(color: c.border)),
+            child: Row(children: [
+              Expanded(child: Text('+91 ${widget.initial.phone}', style: context.tt.bodyLarge!.copyWith(color: c.textMuted))),
+              Icon(Icons.lock_outline, size: 16, color: c.textMuted),
+            ]),
+          ),
+          Row(children: [
+            Expanded(child: Text(ref.t('sdPhoneH'), style: context.tt.bodySmall)),
+            TextButton(onPressed: () => context.push('/help/new', extra: 'kyc'), child: Text(ref.t('sdAsk'), style: context.tt.labelMedium!.copyWith(color: c.info))),
+          ]),
+          if (needsBiz) ...[
+            const SizedBox(height: Sp.s2),
+            LabeledField(label: ref.t('biz'), controller: _biz, error: err('biz'), onChanged: (_) => setState(() {})),
+            const SizedBox(height: Sp.s4),
+            LabeledField(label: ref.t('gst'), controller: _gst, error: err('gst'), maxLength: 15, capitalize: true, onChanged: (_) => setState(() {})),
+          ],
+          const SizedBox(height: Sp.s4),
+          LabeledField(label: ref.t('loc'), controller: _addr, error: err('loc'), help: ref.t('sdAddrH'), minLines: 2, maxLines: 3, maxLength: 200, onChanged: (_) => setState(() {})),
+          if (recheck) ...[const SizedBox(height: Sp.s4), MessageBanner(kind: MsgKind.info, body: ref.t('sdRecheckB'))],
+        ]),
+        footer: PrimaryButton(label: ref.t('sdSave'), loading: _busy, onPressed: _save),
+      ),
+    );
+  }
+}
+
+// ============================================================ notifications
+
+class NotificationsScreen extends ConsumerWidget {
+  const NotificationsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    final p = ref.watch(notifProvider);
+    final ctl = ref.read(notifProvider.notifier);
+
+    Widget row(IconData icon, String title, String sub, bool on, ValueChanged<bool>? onChanged) => Container(
+          constraints: const BoxConstraints(minHeight: Sp.s12),
+          padding: const EdgeInsets.symmetric(vertical: Sp.s3),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.border))),
+          child: Row(children: [
+            IconTile(icon, size: 16),
+            const SizedBox(width: Sp.s3),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: context.tt.labelMedium),
+                Text(sub, style: context.tt.bodySmall),
+              ]),
+            ),
+            Semantics(label: title, toggled: on, child: Switch(value: on, onChanged: onChanged)),
+          ]),
+        );
+
+    return FlowScaffold(
+      leading: BackBtn(onTap: () => context.pop()),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(ref.t('nfT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.t('nfB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+        const SizedBox(height: Sp.s4),
+        row(Icons.notifications_active_outlined, ref.t('nfReq'), ref.t('nfReqS'), true, null),
+        row(Icons.chat_bubble_outline, ref.t('nfWa'), ref.t('nfWaS'), p.whatsapp, (v) => ctl.set('whatsapp', v)),
+        row(Icons.currency_rupee, ref.t('nfRates'), ref.t('nfRatesS'), p.rates, (v) => ctl.set('rates', v)),
+        row(Icons.event_repeat_outlined, ref.t('nfPlan'), ref.t('nfPlanS'), p.plan, (v) => ctl.set('plan', v)),
+        row(Icons.lightbulb_outline, ref.t('nfTips'), ref.t('nfTipsS'), p.tips, (v) => ctl.set('tips', v)),
+        const SizedBox(height: Sp.s4),
+        MessageBanner(kind: MsgKind.info, body: ref.t('nfPerm')),
+      ]),
+    );
+  }
+}

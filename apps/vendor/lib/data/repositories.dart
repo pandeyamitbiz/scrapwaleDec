@@ -1,0 +1,196 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'models.dart';
+
+/// Repository interfaces. Screens talk to these through providers, never to a backend directly.
+/// Today the Mock* classes below back them (no Supabase project exists yet).
+/// Swap the provider overrides for Supabase implementations in Phase 2/4 without touching UI.
+abstract class AuthRepository {
+  Future<bool> hasSession();
+  Future<void> sendOtp(String phone);
+  Future<OtpCheck> verifyOtp(String phone, String code);
+  Future<String?> currentPhone();
+  Future<void> signOut();
+}
+
+abstract class VendorRepository {
+  Future<KycStatus> kycStatus();
+  Future<void> submitKyc(ShopDraft draft);
+  Future<KycStatus> refreshKyc();
+
+  /// Whether the admin requires a vendor fee (platform_settings / vendor_fee_plans).
+  Future<bool> feeRequired();
+  Future<bool> pay(String planId);
+  Future<void> activate();
+  Future<bool> isActive();
+  Future<SubStatus> subscription();
+  Future<String> shopName();
+  Future<String> ownerName();
+
+  /// Shop name and owner can be edited without a new KYC review.
+  Future<void> updateProfile({required String shop, required String owner});
+
+  /// Account deletion request (BACKEND_SPEC section 6). Backend later: a deletion_requests row
+  /// plus the scheduled job that removes or anonymises the data.
+  Future<void> requestDeletion();
+}
+
+const _kSession = 'ts_vendor_session';
+const _kPhone = 'ts_vendor_phone';
+const _kKyc = 'ts_vendor_kyc';
+const _kShop = 'ts_vendor_shop';
+const _kOwner = 'ts_vendor_owner';
+const _kActive = 'ts_vendor_active';
+
+/// Prototype behaviour: the code is always 123456; three wrong tries locks the number.
+class MockAuthRepository implements AuthRepository {
+  int _tries = 3;
+  DateTime? _sentAt;
+
+  @override
+  Future<bool> hasSession() async => (await SharedPreferences.getInstance()).getBool(_kSession) ?? false;
+
+  @override
+  Future<String?> currentPhone() async => (await SharedPreferences.getInstance()).getString(_kPhone);
+
+  @override
+  Future<void> sendOtp(String phone) async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    _tries = 3;
+    _sentAt = DateTime.now();
+  }
+
+  @override
+  Future<OtpCheck> verifyOtp(String phone, String code) async {
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (_tries <= 0) return const OtpCheck(OtpResult.locked);
+    if (_sentAt == null || DateTime.now().difference(_sentAt!) > const Duration(minutes: 10)) {
+      return const OtpCheck(OtpResult.expired);
+    }
+    if (code == '123456') {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool(_kSession, true);
+      await p.setString(_kPhone, phone);
+      return const OtpCheck(OtpResult.ok);
+    }
+    _tries--;
+    return _tries <= 0 ? const OtpCheck(OtpResult.locked) : OtpCheck(OtpResult.wrong, triesLeft: _tries);
+  }
+
+  @override
+  Future<void> signOut() async {
+    final p = await SharedPreferences.getInstance();
+    for (final k in [_kSession, _kPhone, _kKyc, _kShop, _kOwner, _kActive]) {
+      await p.remove(k);
+    }
+  }
+}
+
+class MockVendorRepository implements VendorRepository {
+  int _checks = 0;
+
+  @override
+  Future<KycStatus> kycStatus() async {
+    final v = (await SharedPreferences.getInstance()).getString(_kKyc);
+    return KycStatus.values.firstWhere((e) => e.name == v, orElse: () => KycStatus.none);
+  }
+
+  Future<void> _setKyc(KycStatus s) async => (await SharedPreferences.getInstance()).setString(_kKyc, s.name);
+
+  @override
+  Future<void> submitKyc(ShopDraft d) async {
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kShop, d.shop);
+    await p.setString(_kOwner, d.owner);
+    _checks = 0;
+    await _setKyc(KycStatus.pending);
+  }
+
+  /// Mock: approves on the second check. Debug builds can force a result from the Pending screen.
+  @override
+  Future<KycStatus> refreshKyc() async {
+    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    final cur = await kycStatus();
+    if (cur != KycStatus.pending) return cur;
+    _checks++;
+    if (_checks >= 2) await _setKyc(KycStatus.approved);
+    return kycStatus();
+  }
+
+  Future<void> debugSet(KycStatus s) => _setKyc(s);
+
+  @override
+  Future<bool> feeRequired() async => true;
+
+  @override
+  Future<bool> pay(String planId) async {
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    return true;
+  }
+
+  @override
+  Future<void> activate() async => (await SharedPreferences.getInstance()).setBool(_kActive, true);
+
+  @override
+  Future<bool> isActive() async => (await SharedPreferences.getInstance()).getBool(_kActive) ?? false;
+
+  @override
+  Future<SubStatus> subscription() async => SubStatus.active;
+
+  @override
+  Future<String> shopName() async => (await SharedPreferences.getInstance()).getString(_kShop) ?? 'Sharma Scrap Traders';
+
+  @override
+  Future<String> ownerName() async => (await SharedPreferences.getInstance()).getString(_kOwner) ?? 'Rajesh Kumar';
+
+  @override
+  Future<void> updateProfile({required String shop, required String owner}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kShop, shop);
+    await p.setString(_kOwner, owner);
+  }
+
+  @override
+  Future<void> requestDeletion() async => Future<void>.delayed(const Duration(milliseconds: 900));
+}
+
+final authRepoProvider = Provider<AuthRepository>((_) => MockAuthRepository());
+final vendorRepoProvider = Provider<VendorRepository>((_) => MockVendorRepository());
+
+/// Onboarding draft shared across wizard screens.
+class DraftController extends Notifier<ShopDraft> {
+  @override
+  ShopDraft build() => const ShopDraft();
+  void update(ShopDraft Function(ShopDraft) f) => state = f(state);
+  void reset() => state = const ShopDraft();
+
+  /// Debug / returning-after-rejection helper: prefill what the vendor entered before.
+  void prefill() => state = const ShopDraft(
+        serve: Serve.both,
+        shop: 'Sharma Scrap Traders',
+        owner: 'Rajesh Kumar',
+        contact: '9876543210',
+        biz: 'Sharma Traders Pvt Ltd',
+        gst: '07ABCDE1234F1Z5',
+        addr: 'Sector 18, Noida, Uttar Pradesh 201301',
+        lat: 28.5708,
+        lng: 77.3262,
+        cats: {'paper', 'iron', 'plastic', 'imetal'},
+      );
+}
+
+final draftProvider = NotifierProvider<DraftController, ShopDraft>(DraftController.new);
+
+/// Phone number typed on the sign-in screen; carried to the OTP screen.
+class PhoneController extends Notifier<String> {
+  @override
+  String build() => '';
+  void set(String v) => state = v;
+}
+
+final phoneProvider = NotifierProvider<PhoneController, String>(PhoneController.new);

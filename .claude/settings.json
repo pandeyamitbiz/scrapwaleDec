@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./node_modules/**)",
+      "Read(./**/node_modules/**)",
+      "Read(./.dart_tool/**)",
+      "Read(./**/.dart_tool/**)",
+      "Read(./build/**)",
+      "Read(./**/build/**)",
+      "Read(./.next/**)",
+      "Read(./**/.next/**)",
+      "Read(./dist/**)",
+      "Read(./**/dist/**)",
+      "Read(./coverage/**)",
+      "Read(./**/package-lock.json)",
+      "Read(./**/pubspec.lock)",
+      "Read(./**/yarn.lock)",
+      "Read(./**/pnpm-lock.yaml)",
+      "Read(./**/*.min.js)",
+      "Read(./**/*.map)"
+    ]
+  }
+}

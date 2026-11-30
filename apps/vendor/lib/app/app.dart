@@ -1,0 +1,87 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../core/i18n/strings.dart';
+import '../core/theme/app_theme.dart';
+import '../features/account/account_pages.dart';
+import '../features/account/help_screens.dart';
+import '../features/auth/auth_screens.dart';
+import '../features/home/home_screen.dart';
+import '../features/kyc/kyc_screens.dart';
+import '../features/onboarding/onboarding_screens.dart';
+import '../features/splash/splash_screen.dart';
+import '../features/status/status_screens.dart';
+import '../features/trip/trip_screen.dart';
+
+CustomTransitionPage<void> _page(GoRouterState s, Widget child) => CustomTransitionPage<void>(
+      key: s.pageKey,
+      child: child,
+      transitionDuration: Motion.slow,
+      reverseTransitionDuration: Motion.base,
+      transitionsBuilder: (_, a, _, w) => FadeTransition(
+        opacity: CurvedAnimation(parent: a, curve: Motion.curve),
+        child: SlideTransition(
+          position: Tween(begin: const Offset(.04, 0), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Motion.curve)),
+          child: w,
+        ),
+      ),
+    );
+
+final routerProvider = Provider<GoRouter>((ref) {
+  GoRoute r(String path, Widget Function(GoRouterState) b) => GoRoute(path: path, pageBuilder: (_, s) => _page(s, b(s)));
+  return GoRouter(
+    initialLocation: '/splash',
+    routes: [
+      r('/splash', (_) => const SplashScreen()),
+      r('/onboarding', (_) => const OnboardingScreen()),
+      r('/language', (_) => const LanguageScreen()),
+      r('/login', (_) => const LoginScreen()),
+      r('/otp', (_) => const OtpScreen()),
+      r('/serve', (_) => const ServeScreen()),
+      r('/shop', (s) => ShopScreen(editing: s.extra == true)),
+      r('/map', (_) => const MapScreen()),
+      r('/categories', (s) => CategoriesScreen(editing: s.extra == true)),
+      r('/review', (_) => const ReviewScreen()),
+      r('/pending', (_) => const PendingScreen()),
+      r('/rejected', (_) => const RejectedScreen()),
+      r('/approved', (_) => const ApprovedScreen()),
+      r('/plan', (_) => const PlanScreen()),
+      r('/welcome', (_) => const WelcomeScreen()),
+      r('/home', (_) => const HomeShell()),
+      r('/trip', (s) => TripScreen(pickupId: s.extra as String? ?? 'o1')),
+      r('/plan-manage', (_) => const ManagePlanScreen()),
+      r('/shop-details', (_) => const ShopDetailsScreen()),
+      r('/notifications', (_) => const NotificationsScreen()),
+      r('/help', (_) => const HelpScreen()),
+      r('/help/new', (s) => NewRequestScreen(topic: s.extra as String?)),
+      r('/help/ticket', (s) => TicketScreen(id: s.extra! as String)),
+    ],
+  );
+});
+
+class VendorApp extends ConsumerWidget {
+  const VendorApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lang = ref.watch(langProvider);
+    final hindi = lang == 'hi';
+    return MaterialApp.router(
+      title: 'Vendor TS',
+      debugShowCheckedModeBanner: false,
+      routerConfig: ref.watch(routerProvider),
+      locale: Locale(lang),
+      supportedLocales: const [Locale('en'), Locale('hi')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      theme: buildTheme(dark: false, hindi: hindi),
+      darkTheme: buildTheme(dark: true, hindi: hindi),
+      themeMode: ThemeMode.system,
+    );
+  }
+}

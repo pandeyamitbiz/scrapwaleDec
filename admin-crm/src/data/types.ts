@@ -1,0 +1,117 @@
+export type OrderStatus =
+  | 'Scheduled' | 'Searching' | 'Assigned' | 'Enroute' | 'Arrived'
+  | 'Verifying' | 'Completed' | 'Cancelled' | 'NoVendorFound' | 'Disputed';
+
+export type Segment = 'Household' | 'Industry';
+export type KycStatus = 'Pending' | 'Approved' | 'Rejected';
+export type SubState = 'Trial' | 'Active' | 'Grace' | 'Expired' | 'Free';
+
+export interface OrderEvent { id: number; type: string; actor: string; at: string; note?: string }
+export interface OrderItem { category: string; subtype: string; estKg: number; actualKg?: number; ratePaise: number }
+export interface Order {
+  id: string; customer: string; customerId: string; phone: string; segment: Segment;
+  city: string; area: string; status: OrderStatus; vendorId?: string; vendor?: string;
+  createdAt: string; slot: string; estimatePaise: number; totalPaise?: number;
+  items: OrderItem[]; events: OrderEvent[]; disputeReason?: string;
+  /** Pickup pin and the price zone it was given. Rates above are a snapshot of this zone's price at booking. */
+  lat: number; lng: number; zoneId?: string; zoneName?: string; zoneWhy: string;
+  handledBy: 'Auto' | 'Admin'; priceQuotedAt: string; hubNote?: string;
+}
+/** A file the vendor uploaded for KYC. The file itself is private; the CRM asks for a short-lived link each time. */
+export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string }
+export type RatingStatus = 'Visible' | 'Comment hidden' | 'Removed';
+/**
+ * One rating left after a completed order. `Comment hidden` keeps the stars in the average and hides only the words.
+ * `Removed` drops both (fake or abusive ratings). Nothing is deleted, and every change is audited.
+ */
+export interface Rating {
+  id: string; orderId: string; direction: 'Customer to vendor' | 'Vendor to customer';
+  fromName: string; aboutName: string; vendorId: string; stars: number; comment: string; at: string;
+  status: RatingStatus; report?: { by: string; reason: string };
+  moderation?: { by: string; at: string; note: string };
+}
+export interface Vendor {
+  kycDocs: KycDoc[];
+  id: string; shop: string; owner: string; phone: string; city: string; gstin?: string;
+  kyc: KycStatus; kycReason?: string; online: boolean; sub: SubState; planName: string;
+  planEnds?: string; rating: number; completed: number; cancelRate: number;
+  categories: string[]; segments: Segment[]; radiusKm: number; joinedAt: string;
+  /** Hub (shop) location */ lat: number; lng: number;
+}
+export interface Customer {
+  id: string; name: string; phone: string; segment: Segment; city: string;
+  orders: number; kyc: KycStatus | 'NA'; joinedAt: string; status: 'Active' | 'Suspended';
+}
+export interface Subtype { id: string; name: string; active?: boolean }
+export interface Category { id: string; name: string; subtypes: Subtype[]; active?: boolean }
+export interface City { id: string; name: string; active: boolean }
+/** A circle inside a city: centre plus radius. Prices are set per zone. Lower priority number wins an exact tie. */
+export interface Zone { id: string; city: string; name: string; lat: number; lng: number; radiusKm: number; priority: number; active: boolean }
+export interface ZoneResolution {
+  zone?: Zone; why: string; inside: { zone: Zone; km: number }[]; holdMin: number;
+  hubs: { vendor: Vendor; km: number }[];
+}
+export type TemplateChannel = 'Push' | 'WhatsApp' | 'SMS';
+export interface NotificationTemplate {
+  id: string; event: string; audience: 'Customer' | 'Vendor'; channel: TemplateChannel;
+  variables: string[]; titleEn: string; bodyEn: string; titleHi: string; bodyHi: string;
+  active: boolean; updatedAt: string; updatedBy: string;
+}
+export interface Role { id: string; name: string; permissions: Permission[]; locked: boolean; members: number }
+/** key = `${subtypeId}|${zoneId}|${segment}`. Our price only; no fallback. Paise per kg. */
+export type PriceMatrix = Record<string, number>;
+export interface FeePlan {
+  id: string; name: string; kind: 'Subscription' | 'One-time'; period: 'Monthly' | 'Annual' | 'Once';
+  pricePaise: number; requirement: 'Free' | 'Compulsory' | 'Optional'; active: boolean;
+}
+export interface Payment {
+  id: string; vendor: string; plan: string; amountPaise: number; gstPaise: number;
+  status: 'Captured' | 'Failed' | 'Refunded'; invoice?: string; at: string; method: string;
+}
+export interface Lead { id: string; kind: 'Contact' | 'Vendor interest'; name: string; phone: string; city: string; message: string; at: string; status: 'New' | 'Contacted' | 'Closed' }
+export interface Deletion { id: string; who: string; phone: string; app: 'Customer' | 'Vendor' | 'Web'; requestedAt: string; verified: boolean; status: 'Requested' | 'In progress' | 'Done' }
+export interface AuditEntry { id: number; at: string; actor: string; action: string; target: string }
+export interface Health {
+  listenerAlive: boolean; queueDepth: number; deadJobs: number; failedPushes24h: number;
+  failedPayments24h: number; stuckOrders: { id: string; status: OrderStatus; minutes: number }[];
+  jobs: { type: string; queued: number; failed: number; dead: number }[];
+}
+export interface Dashboard {
+  today: { orders: number; completed: number; searching: number; noVendor: number };
+  kycPending: number; disputes: number; needsAdmin: number; ratingReports: number; onlineVendors: number; expiringSubs: number;
+  weekOrders: { day: string; orders: number; completed: number }[];
+  recent: Order[];
+}
+export type Settings = Record<string, string>;
+
+export interface ListParams {
+  q?: string; filters?: Record<string, string>; page: number; pageSize: number;
+  sort?: { key: string; dir: 'asc' | 'desc' };
+}
+export interface Page<T> { rows: T[]; total: number }
+
+export type Permission =
+  | 'orders.view' | 'orders.dispatch' | 'orders.disputes' | 'ratings.moderate'
+  | 'vendors.view' | 'vendors.kyc' | 'customers.view'
+  | 'catalog.edit' | 'pricing.edit' | 'templates.edit' | 'plans.edit' | 'payments.view' | 'payments.refund'
+  | 'leads.view' | 'deletions.manage' | 'audit.view' | 'health.view' | 'settings.edit' | 'roles.edit';
+
+export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label: string }[] }[] = [
+  { group: 'Orders', items: [
+    { key: 'orders.view', label: 'See orders' }, { key: 'orders.dispatch', label: 'Send to a vendor, cancel' },
+    { key: 'orders.disputes', label: 'Resolve reviews' }, { key: 'ratings.moderate', label: 'Hide or remove ratings' }] },
+  { group: 'People', items: [
+    { key: 'vendors.view', label: 'See vendors' }, { key: 'vendors.kyc', label: 'Decide KYC, suspend' },
+    { key: 'customers.view', label: 'See customers' }] },
+  { group: 'Catalog', items: [
+    { key: 'catalog.edit', label: 'Edit scrap catalog and cities' }, { key: 'pricing.edit', label: 'Edit prices' }] },
+  { group: 'Money', items: [
+    { key: 'plans.edit', label: 'Edit fee plans' }, { key: 'payments.view', label: 'See payments' },
+    { key: 'payments.refund', label: 'Refund payments' }] },
+  { group: 'Inbox and system', items: [
+    { key: 'leads.view', label: 'Website leads' }, { key: 'deletions.manage', label: 'Deletion requests' },
+    { key: 'templates.edit', label: 'Notification templates' }, { key: 'audit.view', label: 'Audit log' }, { key: 'health.view', label: 'System health' },
+    { key: 'settings.edit', label: 'Settings' }, { key: 'roles.edit', label: 'Roles and permissions' }] },
+];
+
+export interface Staff { email: string; name: string; role: string; permissions: Permission[] }

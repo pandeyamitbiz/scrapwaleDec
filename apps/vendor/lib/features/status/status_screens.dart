@@ -1,0 +1,278 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/i18n/strings.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/widgets.dart';
+import '../../data/models.dart';
+import '../../data/repositories.dart';
+
+class PendingScreen extends ConsumerStatefulWidget {
+  const PendingScreen({super.key});
+  @override
+  ConsumerState<PendingScreen> createState() => _PendingScreenState();
+}
+
+class _PendingScreenState extends ConsumerState<PendingScreen> {
+  bool _loading = false;
+
+  Future<void> _check() async {
+    setState(() => _loading = true);
+    try {
+      final s = await ref.read(vendorRepoProvider).refreshKyc();
+      if (!mounted) return;
+      switch (s) {
+        case KycStatus.approved:
+          context.go('/approved');
+        case KycStatus.rejected:
+          context.go('/rejected');
+        default:
+          showToast(context, ref.t('still'));
+      }
+    } catch (_) {
+      if (mounted) showToast(context, ref.t('errT'));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return FlowScaffold(
+      topPad: Sp.s10,
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const BigTile(icon: Icons.schedule, kind: 'wait'),
+        const SizedBox(height: Sp.s6),
+        Text(ref.t('pdT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.t('pdB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+        const SizedBox(height: Sp.s6),
+        for (final e in ['n1', 'n2', 'n3'].indexed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: Sp.s2),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(
+                width: Sp.s6,
+                height: Sp.s6,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: c.sunken, shape: BoxShape.circle),
+                child: Text('${e.$1 + 1}', style: context.tt.labelMedium),
+              ),
+              const SizedBox(width: Sp.s3),
+              Expanded(child: Text(ref.t(e.$2), style: context.tt.bodyMedium)),
+            ]),
+          ),
+        if (kDebugMode) ...[
+          const SizedBox(height: Sp.s8),
+          Text('DEBUG: simulate review result', style: context.tt.bodySmall),
+          Row(children: [
+            TextBtn(label: 'Approve', onPressed: () async {
+              await (ref.read(vendorRepoProvider) as MockVendorRepository).debugSet(KycStatus.approved);
+              if (context.mounted) context.go('/approved');
+            }),
+            TextBtn(label: 'Reject', onPressed: () async {
+              await (ref.read(vendorRepoProvider) as MockVendorRepository).debugSet(KycStatus.rejected);
+              if (context.mounted) context.go('/rejected');
+            }),
+          ]),
+        ],
+      ]),
+      footer: Column(mainAxisSize: MainAxisSize.min, children: [
+        PrimaryButton(label: ref.t('check'), loading: _loading, onPressed: _check),
+        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => showToast(context, ref.t('helpT'))),
+      ]),
+    );
+  }
+}
+
+class RejectedScreen extends ConsumerWidget {
+  const RejectedScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    final d = ref.watch(draftProvider);
+    // After an app restart the draft is empty: show the same reasons and prefill the form.
+    final biz = d.serve == null || d.needsBiz;
+    final reasons = ['r1', 'r2', if (biz) 'r3'];
+    return FlowScaffold(
+      topPad: Sp.s10,
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const BigTile(icon: Icons.warning_amber_rounded, kind: 'no'),
+        const SizedBox(height: Sp.s6),
+        Text(ref.t('rjT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.t('rjB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+        const SizedBox(height: Sp.s6),
+        for (final r in reasons) Padding(padding: const EdgeInsets.only(bottom: Sp.s2), child: MessageBanner(kind: MsgKind.error, body: ref.t(r))),
+      ]),
+      footer: Column(mainAxisSize: MainAxisSize.min, children: [
+        PrimaryButton(
+          label: ref.t('fixGo'),
+          onPressed: () {
+            final n = ref.read(draftProvider.notifier);
+            if (ref.read(draftProvider).serve == null) n.prefill();
+            n.update((s) => s.copyWith(fixes: {'loc', 'shop', if (s.needsBiz) 'gst'}));
+            context.go('/review');
+          },
+        ),
+        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => showToast(context, ref.t('helpT'))),
+      ]),
+    );
+  }
+}
+
+class ApprovedScreen extends ConsumerWidget {
+  const ApprovedScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    final feeAsync = ref.watch(_feeRequiredProvider);
+    final fee = feeAsync.value ?? true;
+    return FlowScaffold(
+      topPad: Sp.s10,
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const BigTile(icon: Icons.check_circle_outline, kind: 'ok'),
+        const SizedBox(height: Sp.s6),
+        Text(ref.t('apT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.t(fee ? 'apBf' : 'apBn'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+      ]),
+      footer: PrimaryButton(
+        label: ref.t(fee ? 'plans' : 'golive'),
+        onPressed: feeAsync.isLoading
+            ? null
+            : () async {
+                if (fee) {
+                  context.go('/plan');
+                } else {
+                  await ref.read(vendorRepoProvider).activate();
+                  if (context.mounted) context.go('/welcome');
+                }
+              },
+      ),
+    );
+  }
+}
+
+final _feeRequiredProvider = FutureProvider.autoDispose<bool>((ref) => ref.read(vendorRepoProvider).feeRequired());
+
+class PlanScreen extends ConsumerStatefulWidget {
+  const PlanScreen({super.key});
+  @override
+  ConsumerState<PlanScreen> createState() => _PlanScreenState();
+}
+
+class _PlanScreenState extends ConsumerState<PlanScreen> {
+  String _plan = 'm';
+  bool _loading = false, _failed = false;
+
+  String _inr(int n) => '₹${n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d\d)+\d$)'), (m) => '${m[1]},')}';
+
+  Future<void> _pay() async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final ok = await ref.read(vendorRepoProvider).pay(_plan);
+      if (!mounted) return;
+      if (ok) {
+        await ref.read(vendorRepoProvider).activate();
+        HapticFeedback.mediumImpact();
+        if (mounted) context.go('/welcome');
+      } else {
+        setState(() => _failed = true);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final amt = plans.firstWhere((p) => p.id == _plan).amount;
+    return FlowScaffold(
+      leading: BackBtn(onTap: () => context.go('/approved')),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(ref.t('plT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.t('plB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+        const SizedBox(height: Sp.s6),
+        for (final p in plans) ...[
+          OptionTile(
+            selected: _plan == p.id,
+            onTap: () => setState(() => _plan = p.id),
+            title: ref.t(p.id == 'm' ? 'mo' : 'yr'),
+            subtitle: ref.t(p.id == 'm' ? 'moS' : 'yrS'),
+            trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(_inr(p.amount), style: context.tt.displayMedium),
+              if (p.id == 'y') Text(ref.t('save'), style: context.tt.bodySmall!.copyWith(color: c.success)),
+            ]),
+          ),
+          const SizedBox(height: Sp.s3),
+        ],
+        const SizedBox(height: Sp.s1),
+        if (_failed) MessageBanner(kind: MsgKind.error, title: ref.t('payFT'), body: ref.t('payFB')) else MessageBanner(kind: MsgKind.info, body: ref.t('payInfo')),
+      ]),
+      footer: PrimaryButton(label: ref.t('pay', {'a': amt.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d\d)+\d$)'), (m) => '${m[1]},')}), loading: _loading, onPressed: _pay),
+    );
+  }
+}
+
+class WelcomeScreen extends ConsumerWidget {
+  const WelcomeScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    final shop = ref.watch(_shopNameProvider).value ?? '';
+    final owner = (ref.watch(_ownerNameProvider).value ?? '').split(' ').first;
+    return Scaffold(
+      backgroundColor: c.bg,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(Sp.s4),
+          child: ClipRRect(
+            borderRadius: Rd.lgR,
+            child: Container(
+              width: double.infinity,
+              color: c.heroBg,
+              child: Stack(children: [
+                Positioned(right: -64, top: -64, child: CircleAvatar(radius: 128, backgroundColor: c.heroDecoA.withValues(alpha: .55))),
+                Positioned(left: -16, bottom: 120, child: CircleAvatar(radius: 32, backgroundColor: c.heroDecoB.withValues(alpha: .45))),
+                Padding(
+                  padding: const EdgeInsets.all(Sp.s6),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('स्वागत है, $owner जी!', style: context.tt.titleLarge!.copyWith(color: Colors.white)),
+                    const SizedBox(height: Sp.s2),
+                    Text(ref.t('welS', {'s': shop}), style: context.tt.bodyMedium!.copyWith(color: Colors.white)),
+                    const SizedBox(height: Sp.s4),
+                    FilledButton(
+                      onPressed: () => context.go('/home'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF0A2C33),
+                        minimumSize: const Size(0, Sp.s10),
+                        shape: RoundedRectangleBorder(borderRadius: Rd.mdR),
+                      ),
+                      child: Text(ref.t('home'), style: context.tt.labelLarge!.copyWith(color: const Color(0xFF0A2C33))),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+final _shopNameProvider = FutureProvider.autoDispose<String>((ref) => ref.read(vendorRepoProvider).shopName());
+final _ownerNameProvider = FutureProvider.autoDispose<String>((ref) => ref.read(vendorRepoProvider).ownerName());

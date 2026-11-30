@@ -1,0 +1,106 @@
+enum Serve { household, industry, both }
+
+enum KycStatus { none, pending, rejected, approved }
+
+/// Subscription state, derived server-side from vendor_subscriptions dates
+/// (trial / active / grace / expired). The app only displays it.
+enum SubStatus { trial, active, grace, expired }
+
+enum OtpResult { ok, wrong, expired, locked }
+
+class OtpCheck {
+  const OtpCheck(this.result, {this.triesLeft = 0});
+  final OtpResult result;
+  final int triesLeft;
+}
+
+const householdCats = ['paper', 'card', 'plastic', 'iron', 'alu', 'copper', 'ewaste', 'glass', 'battery'];
+const industryCats = ['imetal', 'pack', 'parts', 'iplastic'];
+
+final _gstRe = RegExp(r'^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$');
+
+/// Everything the vendor enters during onboarding.
+class ShopDraft {
+  const ShopDraft({
+    this.serve,
+    this.shop = '',
+    this.owner = '',
+    this.contact = '',
+    this.biz = '',
+    this.gst = '',
+    this.addr = '',
+    this.lat = 0,
+    this.lng = 0,
+    this.cats = const {},
+    this.fixes = const {},
+  });
+
+  final Serve? serve;
+  final String shop, owner, contact, biz, gst, addr;
+  final double lat, lng;
+  final Set<String> cats;
+
+  /// Fields the reviewer flagged (loc, shop, gst, cats). Cleared once edited.
+  final Set<String> fixes;
+
+  bool get needsBiz => serve != null && serve != Serve.household;
+  bool get hasLocation => addr.isNotEmpty;
+
+  ShopDraft copyWith({
+    Serve? serve,
+    String? shop,
+    String? owner,
+    String? contact,
+    String? biz,
+    String? gst,
+    String? addr,
+    double? lat,
+    double? lng,
+    Set<String>? cats,
+    Set<String>? fixes,
+  }) =>
+      ShopDraft(
+        serve: serve ?? this.serve,
+        shop: shop ?? this.shop,
+        owner: owner ?? this.owner,
+        contact: contact ?? this.contact,
+        biz: biz ?? this.biz,
+        gst: gst ?? this.gst,
+        addr: addr ?? this.addr,
+        lat: lat ?? this.lat,
+        lng: lng ?? this.lng,
+        cats: cats ?? this.cats,
+        fixes: fixes ?? this.fixes,
+      );
+
+  /// Returns a map of field -> i18n error key. Empty means valid.
+  Map<String, String> validateShop() {
+    final e = <String, String>{};
+    if (shop.trim().isEmpty) e['shop'] = 'shopE';
+    if (owner.trim().isEmpty) e['owner'] = 'ownerE';
+    if (contact.length != 10) e['contact'] = 'pErr';
+    if (needsBiz) {
+      if (biz.trim().isEmpty) e['biz'] = 'bizE';
+      if (!_gstRe.hasMatch(gst)) e['gst'] = 'gstE';
+    }
+    if (!hasLocation) e['loc'] = 'locE';
+    return e;
+  }
+
+  Map<String, String> validateCats() => cats.isEmpty ? {'cats': 'catE'} : {};
+}
+
+class Plan {
+  const Plan(this.id, this.amount);
+  final String id; // m | y
+  final int amount;
+}
+
+const plans = [Plan('m', 499), Plan('y', 4999)];
+
+class PickupOffer {
+  const PickupOffer({required this.area, required this.distanceKm, required this.estimate, required this.items});
+  final String area, items;
+  final double distanceKm;
+  final int estimate;
+}

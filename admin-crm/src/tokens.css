@@ -1,0 +1,88 @@
+/* Scrapwale design tokens. Mirrors assets/design-tokens.json. Used by Landing and Admin CRM. */
+:root {
+  /* primitive */
+  --green-50:#EAF8EE; --green-100:#CFF0D8; --green-300:#7CD495; --green-400:#4BC36D; --green-500:#22B24C;
+  --green-600:#1A9640; --green-700:#15803D; --green-800:#116A33; --green-900:#0C4D26;
+  --teal-50:#E6F0F2; --teal-100:#C2D9DE; --teal-300:#6FA3AE; --teal-500:#2A6572; --teal-700:#164B56; --teal-800:#0F3D46; --teal-900:#0A2C33;
+  --blue-50:#EDF1FE; --blue-100:#D8E0FD; --blue-300:#9DB0F9; --blue-500:#4C6EF5; --blue-600:#4263EB; --blue-700:#3B5BDB; --blue-800:#324CBA;
+  --neutral-0:#FFFFFF; --neutral-50:#F7F9F9; --neutral-100:#EEF2F3; --neutral-200:#DCE3E5; --neutral-300:#C3CDD0;
+  --neutral-500:#6B7B80; --neutral-600:#55656A; --neutral-700:#3F4E53; --neutral-900:#14232A;
+  --red-50:#FEECEC; --red-300:#F59A9A; --red-600:#C92A2A; --red-700:#A61E1E; --red-900:#3A1E22;
+  --amber-50:#FFF4E0; --amber-300:#F6C26B; --amber-600:#B45309; --amber-700:#92400E; --amber-900:#3A3118;
+
+  --font-brand:'Poppins','Noto Sans Devanagari',system-ui,sans-serif;
+  --font-ui:'Inter','Noto Sans Devanagari',system-ui,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,monospace;
+
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px; --space-8:32px; --space-10:40px; --space-12:48px; --space-16:64px;
+  --radius-xs:4px; --radius-sm:8px; --radius-md:12px; --radius-lg:16px; --radius-full:9999px; --radius-crm:6px;
+  --shadow-none:none; --shadow-sheet:0 -4px 16px rgba(15,61,70,.12);
+  --shadow-sm:0 1px 2px rgba(15,61,70,.08); --shadow-md:0 4px 12px rgba(15,61,70,.10); --shadow-lg:0 12px 28px rgba(15,61,70,.14);
+  --motion-fast:120ms; --motion-base:200ms; --motion-slow:320ms; --ease:cubic-bezier(.2,0,0,1);
+
+  /* semantic (light) */
+  --color-brand:var(--green-500);
+  --color-primary:var(--green-700); --color-primary-hover:var(--green-800); --color-primary-subtle:var(--green-50); --color-on-primary:var(--neutral-0);
+  --color-secondary:var(--teal-800);
+  --color-accent:var(--blue-700); --color-accent-subtle:var(--blue-50);
+  --color-bg:var(--neutral-0); --color-bg-subtle:var(--neutral-50); --color-surface:var(--neutral-0);
+  --color-border:var(--neutral-200); --color-text:var(--neutral-900); --color-text-muted:var(--neutral-600);
+  --color-success:var(--green-700); --color-warning:var(--amber-700); --color-danger:var(--red-600); --color-info:var(--blue-700);
+  --color-border-strong:var(--neutral-500); --color-surface-sunken:var(--neutral-100);
+  --color-primary-pressed:var(--green-900); --color-focus-ring:var(--blue-700);
+  --color-disabled-bg:var(--neutral-100); --color-disabled-border:var(--neutral-300); --color-disabled-text:var(--neutral-500);
+  --color-success-subtle:var(--green-50); --color-warning-subtle:var(--amber-50);
+  --color-danger-pressed:var(--red-700); --color-danger-subtle:var(--red-50); --color-danger-text:var(--red-700); --color-info-subtle:var(--blue-50);
+  --hero-bg:var(--green-700); --hero-text:var(--neutral-0); --hero-deco-a:var(--green-500); --hero-deco-b:var(--green-300);
+  --hero-button-bg:var(--neutral-0); --hero-button-text:var(--teal-900); --scrim:rgba(10,44,51,.40);
+
+  /* app type scale (Customer, Vendor). Hindi: use the -hi line height */
+  --t-display:600 28px/36px var(--font-brand); --t-title-lg:600 22px/28px var(--font-brand); --t-title:600 18px/24px var(--font-brand);
+  --t-body-lg:400 16px/24px var(--font-brand); --t-label-lg:500 16px/24px var(--font-brand);
+  --t-body:400 14px/20px var(--font-brand); --t-label:500 14px/20px var(--font-brand); --t-caption:400 12px/16px var(--font-brand);
+
+  /* order status */
+  --status-searching:var(--amber-700); --status-assigned:var(--blue-700); --status-enroute:var(--blue-700);
+  --status-arrived:var(--teal-700); --status-verifying:var(--amber-700); --status-completed:var(--green-700);
+  --status-cancelled:var(--neutral-600); --status-no-vendor:var(--red-600);
+
+  /* density: comfortable (apps, landing) */
+  --text-body:16px; --text-small:14px; --text-caption:12px;
+  --control-height:48px; --row-height:56px; --gap:16px;
+
+  /* component */
+  --button-bg:var(--color-primary); --button-bg-hover:var(--color-primary-hover); --button-text:var(--color-on-primary); --button-radius:var(--radius-md);
+  --card-bg:var(--color-surface); --card-border:var(--color-border); --card-radius:var(--radius-lg);
+  --table-header-bg:var(--color-bg-subtle); --table-row-hover:var(--color-primary-subtle);
+}
+
+/* Admin CRM: add class="density-compact" on <html> */
+.density-compact {
+  --text-body:13px; --text-small:12px; --text-caption:11px;
+  --control-height:32px; --row-height:40px; --gap:16px;
+  --card-radius:var(--radius-crm); --button-radius:var(--radius-crm);
+  font-family:var(--font-ui);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-brand:var(--green-400); --color-primary:var(--green-500); --color-primary-hover:var(--green-400); --color-on-primary:var(--teal-900);
+    --color-bg:var(--teal-900); --color-bg-subtle:var(--teal-800); --color-surface:var(--teal-800);
+    --color-border:var(--teal-700); --color-text:var(--neutral-50); --color-text-muted:var(--teal-100); --color-accent:var(--blue-300);
+    --color-border-strong:var(--teal-300); --color-surface-sunken:var(--teal-700); --color-primary-pressed:var(--green-300); --color-focus-ring:var(--blue-300);
+    --color-disabled-bg:var(--teal-700); --color-disabled-border:var(--teal-700); --color-disabled-text:var(--teal-300);
+    --color-success:var(--green-400); --color-success-subtle:var(--teal-800); --color-warning:var(--amber-300); --color-warning-subtle:var(--amber-900);
+    --color-danger:var(--red-300); --color-danger-pressed:var(--red-300); --color-danger-text:var(--red-300); --color-danger-subtle:var(--red-900);
+    --color-info:var(--blue-300); --color-info-subtle:var(--teal-800); --hero-bg:var(--green-800); --color-primary-subtle:var(--teal-700);
+  }
+}
+:root[data-theme="dark"] {
+  --color-brand:var(--green-400); --color-primary:var(--green-500); --color-primary-hover:var(--green-400); --color-on-primary:var(--teal-900);
+  --color-bg:var(--teal-900); --color-bg-subtle:var(--teal-800); --color-surface:var(--teal-800);
+  --color-border:var(--teal-700); --color-text:var(--neutral-50); --color-text-muted:var(--teal-100); --color-accent:var(--blue-300);
+    --color-border-strong:var(--teal-300); --color-surface-sunken:var(--teal-700); --color-primary-pressed:var(--green-300); --color-focus-ring:var(--blue-300);
+    --color-disabled-bg:var(--teal-700); --color-disabled-border:var(--teal-700); --color-disabled-text:var(--teal-300);
+    --color-success:var(--green-400); --color-success-subtle:var(--teal-800); --color-warning:var(--amber-300); --color-warning-subtle:var(--amber-900);
+    --color-danger:var(--red-300); --color-danger-pressed:var(--red-300); --color-danger-text:var(--red-300); --color-danger-subtle:var(--red-900);
+    --color-info:var(--blue-300); --color-info-subtle:var(--teal-800); --hero-bg:var(--green-800); --color-primary-subtle:var(--teal-700);
+}
