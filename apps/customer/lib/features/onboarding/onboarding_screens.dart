@@ -131,8 +131,8 @@ class _Mock2 extends ConsumerWidget {
           ('n_iron', '28–31', '', true),
           ('n_plastic', '14–16', '+₹1', false),
         ])
-          SizedBox(
-            height: Sp.s12,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Sp.s12),
             child: Row(
               children: [
                 IconTile(LucideIcons.indianRupee, size: 16, box: 28),
