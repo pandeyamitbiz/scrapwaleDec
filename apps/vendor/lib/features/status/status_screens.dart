@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
@@ -83,7 +84,7 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
       ]),
       footer: Column(mainAxisSize: MainAxisSize.min, children: [
         PrimaryButton(label: ref.t('check'), loading: _loading, onPressed: _check),
-        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => showToast(context, ref.t('helpT'))),
+        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),
       ]),
     );
   }
@@ -119,7 +120,7 @@ class RejectedScreen extends ConsumerWidget {
             context.go('/review');
           },
         ),
-        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => showToast(context, ref.t('helpT'))),
+        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),
       ]),
     );
   }

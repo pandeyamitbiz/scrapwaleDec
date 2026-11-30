@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/account_data.dart';
@@ -110,8 +111,7 @@ class HelpScreen extends ConsumerWidget {
             const SizedBox(height: Sp.s1),
             Text(ref.t('hpTalkB'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
             const SizedBox(height: Sp.s3),
-            // Backend later: url_launcher to the WhatsApp number from platform_settings.
-            PrimaryButton(label: ref.t('help'), icon: Icons.chat_bubble_outline, onPressed: () => showToast(context, ref.t('helpT'))),
+            PrimaryButton(label: ref.t('help'), icon: Icons.chat_bubble_outline, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),
           ]),
         ),
         Padding(padding: const EdgeInsets.only(top: Sp.s6, bottom: Sp.s1), child: Text(ref.t('hpFaq'), style: context.tt.labelMedium)),

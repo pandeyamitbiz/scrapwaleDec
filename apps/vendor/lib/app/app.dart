@@ -7,6 +7,7 @@ import '../core/i18n/strings.dart';
 import '../core/theme/app_theme.dart';
 import '../features/account/account_pages.dart';
 import '../features/account/help_screens.dart';
+import '../features/account/legal_screens.dart';
 import '../features/auth/auth_screens.dart';
 import '../features/home/home_screen.dart';
 import '../features/kyc/kyc_screens.dart';
@@ -55,6 +56,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/shop-details', (_) => const ShopDetailsScreen()),
       r('/notifications', (_) => const NotificationsScreen()),
       r('/help', (_) => const HelpScreen()),
+      r('/privacy', (_) => const LegalScreen(privacy: true)),
+      r('/terms', (_) => const LegalScreen(privacy: false)),
       r('/help/new', (s) => NewRequestScreen(topic: s.extra as String?)),
       r('/help/ticket', (s) => TicketScreen(id: s.extra! as String)),
     ],

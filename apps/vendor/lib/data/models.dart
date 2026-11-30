@@ -29,6 +29,7 @@ class ShopDraft {
     this.biz = '',
     this.gst = '',
     this.addr = '',
+    this.shopPhoto = '',
     this.lat = 0,
     this.lng = 0,
     this.cats = const {},
@@ -37,6 +38,9 @@ class ShopDraft {
 
   final Serve? serve;
   final String shop, owner, contact, biz, gst, addr;
+
+  /// Optional local path of the shop-front photo (mock: not uploaded yet).
+  final String shopPhoto;
   final double lat, lng;
   final Set<String> cats;
 
@@ -54,6 +58,7 @@ class ShopDraft {
     String? biz,
     String? gst,
     String? addr,
+    String? shopPhoto,
     double? lat,
     double? lng,
     Set<String>? cats,
@@ -67,6 +72,7 @@ class ShopDraft {
         biz: biz ?? this.biz,
         gst: gst ?? this.gst,
         addr: addr ?? this.addr,
+        shopPhoto: shopPhoto ?? this.shopPhoto,
         lat: lat ?? this.lat,
         lng: lng ?? this.lng,
         cats: cats ?? this.cats,

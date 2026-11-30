@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
+import '../../data/vendor_data.dart';
 import '../account/account_screen.dart';
 import '../orders/orders_screen.dart';
 import '../rates/rates_screen.dart';
@@ -64,8 +66,25 @@ class HomeController extends Notifier<HomeState> {
     _cancel();
     final on = !state.online;
     HapticFeedback.mediumImpact();
-    state = state.copyWith(online: on, phase: HomePhase.idle);
-    if (on) _offerTimer = Timer(const Duration(seconds: 4), _newOffer);
+    // An accepted pickup stays on Home when the vendor goes offline: the job is still theirs.
+    final keep = state.phase == HomePhase.active;
+    state = state.copyWith(online: on, phase: keep ? HomePhase.active : HomePhase.idle);
+    if (on && !keep) _offerTimer = Timer(const Duration(seconds: 4), _newOffer);
+  }
+
+  /// Back from the trip screen: once the pickup has moved on (or was given back) the card is no longer "just accepted".
+  Future<void> afterTrip() async {
+    if (state.phase != HomePhase.active) return;
+    try {
+      final p = await ref.read(ordersRepoProvider).pickup('o1');
+      if (!ref.mounted) return;
+      if (p == null || p.status != PickupStatus.accepted) {
+        state = state.copyWith(phase: HomePhase.idle);
+        if (state.online) _offerTimer = Timer(const Duration(seconds: 12), _newOffer);
+      }
+    } catch (_) {
+      // Keep showing the card; Orders has the real state.
+    }
   }
 
   void _newOffer() {
@@ -118,10 +137,12 @@ class HomeScreen extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s2, 0),
           child: Row(children: [
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(ref.t('greet', {'n': h.owner.split(' ').first}), style: context.tt.labelLarge),
-                Text(h.shop, style: context.tt.bodySmall),
-              ]),
+              child: h.phase == HomePhase.loading
+                  ? const Padding(padding: EdgeInsets.only(right: Sp.s16), child: Skeleton(height: Sp.s8))
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(h.owner.isEmpty ? ref.t('tHome') : ref.t('greet', {'n': h.owner.split(' ').first}), style: context.tt.labelLarge),
+                      if (h.shop.isNotEmpty) Text(h.shop, style: context.tt.bodySmall),
+                    ]),
             ),
             IconButton(
               tooltip: ref.t('bell'),
@@ -353,8 +374,8 @@ class _ActiveCard extends ConsumerWidget {
         const SizedBox(height: Sp.s3),
         MessageBanner(kind: MsgKind.info, body: ref.t('aInfo')),
         const SizedBox(height: Sp.s3),
-        PrimaryButton(label: ref.t('aStart'), icon: Icons.local_shipping_outlined, onPressed: () => context.push('/trip', extra: 'o1')),
-        Center(child: TextBtn(label: ref.t('aCall'), icon: Icons.phone_outlined, onPressed: () => showToast(context, 'Calling ${ref.t('aName')}…'))),
+        PrimaryButton(label: ref.t('aStart'), icon: Icons.local_shipping_outlined, onPressed: () => context.push('/trip', extra: 'o1').then((_) => ref.read(homeProvider.notifier).afterTrip())),
+        Center(child: TextBtn(label: ref.t('aCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone))),
       ]),
     );
   }

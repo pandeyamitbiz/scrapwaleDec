@@ -81,6 +81,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ],
         const SizedBox(height: Sp.s8),
         Center(child: Text(ref.t('legal'), textAlign: TextAlign.center, style: context.tt.bodySmall)),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          TextBtn(label: ref.t('lgTT'), onPressed: () => context.push('/terms')),
+          TextBtn(label: ref.t('lgT'), onPressed: () => context.push('/privacy')),
+        ]),
       ]),
       footer: PrimaryButton(label: ref.t('send'), loading: _loading, onPressed: _send),
     );
@@ -160,13 +164,20 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         case OtpResult.locked:
           setState(() => _state = _OtpState.locked);
       }
+    } catch (_) {
+      if (mounted) showToast(context, ref.t('errT'));
     } finally {
       if (mounted) setState(() => _verifying = false);
     }
   }
 
   Future<void> _resend() async {
-    await ref.read(authRepoProvider).sendOtp(ref.read(phoneProvider));
+    try {
+      await ref.read(authRepoProvider).sendOtp(ref.read(phoneProvider));
+    } catch (_) {
+      if (mounted) showToast(context, ref.t('errT'));
+      return;
+    }
     if (!mounted) return;
     _otp.currentState?.clear();
     setState(() => _state = _OtpState.idle);

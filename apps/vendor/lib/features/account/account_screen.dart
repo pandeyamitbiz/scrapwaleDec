@@ -230,6 +230,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 ),
                 navRow(Icons.notifications_none, ref.t('nfT'), ref.t('nfS'), () => context.push('/notifications')),
                 navRow(Icons.chat_bubble_outline, ref.t('aHelp'), ref.t('aHelpS'), () => context.push('/help')),
+                navRow(Icons.privacy_tip_outlined, ref.t('lgT'), null, () => context.push('/privacy')),
+                navRow(Icons.description_outlined, ref.t('lgTT'), null, () => context.push('/terms')),
                 const SizedBox(height: Sp.s3),
                 Center(
                   child: TextButton(

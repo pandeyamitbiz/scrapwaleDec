@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
@@ -39,17 +41,20 @@ class TripState {
     this.weighing = false,
     this.rows = const [],
     this.prices = const {},
-    this.photos = 0,
+    this.photoPaths = const [],
     this.errs = const {},
   });
   final Pickup? pickup;
   final bool loading, error, busy, weighing;
   final List<WeighRow> rows;
   final Map<String, int> prices; // the vendor's own rate per category (from Rates)
-  final int photos;
+  /// Local file paths of the photos taken for this pickup (mock: not uploaded yet). A path can be
+  /// empty in tests, which shows a placeholder thumbnail.
+  final List<String> photoPaths;
+  int get photos => photoPaths.length;
   final Map<String, String> errs; // q_<rowId>, r_<rowId>, none, photos -> i18n key
 
-  TripState copyWith({Pickup? pickup, bool? loading, bool? error, bool? busy, bool? weighing, List<WeighRow>? rows, Map<String, int>? prices, int? photos, Map<String, String>? errs}) => TripState(
+  TripState copyWith({Pickup? pickup, bool? loading, bool? error, bool? busy, bool? weighing, List<WeighRow>? rows, Map<String, int>? prices, List<String>? photoPaths, Map<String, String>? errs}) => TripState(
         pickup: pickup ?? this.pickup,
         loading: loading ?? this.loading,
         error: error ?? this.error,
@@ -57,7 +62,7 @@ class TripState {
         weighing: weighing ?? this.weighing,
         rows: rows ?? this.rows,
         prices: prices ?? this.prices,
-        photos: photos ?? this.photos,
+        photoPaths: photoPaths ?? this.photoPaths,
         errs: errs ?? this.errs,
       );
 
@@ -182,12 +187,12 @@ class TripController extends Notifier<TripState> {
     state = state.copyWith(rows: state.rows.where((r) => r.id != id).toList(), errs: {...state.errs}..removeWhere((k, _) => k.endsWith('_$id')));
   }
 
-  void addPhoto() {
-    if (state.photos < maxPhotos) state = state.copyWith(photos: state.photos + 1, errs: _without('photos'));
+  void addPhoto([String path = '']) {
+    if (state.photos < maxPhotos) state = state.copyWith(photoPaths: [...state.photoPaths, path], errs: _without('photos'));
   }
 
   void removePhoto() {
-    if (state.photos > 0) state = state.copyWith(photos: state.photos - 1);
+    if (state.photos > 0) state = state.copyWith(photoPaths: state.photoPaths.sublist(0, state.photos - 1));
   }
 
   /// Returns the error map (empty means the form can be sent).
@@ -434,6 +439,7 @@ class _StageView extends ConsumerWidget {
             DisputeCard(
               dispute: pickup.dispute!,
               canReply: st == PickupStatus.disputed,
+              busy: s.busy,
               onReply: () async {
                 final text = await showReplySheet(context, initial: pickup.dispute!.reply ?? '');
                 if (text == null || !context.mounted) return;
@@ -484,10 +490,10 @@ class _StageView extends ConsumerWidget {
         decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.border))),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ?btn,
-          if (st == PickupStatus.disputed) TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => showToast(context, ref.t('calling'))),
+          if (st == PickupStatus.disputed) TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone)),
           if (live)
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => showToast(context, ref.t('calling'))),
+              TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone)),
               TextBtn(label: ref.t('trRelease'), onPressed: s.busy ? () {} : onRelease),
             ]),
         ]),
@@ -628,7 +634,7 @@ class _VerifyView extends ConsumerWidget {
       Expanded(
         child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
           Text(ref.t('trWB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
-          if (s.errs.containsKey('none') || s.errs.keys.any((k) => k.startsWith('q_') || k.startsWith('r_'))) ...[
+          if (s.errs.isNotEmpty) ...[
             const SizedBox(height: Sp.s3),
             MessageBanner(kind: MsgKind.error, body: ref.t(s.errs['none'] ?? 'trFix')),
           ],
@@ -822,7 +828,7 @@ class _NumFieldState extends ConsumerState<_NumField> {
   }
 }
 
-/// Photos are placeholders until the camera/Storage upload is wired (image_picker + `order-photos` bucket).
+/// Photos come from the camera or gallery and stay on the phone. Backend later: upload to the `order-photos` bucket.
 class _PhotosCard extends ConsumerWidget {
   const _PhotosCard();
   @override
@@ -842,7 +848,7 @@ class _PhotosCard extends ConsumerWidget {
         Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
           for (var i = 0; i < s.photos; i++)
             Stack(clipBehavior: Clip.none, children: [
-              Container(width: Sp.s16, height: Sp.s16, decoration: BoxDecoration(color: c.sunken, borderRadius: Rd.mdR), child: Icon(Icons.image_outlined, color: c.textMuted)),
+              CaptureThumb(path: s.photoPaths[i]),
               if (i == s.photos - 1)
                 Positioned(
                   top: -Sp.s2,
@@ -858,7 +864,10 @@ class _PhotosCard extends ConsumerWidget {
           if (s.photos < maxPhotos)
             InkWell(
               borderRadius: Rd.mdR,
-              onTap: ctl.addPhoto,
+              onTap: () async {
+                final path = await captureImage(context, ref);
+                if (path != null) ctl.addPhoto(path);
+              },
               child: Container(
                 width: Sp.s16,
                 height: Sp.s16,

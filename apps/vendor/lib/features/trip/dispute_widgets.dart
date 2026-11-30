@@ -10,9 +10,9 @@ const minReply = 10;
 
 /// What the customer said, what the vendor answered, and the admin's decision once there is one.
 class DisputeCard extends ConsumerWidget {
-  const DisputeCard({super.key, required this.dispute, required this.canReply, required this.onReply});
+  const DisputeCard({super.key, required this.dispute, required this.canReply, required this.onReply, this.busy = false});
   final Dispute dispute;
-  final bool canReply;
+  final bool canReply, busy;
   final VoidCallback onReply;
 
   @override
@@ -34,7 +34,9 @@ class DisputeCard extends ConsumerWidget {
         if (dispute.decision != null) block('dsRes', dispute.decision!, color: c.success),
         if (canReply) ...[
           const SizedBox(height: Sp.s2),
-          dispute.reply == null ? PrimaryButton(label: ref.t('dsReply'), icon: Icons.reply, onPressed: onReply) : SecondaryButton(label: ref.t('dsEdit'), icon: Icons.edit_outlined, onPressed: onReply),
+          dispute.reply == null
+              ? PrimaryButton(label: ref.t('dsReply'), icon: Icons.reply, loading: busy, onPressed: onReply)
+              : SecondaryButton(label: ref.t('dsEdit'), icon: Icons.edit_outlined, onPressed: busy ? null : onReply),
         ],
       ]),
     );

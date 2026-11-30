@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/vendor_data.dart';
@@ -268,7 +269,7 @@ class _Detail extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s3),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             main,
-            TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => showToast(context, ref.t('calling'))),
+            TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone)),
           ]),
         ),
     ]);

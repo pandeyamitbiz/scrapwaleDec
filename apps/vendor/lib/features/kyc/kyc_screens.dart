@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
@@ -150,6 +151,14 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           formatters: [FilteringTextInputFormatter.digitsOnly],
           help: ref.t('contactH'),
           error: _err('contact'),
+        ),
+        const SizedBox(height: Sp.s4),
+        _ShopPhoto(
+          path: d.shopPhoto,
+          onPick: () async {
+            final p = await captureImage(context, ref);
+            if (p != null) ref.read(draftProvider.notifier).update((s) => s.copyWith(shopPhoto: p));
+          },
         ),
         if (biz) ...[
           _Section(
@@ -588,5 +597,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       ]),
       footer: PrimaryButton(label: ref.t(f.isNotEmpty ? 'resubmit' : 'submit'), loading: _loading, onPressed: _submit),
     );
+  }
+}
+
+/// Optional shop-front photo on the shop step.
+class _ShopPhoto extends ConsumerWidget {
+  const _ShopPhoto({required this.path, required this.onPick});
+  final String path;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final has = path.isNotEmpty;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(ref.t('shopPhoto'), style: context.tt.labelMedium),
+      const SizedBox(height: Sp.s1),
+      Text(ref.t('shopPhotoB'), style: context.tt.bodySmall!.copyWith(color: context.c.textMuted)),
+      const SizedBox(height: Sp.s2),
+      Row(children: [
+        if (has) ...[CaptureThumb(path: path), const SizedBox(width: Sp.s3)],
+        Expanded(child: SecondaryButton(label: ref.t(has ? 'shopPhotoRepl' : 'shopPhotoAdd'), icon: Icons.add_a_photo_outlined, onPressed: onPick)),
+      ]),
+    ]);
   }
 }
