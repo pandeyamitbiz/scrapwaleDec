@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import type { AuditEntry, Customer, Deletion, Lead, Payment } from '../data/types';
+import type { AuditEntry, Customer, Deletion, Lead, ListParams, Payment } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
-import { Badge, ConfirmDialog, KycBadge, PageHead } from '../components/ui';
+import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, PageHead } from '../components/ui';
 
 export function CustomersPage() {
   const cols: Column<Customer>[] = [
@@ -32,16 +32,19 @@ export function CustomersPage() {
 }
 
 export function PaymentsPage() {
-  const { staff, can } = useAuth();
+  const { can } = useAuth();
   const [refund, setRefund] = useState<Payment | null>(null);
   const [tick, setTick] = useState(0);
+  const [invoice, setInvoice] = useState<string | null>(null);
+  const plans = useQuery({ queryKey: ['payment-plan-names'], queryFn: () => repo.payments.planNames() });
   const cols: Column<Payment>[] = [
     { key: 'id', header: 'Payment', render: (p) => <span className="mono">{p.id}</span> },
     { key: 'vendor', header: 'Vendor', render: (p) => p.vendor },
     { key: 'plan', header: 'Plan', render: (p) => p.plan },
     { key: 'amountPaise', header: 'Amount', sortable: true, className: 'right', render: (p) => <>{rupees(p.amountPaise)}<div className="muted small">GST {rupees(p.gstPaise)}</div></> },
     { key: 'status', header: 'Status', render: (p) => <Badge tone={p.status === 'Captured' ? 'good' : p.status === 'Failed' ? 'bad' : 'mute'}>{p.status}</Badge> },
-    { key: 'invoice', header: 'Invoice', render: (p) => p.invoice ? <span className="mono">{p.invoice}</span> : <span className="muted">-</span> },
+    { key: 'invoice', header: 'Invoice', render: (p) => p.invoice
+      ? <button className="btn sm ghost mono" aria-label={`View invoice ${p.invoice}`} onClick={() => setInvoice(p.id)}>{p.invoice}</button> : <span className="muted">-</span> },
     { key: 'at', header: 'Date', sortable: true, render: (p) => <span className="muted small">{when(p.at)}</span> },
     { key: 'act', header: '', className: 'right', render: (p) => can('payments.refund') && p.status === 'Captured'
       ? <button className="btn sm" onClick={(e) => { e.stopPropagation(); setRefund(p); }}>Refund</button> : null },
@@ -50,10 +53,43 @@ export function PaymentsPage() {
     <>
       <PageHead title="Payments and invoices" sub="Vendor fee payments only. Scrapwale never handles the scrap payment." />
       <DataTable name="payments" refreshKey={tick} columns={cols} fetch={(p) => repo.payments.list(p)} searchPlaceholder="Search vendor, payment or invoice"
-        filters={[{ key: 'status', label: 'Status', options: ['Captured', 'Failed', 'Refunded'] }, { key: 'plan', label: 'Plan', options: ['Monthly', 'Annual'] }]} />
+        filters={[{ key: 'status', label: 'Status', options: ['Captured', 'Failed', 'Refunded'] }, { key: 'plan', label: 'Plan', options: plans.data ?? [] }]} dateRange />
+      {invoice && <InvoiceModal paymentId={invoice} onClose={() => setInvoice(null)} />}
       {refund && <ConfirmDialog title={`Refund ${rupees(refund.amountPaise)} to ${refund.vendor}?`} danger confirmLabel="Refund" reasonLabel="Reason (kept in the audit log)" reasonRequired
-        onConfirm={async (r) => { await repo.payments.refund(refund.id, r, staff?.email ?? ''); setTick((t) => t + 1); }} onClose={() => setRefund(null)} />}
+        onConfirm={async (r) => { await repo.payments.refund(refund.id, r); setTick((t) => t + 1); }} onClose={() => setRefund(null)} />}
     </>
+  );
+}
+
+function InvoiceModal({ paymentId, onClose }: { paymentId: string; onClose(): void }) {
+  const { data, error } = useQuery({ queryKey: ['invoice', paymentId], queryFn: () => repo.payments.invoice(paymentId) });
+  const p = data?.payment, v = data?.vendor;
+  const base = p ? p.amountPaise - p.gstPaise : 0;
+  const half = p ? Math.round(p.gstPaise / 2) : 0;
+  return (
+    <Modal title="Invoice" onClose={onClose}>
+      {error ? <ErrorBox error={error} /> : !p ? <div className="muted small">Loading...</div> : (
+        <div className="stack small invoice">
+          <div className="row"><strong className="mono grow">{p.invoice}</strong><Badge tone={p.status === 'Refunded' ? 'mute' : 'good'}>{p.status === 'Refunded' ? 'Refunded' : 'Paid'}</Badge></div>
+          <div className="muted">Date {when(p.at)} · {p.method} · {p.id}</div>
+          <div><strong>Billed to</strong><div>{v?.shop ?? p.vendor}{v && <span className="muted"> ({v.id}, {v.city})</span>}</div>
+            <div>GSTIN: {v?.gstin ? <span className="mono">{v.gstin}</span> : <span className="muted">not given</span>}</div></div>
+          <table>
+            <tbody>
+              <tr><td>{p.plan} plan (before GST)</td><td className="right">{rupees(base)}</td></tr>
+              <tr><td>CGST 9%</td><td className="right">{rupees(half)}</td></tr>
+              <tr><td>SGST 9%</td><td className="right">{rupees(p.gstPaise - half)}</td></tr>
+              <tr><td><strong>Total</strong></td><td className="right"><strong>{rupees(p.amountPaise)}</strong></td></tr>
+            </tbody>
+          </table>
+          <div className="muted">Sample data. The tax split is shown as CGST and SGST for every vendor until the real GST rules are added.</div>
+        </div>
+      )}
+      <div className="actions no-print">
+        <button className="btn" onClick={onClose}>Close</button>
+        <button className="btn primary" disabled={!p} onClick={() => window.print()}>Print or save as PDF</button>
+      </div>
+    </Modal>
   );
 }
 
@@ -81,7 +117,6 @@ export function LeadsPage() {
 }
 
 export function DeletionsPage() {
-  const { staff } = useAuth();
   const [target, setTarget] = useState<Deletion | null>(null);
   const [tick, setTick] = useState(0);
   const cols: Column<Deletion>[] = [
@@ -100,12 +135,25 @@ export function DeletionsPage() {
         filters={[{ key: 'status', label: 'Status', options: ['Requested', 'In progress', 'Done'] }, { key: 'app', label: 'From', options: ['Customer', 'Vendor', 'Web'] }]} />
       {target && <ConfirmDialog title={target.status === 'Requested' ? 'Start deletion?' : 'Mark deletion done?'} confirmLabel="Yes, continue"
         danger={target.status !== 'Requested'} body={`${target.who}: profile, addresses, devices and KYC files are removed or anonymised. Orders needed for accounts are kept without personal details.`}
-        onConfirm={async () => { await repo.deletions.advance(target.id, staff?.email ?? ''); setTick((t) => t + 1); }} onClose={() => setTarget(null)} />}
+        onConfirm={async () => { await repo.deletions.advance(target.id); setTick((t) => t + 1); }} onClose={() => setTarget(null)} />}
     </>
   );
 }
 
 export function AuditPage() {
+  const opts = useQuery({ queryKey: ['audit-options'], queryFn: () => repo.audit.options() });
+  const [exportMsg, setExportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  async function exportCsv(p: ListParams) {
+    setExporting(true); setExportMsg(null);
+    try {
+      const out = await repo.audit.exportCsv({ q: p.q, filters: p.filters });
+      const url = URL.createObjectURL(new Blob(['\ufeff' + out.csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a'); a.href = url; a.download = out.fileName; a.click(); URL.revokeObjectURL(url);
+      setExportMsg({ ok: true, text: `Downloaded ${out.rows} rows. The export is written to this log.` });
+    } catch (e) { setExportMsg({ ok: false, text: (e as Error).message }); }
+    finally { setExporting(false); }
+  }
   const cols: Column<AuditEntry>[] = [
     { key: 'at', header: 'When', render: (a) => <span className="muted small">{when(a.at)}</span> },
     { key: 'actor', header: 'Who', render: (a) => a.actor },
@@ -115,7 +163,10 @@ export function AuditPage() {
   return (
     <>
       <PageHead title="Audit log" sub="Every admin change and KYC file view. Cannot be edited." />
-      <DataTable name="audit" columns={cols} fetch={(p) => repo.audit.list(p)} searchPlaceholder="Search who, action or details" />
+      {exportMsg && <div className={`banner ${exportMsg.ok ? 'ok' : 'err'}`} role="status">{exportMsg.text}</div>}
+      <DataTable name="audit" columns={cols} fetch={(p) => repo.audit.list(p)} searchPlaceholder="Search details" dateRange
+        filters={[{ key: 'actor', label: 'Who', options: opts.data?.actors ?? [] }, { key: 'action', label: 'Action', options: opts.data?.actions ?? [] }]}
+        toolbarExtra={(p) => <button className="btn sm" disabled={exporting} onClick={() => exportCsv(p)}>{exporting ? 'Preparing...' : 'Export CSV'}</button>} />
     </>
   );
 }

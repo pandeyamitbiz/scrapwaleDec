@@ -1,69 +1,127 @@
 import * as m from './mock';
 import type {
-  AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, Health, Lead, ListParams, Order,
-  OrderStatus, Page, Payment, PriceMatrix, Rating, Settings, Staff, Vendor, Zone, ZoneResolution,
+  AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
+  InvoiceView, OrderStatus, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, Permission, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions, Vendor, Zone, ZoneResolution,
 } from './types';
+import { waitingSince } from './types';
 import { assignZone, km, nearestHubs } from './zones';
+import { applyPercent } from './pricing';
 
 /**
  * The CRM talks only to this interface. Today it is backed by in-memory mock data;
- * later a generated HTTP client for api.thescrapwale.com replaces `mockRepo` without touching pages.
+ * No method takes an actor: the session knows who is calling, as the server does from the JWT.
+ * Later a generated HTTP client for api.thescrapwale.com replaces `mockRepo` without touching pages.
  */
 export interface Repo {
   login(email: string, password: string): Promise<{ needsTotp: true }>;
+  /** Finishes sign-in. The repo then holds the session (mock: a fake token; real client: the JWT). */
   verifyTotp(email: string, code: string): Promise<Staff>;
+  /** Who is signed in and what they may do right now. Permissions always come from here, never from browser storage. */
+  me(): Promise<Staff>;
+  logout(): Promise<void>;
   dashboard(): Promise<Dashboard>;
   orders: {
     list(p: ListParams): Promise<Page<Order>>;
     get(id: string): Promise<Order>;
-    eligibleVendors(id: string): Promise<Vendor[]>;
-    dispatch(id: string, vendorId: string, actor: string): Promise<void>;
+    /** Contract rule 3: KYC Approved, Active or Trial, segment, same city, pin inside the vendor's radius. Nearest first. */
+    eligibleVendors(id: string): Promise<EligibleVendor[]>;
+    dispatch(id: string, vendorId: string): Promise<void>;
     /** Admin sets per-kg rates (paise, one per item in order) on an order that has no zone price. Only before a vendor is assigned. */
-    setRates(id: string, ratesPaise: number[], note: string, actor: string): Promise<void>;
-    cancel(id: string, reason: string, actor: string): Promise<void>;
-    resolveDispute(id: string, outcome: 'Accept vendor weights' | 'Accept customer claim', note: string, actor: string): Promise<void>;
+    setRates(id: string, ratesPaise: number[], note: string): Promise<void>;
+    cancel(id: string, reason: string): Promise<void>;
+    /** Completes a disputed order. 'Set corrected weights' needs `lines` (one per item); the other outcomes keep the lines as they are. */
+    resolveDispute(id: string, outcome: DisputeOutcome, note: string, lines?: CorrectedLine[]): Promise<void>;
   };
   vendors: {
     list(p: ListParams): Promise<Page<Vendor>>;
     get(id: string): Promise<Vendor>;
-    decideKyc(id: string, decision: 'Approved' | 'Rejected', reason: string, actor: string): Promise<void>;
-    setSuspended(id: string, suspended: boolean, actor: string): Promise<void>;
+    /** Approve needs every file reviewed OK. Reject needs a reason and is allowed from any state, including Approved (papers expired). A rejected vendor goes offline. */
+    decideKyc(id: string, decision: 'Approved' | 'Rejected', reason: string): Promise<void>;
+    /** Mark one KYC file OK, or "needs a new photo" (note required). Clears the earlier verdict when `ok` is null. */
+    reviewDoc(vendorId: string, docId: string, ok: boolean | null, note?: string): Promise<void>;
+    /** Suspend needs a reason and an Approved vendor. Reinstate needs none. Does not touch the fee plan. */
+    setSuspended(id: string, suspended: boolean, reason?: string): Promise<void>;
+    /** Admin sets the service radius (0.5 to 50 km). Audited with old and new value. */
+    setRadius(id: string, radiusKm: number): Promise<void>;
     /** Ask for a short-lived link to one KYC file. Every call is written to the audit log. */
-    openDoc(vendorId: string, docId: string, actor: string): Promise<{ url: string; mime: string; expiresAt: string }>;
+    openDoc(vendorId: string, docId: string): Promise<{ url: string; mime: string; expiresAt: string }>;
   };
   ratings: {
     list(p: ListParams): Promise<Page<Rating>>;
+    /** How many ratings each filter option would show, for the filter labels. */
+    counts(): Promise<{ all: number; by: Record<'report' | 'stars' | 'status' | 'direction', Record<string, number>> }>;
     /** keep = dismiss a report; hide-comment = stars stay, words hidden; remove = stars and words out; restore = back to visible. */
-    moderate(id: string, action: 'keep' | 'hide-comment' | 'remove' | 'restore', note: string, actor: string): Promise<void>;
+    moderate(id: string, action: 'keep' | 'hide-comment' | 'remove' | 'restore', note: string): Promise<void>;
   };
   customers: { list(p: ListParams): Promise<Page<Customer>> };
   catalog: {
     categories(): Promise<Category[]>;
     prices(): Promise<PriceMatrix>;
-    setPrice(key: string, paise: number, actor: string): Promise<void>;
+    setPrice(key: string, paise: number): Promise<void>;
+    /** Copy every price of one zone and segment onto another. `overwrite` false only fills prices the target does not have yet. */
+    copyPrices(from: { zoneId: string; segment: Segment }, to: { zoneId: string; segment: Segment }, overwrite: boolean): Promise<CopyPricesResult>;
+    /** Raise or lower many prices by a percent (-90 to 500). Rounded to 50 paise. Prices that would not change are left alone. */
+    bulkChange(keys: string[], percent: number, note: string): Promise<{ changed: number }>;
+    /** Every change to one price cell, newest first. */
+    priceHistory(key: string): Promise<PriceChange[]>;
     /** What vendors told us they pay, per `${subtypeId}|${zoneId}`. For our records only. */
     vendorQuotes(): Promise<Record<string, { avgPaise: number; vendors: number }>>;
     cities(): string[];
     allCities(): Promise<City[]>;
-    saveCategory(c: { id: string; name: string; active?: boolean }, actor: string): Promise<void>;
-    saveSubtype(catId: string, s: { id: string; name: string; active?: boolean }, actor: string): Promise<void>;
-    saveCity(c: City, actor: string): Promise<void>;
+    saveCategory(c: { id: string; name: string; active?: boolean }): Promise<void>;
+    saveSubtype(catId: string, s: { id: string; name: string; active?: boolean }): Promise<void>;
+    saveCity(c: City): Promise<void>;
   };
   zones: {
     list(): Promise<Zone[]>;
-    save(z: Zone, actor: string, copyPricesFrom?: string): Promise<void>;
+    save(z: Zone, copyPricesFrom?: string): Promise<void>;
     /** Try a pickup pin: which zone, why, and which hubs could take it. */
     resolve(lat: number, lng: number): Promise<ZoneResolution>;
   };
-  templates: { list(): Promise<NotificationTemplate[]>; save(t: NotificationTemplate, actor: string): Promise<void> };
-  roles: { list(): Promise<Role[]>; save(r: Role, actor: string): Promise<void>; remove(id: string, actor: string): Promise<void> };
-  plans: { list(): Promise<FeePlan[]>; save(p: FeePlan, actor: string): Promise<void> };
-  payments: { list(p: ListParams): Promise<Page<Payment>>; refund(id: string, reason: string, actor: string): Promise<void> };
+  templates: { list(): Promise<NotificationTemplate[]>; save(t: NotificationTemplate): Promise<void> };
+  roles: { list(): Promise<Role[]>; save(r: Role): Promise<void>; remove(id: string): Promise<void> };
+  plans: {
+    list(): Promise<FeePlan[]>;
+    /** Saving a plan under a new name moves the vendors on it to the new name. Price, name and on-sale changes are audited as old to new. */
+    save(p: FeePlan): Promise<void>;
+    /** Vendors per plan name, so a screen can warn before a plan is hidden or repriced. */
+    usage(): Promise<Record<string, PlanUsage>>;
+    /** Every vendor with their plan and plan state. Filters: `sub` (plan state), `planName`. */
+    subscribers(p: ListParams): Promise<Page<Vendor>>;
+    /** Moves one vendor to another plan that is on sale. The plan state and end date stay as they are; a suspension is untouched. Needs a reason. */
+    changeVendorPlan(vendorId: string, planId: string, reason: string): Promise<void>;
+    /** Adds 1 to 90 days to a vendor who is in Trial. Needs a reason. Not allowed in any other plan state. */
+    extendTrial(vendorId: string, days: number, reason: string): Promise<void>;
+  };
+  payments: {
+    /** Filters: status, plan (a fee plan name), from and to (yyyy-mm-dd, both days included). */
+    list(p: ListParams): Promise<Page<Payment>>;
+    refund(id: string, reason: string): Promise<void>;
+    /** Names of all fee plans, for the Plan filter. */
+    planNames(): Promise<string[]>;
+    /** One captured or refunded payment with the vendor's GSTIN, for the invoice view. */
+    invoice(id: string): Promise<InvoiceView>;
+  };
   leads: { list(p: ListParams): Promise<Page<Lead>>; setStatus(id: string, s: Lead['status']): Promise<void> };
-  deletions: { list(p: ListParams): Promise<Page<Deletion>>; advance(id: string, actor: string): Promise<void> };
-  audit: { list(p: ListParams): Promise<Page<AuditEntry>> };
+  deletions: { list(p: ListParams): Promise<Page<Deletion>>; advance(id: string): Promise<void> };
+  /** Staff accounts. Needs `roles.edit`. The last active Super Admin can never be disabled or moved to another role. */
+  staff: {
+    list(): Promise<StaffMember[]>;
+    /** Adds a staff member (`email` is new) or edits name and role (`email` exists). */
+    save(s: { email: string; name: string; role: string }): Promise<void>;
+    setActive(email: string, active: boolean): Promise<void>;
+    resetAuthenticator(email: string): Promise<void>;
+  };
+  audit: {
+    /** Filters: `actor`, `action` (exact), `from` and `to` (yyyy-mm-dd). `q` searches actor, action and details. */
+    list(p: ListParams): Promise<Page<AuditEntry>>;
+    /** Who and what appear in the log, for the filter boxes. */
+    options(): Promise<AuditFilterOptions>;
+    /** Every row that matches the filters (no paging) as CSV text. The export itself is written to the log. */
+    exportCsv(p: Pick<ListParams, 'q' | 'filters'>): Promise<{ fileName: string; csv: string; rows: number }>;
+  };
   health(): Promise<Health>;
-  settings: { get(): Promise<Settings>; save(s: Settings, actor: string): Promise<void> };
+  settings: { get(): Promise<Settings>; save(s: Settings): Promise<void> };
 }
 
 const delay = <T,>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -90,10 +148,64 @@ function listFrom<T extends object>(all: T[], p: ListParams, searchKeys: (keyof 
   return { rows: rows.slice(start, start + p.pageSize), total: rows.length };
 }
 
+// ---- mock session and permissions (stand-ins for the JWT and `has_permission` on the server) ----
+const TOKEN_KEY = 'sw_mock_token';
+let token: string | null = (() => { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } })();
+function setToken(t: string | null) {
+  token = t;
+  try { if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+}
+const isActive = (email: string) => m.staffMeta[email]?.active !== false;
+const isSuperAdmin = (s: { role: string }) => m.roles.find((r) => r.name === s.role)?.locked === true;
+const activeSuperAdmins = () => m.staff.filter((s) => isActive(s.email) && isSuperAdmin(s));
+const memberCount = (roleName: string) => m.staff.filter((s) => s.role === roleName).length;
+/** The signed-in staff member, with permissions read fresh from their role on every call. */
+function current(): Staff {
+  const s = token ? m.staff.find((x) => x.email === token) : undefined;
+  if (!s) { setToken(null); throw new Error('Please sign in again.'); }
+  if (!isActive(s.email)) { setToken(null); throw new Error('This account has been disabled. Ask a Super Admin.'); }
+  const role = m.roles.find((r) => r.name === s.role);
+  return { ...s, permissions: role ? [...role.permissions] : [] };
+}
+/** Throws unless the caller holds at least one of the permissions. Returns the caller's email, for the audit log. */
+function need(...perms: Permission[]): string {
+  const s = current();
+  if (!perms.some((p) => s.permissions.includes(p))) throw new Error('You do not have permission to do this. Ask a Super Admin.');
+  return s.email;
+}
+/** For methods that are not `async`: a refused call comes back as a rejected promise, like a 403. */
+function gate<T>(perms: Permission | Permission[], f: (actor: string) => Promise<T>): Promise<T> {
+  try { return f(need(...(Array.isArray(perms) ? perms : [perms]))); } catch (e) { return Promise.reject(e); }
+}
+
+/** Contract rule 3 (ADMIN_API.md). Used both to list vendors and to re-check at dispatch time. */
+function eligibleFor(o: Order): EligibleVendor[] {
+  return m.vendors
+    .filter((v) => v.kyc === 'Approved' && !v.suspended && (v.sub === 'Active' || v.sub === 'Trial') && v.segments.includes(o.segment) && v.city === o.city)
+    .map((v) => ({ ...v, distanceKm: km(v, o) }))
+    .filter((v) => v.distanceKm <= v.radiusKm)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+}
+
+const rupeeText = (paise: number) => `₹${paise / 100}`;
 let evSeq = 100000;
 const nowIso = () => new Date().toISOString();
+/** Audit rows after the actor, action and date filters. `listFrom` then applies search, sort and paging. */
+function auditRows(p: Pick<ListParams, 'filters'>): AuditEntry[] {
+  const f = p.filters ?? {};
+  const from = f.from ? new Date(f.from + 'T00:00:00+05:30').getTime() : -Infinity;
+  const to = f.to ? new Date(f.to + 'T23:59:59.999+05:30').getTime() : Infinity;
+  return m.audit.filter((a) => (!f.actor || a.actor === f.actor) && (!f.action || a.action === f.action) && +new Date(a.at) >= from && +new Date(a.at) <= to);
+}
+const istStamp = (iso: string) => new Date(+new Date(iso) + 330 * 60000).toISOString().slice(0, 19).replace('T', ' ');
 function log(actor: string, action: string, target: string) {
   m.audit.unshift({ id: m.audit.length + 1, at: nowIso(), actor, action, target });
+}
+/** Writes one price and records it in the price history. */
+function setCell(actor: string, key: string, paise: number, how: string, note?: string) {
+  const old = m.priceMatrix[key];
+  m.priceMatrix[key] = paise;
+  m.priceHistory.push({ key, at: nowIso(), by: actor, fromPaise: old, toPaise: paise, how, note });
 }
 function addEvent(o: Order, type: string, actor: string, note?: string) {
   o.events.push({ id: ++evSeq, type, actor, at: nowIso(), note });
@@ -108,15 +220,20 @@ export const mockRepo: Repo = {
   async login(email, password) {
     const s = m.staff.find((x) => x.email === email.trim().toLowerCase());
     if (!s || password !== m.MOCK_PASSWORD) throw new Error('Email or password is wrong.');
+    if (!isActive(s.email)) throw new Error('This account has been disabled. Ask a Super Admin.');
     return delay({ needsTotp: true as const });
   },
   async verifyTotp(email, code) {
     const s = m.staff.find((x) => x.email === email.trim().toLowerCase());
     if (!s || code !== m.MOCK_TOTP) throw new Error('That code is not right. Try again.');
-    const role = m.roles.find((r) => r.name === s.role);
-    return delay({ ...s, permissions: role ? [...role.permissions] : s.permissions });
+    if (!isActive(s.email)) throw new Error('This account has been disabled. Ask a Super Admin.');
+    setToken(s.email);
+    return delay(current());
   },
+  me: () => delay(current(), 40),
+  async logout() { setToken(null); return delay(undefined, 20); },
   async dashboard() {
+    need('orders.view', 'vendors.view');
     const today = m.orders.filter((o) => m.mockNow - +new Date(o.createdAt) < 86400000);
     const count = (s: OrderStatus) => today.filter((o) => o.status === s).length;
     const days = ['Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
@@ -133,22 +250,25 @@ export const mockRepo: Repo = {
     });
   },
   orders: {
-    list: (p) => delay(listFrom(m.orders, p, ['id', 'customer', 'vendor', 'phone', 'area'], ['status', 'segment', 'city'])),
-    get: (id) => delay(find(m.orders, id)),
+    list: (p) => gate('orders.view', () => delay(listFrom(m.orders, p, ['id', 'customer', 'vendor', 'phone', 'area'], ['status', 'segment', 'city', 'handledBy']))),
+    get: (id) => gate('orders.view', () => delay(find(m.orders, id))),
     async eligibleVendors(id) {
+      need('orders.dispatch');
       const o = find(m.orders, id);
-      return delay(m.vendors.filter((v) => v.kyc === 'Approved' && (v.sub === 'Active' || v.sub === 'Trial') && v.segments.includes(o.segment) && v.city === o.city)
-        .sort((a, b) => km(a, o) - km(b, o)));
+      return delay(eligibleFor(o));
     },
-    async dispatch(id, vendorId, actor) {
+    async dispatch(id, vendorId) {
+      const actor = need('orders.dispatch');
       const o = find(m.orders, id), v = find(m.vendors, vendorId);
       if (!['Searching', 'NoVendorFound', 'Scheduled'].includes(o.status)) throw new Error('This order already has a vendor.');
+      if (!eligibleFor(o).some((x) => x.id === v.id)) throw new Error('This vendor can no longer take this order (approval, plan, segment, city or service radius). Pick another vendor.');
       o.status = 'Assigned'; o.vendorId = v.id; o.vendor = v.shop;
       addEvent(o, `Manual dispatch to ${v.shop}`, actor);
       log(actor, 'Manual dispatch', `${o.id} to ${v.id}`);
       return delay(undefined);
     },
-    async setRates(id, rates, note, actor) {
+    async setRates(id, rates, note) {
+      const actor = need('orders.dispatch');
       const o = find(m.orders, id);
       if (o.handledBy !== 'Admin') throw new Error('This order already has zone prices.');
       if (!['Searching', 'NoVendorFound', 'Scheduled'].includes(o.status)) throw new Error('Rates are locked once a vendor has the order.');
@@ -160,38 +280,100 @@ export const mockRepo: Repo = {
       log(actor, 'Order rates set by hand', `${o.id}: ${note}`);
       return delay(undefined);
     },
-    async cancel(id, reason, actor) {
+    async cancel(id, reason) {
+      const actor = need('orders.dispatch');
       const o = find(m.orders, id);
       if (['Completed', 'Cancelled'].includes(o.status)) throw new Error('This order is already closed.');
       o.status = 'Cancelled'; addEvent(o, 'Cancelled by admin', actor, reason);
       log(actor, 'Order cancelled', `${o.id}: ${reason}`);
       return delay(undefined);
     },
-    async resolveDispute(id, outcome, note, actor) {
+    async resolveDispute(id, outcome, note, lines) {
+      const actor = need('orders.disputes');
       const o = find(m.orders, id);
       if (o.status !== 'Disputed') throw new Error('This order is not under review.');
-      o.status = 'Completed'; addEvent(o, `Dispute resolved: ${outcome}`, actor, note);
-      log(actor, 'Dispute resolved', `${o.id}: ${outcome}`);
+      if (!note.trim()) throw new Error('Write a short note first.');
+      const totalBeforePaise = o.totalPaise;
+      if (outcome === 'Set corrected weights') {
+        if (!lines || lines.length !== o.items.length) throw new Error('Give the corrected weight and rate for every item.');
+        if (lines.some((l) => !(l.actualKg > 0) || !Number.isFinite(l.actualKg) || !Number.isInteger(l.ratePaise) || l.ratePaise <= 0)) throw new Error('Every item needs a weight and a rate more than 0.');
+        o.items.forEach((it, i) => { it.actualKg = lines[i].actualKg; it.ratePaise = lines[i].ratePaise; });
+        o.totalPaise = lines.reduce((a, l) => a + Math.round(l.actualKg * l.ratePaise), 0);
+      }
+      o.status = 'Completed';
+      o.resolution = { outcome, note, by: actor, at: nowIso(), totalBeforePaise, totalPaise: o.totalPaise ?? 0 };
+      addEvent(o, `Dispute resolved: ${outcome}`, actor, note);
+      log(actor, 'Dispute resolved', `${o.id}: ${outcome}${outcome === 'Set corrected weights' ? `, total now ${o.totalPaise}` : ''}`);
       return delay(undefined);
     },
   },
   vendors: {
-    list: (p) => delay(listFrom(m.vendors, p, ['id', 'shop', 'owner', 'phone'], ['kyc', 'sub', 'city'])),
-    get: (id) => delay(find(m.vendors, id)),
-    async decideKyc(id, decision, reason, actor) {
+    /** Filters: kyc, sub, city, status (Suspended / Not suspended). With no sort chosen: Pending first, longest waiting first, then newest joiners. */
+    list: (p) => gate('vendors.view', () => {
+      let rows = m.vendors;
+      const st = p.filters?.status;
+      if (st === 'Suspended') rows = rows.filter((v) => v.suspended);
+      else if (st === 'Not suspended') rows = rows.filter((v) => !v.suspended);
+      if (!p.sort) {
+        rows = [...rows].sort((a, b) => (a.kyc === 'Pending' ? 0 : 1) - (b.kyc === 'Pending' ? 0 : 1)
+          || (a.kyc === 'Pending' && b.kyc === 'Pending' ? waitingSince(a).localeCompare(waitingSince(b)) : b.joinedAt.localeCompare(a.joinedAt)));
+      }
+      return delay(listFrom(rows, p, ['id', 'shop', 'owner', 'phone'], ['kyc', 'sub', 'city']));
+    }),
+    get: (id) => gate('vendors.view', () => delay(find(m.vendors, id))),
+    async decideKyc(id, decision, reason) {
+      const actor = need('vendors.kyc');
       const v = find(m.vendors, id);
       if (decision === 'Rejected' && !reason.trim()) throw new Error('Give a reason so the vendor knows what to fix.');
+      if (decision === 'Approved') {
+        if (v.kycDocs.length === 0) throw new Error('This vendor has not uploaded any files yet.');
+        const open = v.kycDocs.filter((d) => d.review?.ok !== true).map((d) => d.kind);
+        if (open.length) throw new Error(`Mark every file OK first. Still open: ${open.join(', ')}.`);
+      }
+      if (v.kyc === decision) throw new Error(`This vendor is already ${decision.toLowerCase()}.`);
+      const wasApproved = v.kyc === 'Approved';
       v.kyc = decision; v.kycReason = decision === 'Rejected' ? reason : undefined;
-      log(actor, `KYC ${decision.toLowerCase()}`, id);
+      if (decision === 'Rejected') v.online = false;
+      log(actor, wasApproved ? 'KYC withdrawn' : `KYC ${decision.toLowerCase()}`, id);
       return delay(undefined);
     },
-    async setSuspended(id, suspended, actor) {
+    async reviewDoc(vendorId, docId, ok, note) {
+      const actor = need('vendors.kyc');
+      const v = find(m.vendors, vendorId);
+      const d = v.kycDocs.find((x) => x.id === docId);
+      if (!d) throw new Error('That file is not on this vendor.');
+      if (ok === false && !note?.trim()) throw new Error('Say what is wrong with this file so the vendor can fix it.');
+      d.review = ok === null ? undefined : { ok, note: ok ? undefined : note!.trim(), by: actor, at: nowIso() };
+      log(actor, ok === null ? 'KYC file review cleared' : ok ? 'KYC file marked OK' : 'KYC file needs new photo', `${v.id} ${d.kind}`);
+      return delay(undefined, 80);
+    },
+    async setSuspended(id, suspended, reason) {
+      const actor = need('vendors.kyc');
       const v = find(m.vendors, id);
-      v.online = false; v.sub = suspended ? 'Expired' : 'Active';
+      if (suspended) {
+        if (v.kyc !== 'Approved') throw new Error('Only an approved vendor can be suspended.');
+        if (v.suspended) throw new Error('This vendor is already suspended.');
+        if (!reason?.trim()) throw new Error('Give a reason for the suspension.');
+        v.suspended = { reason: reason.trim(), by: actor, at: nowIso() };
+        v.online = false;
+      } else {
+        if (!v.suspended) throw new Error('This vendor is not suspended.');
+        v.suspended = undefined;
+      }
       log(actor, suspended ? 'Vendor suspended' : 'Vendor reinstated', id);
       return delay(undefined);
     },
-    async openDoc(vendorId, docId, actor) {
+    async setRadius(id, radiusKm) {
+      const actor = need('vendors.kyc');
+      const v = find(m.vendors, id);
+      if (!(radiusKm >= 0.5 && radiusKm <= 50)) throw new Error('Radius must be between 0.5 and 50 km.');
+      const old = v.radiusKm;
+      v.radiusKm = radiusKm;
+      log(actor, 'Vendor radius changed', `${v.id}: ${old} km to ${radiusKm} km`);
+      return delay(undefined);
+    },
+    async openDoc(vendorId, docId) {
+      const actor = need('vendors.kyc');
       const v = find(m.vendors, vendorId);
       const d = v.kycDocs.find((x) => x.id === docId);
       if (!d) throw new Error('That file is not on this vendor.');
@@ -200,13 +382,25 @@ export const mockRepo: Repo = {
     },
   },
   ratings: {
-    list(p) {
+    async counts() {
+      need('ratings.moderate');
+      const by = { report: {} as Record<string, number>, stars: {} as Record<string, number>, status: {} as Record<string, number>, direction: {} as Record<string, number> };
+      const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+      for (const r of m.ratings) {
+        if (r.report && r.status === 'Visible') bump(by.report, 'Waiting for a decision');
+        bump(by.stars, String(r.stars)); bump(by.status, r.status); bump(by.direction, r.direction);
+      }
+      return delay({ all: m.ratings.length, by });
+    },
+    async list(p) {
+      need('ratings.moderate');
       const f = p.filters ?? {};
       let rows = m.ratings;
       if (f.report === 'Waiting for a decision') rows = rows.filter((r) => r.report && r.status === 'Visible');
       return delay(listFrom(rows, p, ['orderId', 'fromName', 'aboutName', 'comment'], ['status', 'direction', 'stars']));
     },
-    async moderate(id, action, note, actor) {
+    async moderate(id, action, note) {
+      const actor = need('ratings.moderate');
       const r = find(m.ratings, id);
       if ((action === 'hide-comment' || action === 'remove') && !note.trim()) throw new Error('Write a reason. It is kept in the audit log.');
       if (action === 'keep') { r.report = undefined; }
@@ -221,18 +415,54 @@ export const mockRepo: Repo = {
       return delay(undefined);
     },
   },
-  customers: { list: (p) => delay(listFrom(m.customers, p, ['id', 'name', 'phone'], ['segment', 'city', 'kyc', 'status'])) },
+  customers: { list: (p) => gate('customers.view', () => delay(listFrom(m.customers, p, ['id', 'name', 'phone'], ['segment', 'city', 'kyc', 'status']))) },
   catalog: {
-    categories: () => delay(m.categories),
-    prices: () => delay({ ...m.priceMatrix }),
-    async setPrice(key, paise, actor) {
+    categories: () => gate(['catalog.edit', 'pricing.edit'], () => delay(m.categories)),
+    prices: () => gate('pricing.edit', () => delay({ ...m.priceMatrix })),
+    async setPrice(key, paise) {
+      const actor = need('pricing.edit');
       if (!Number.isInteger(paise) || paise <= 0) throw new Error('Price must be more than 0.');
       const old = m.priceMatrix[key];
-      m.priceMatrix[key] = paise;
+      setCell(actor, key, paise, 'Edited by hand');
       log(actor, 'Price changed', `${key.replaceAll('|', ' ')} ${old ?? 'none'} to ${paise}`);
       return delay(undefined, 40);
     },
+    async copyPrices(from, to, overwrite) {
+      const actor = need('pricing.edit');
+      if (from.zoneId === to.zoneId && from.segment === to.segment) throw new Error('Pick a different zone or segment to copy to.');
+      if (!m.zones.some((z) => z.id === from.zoneId) || !m.zones.some((z) => z.id === to.zoneId)) throw new Error('Pick a zone.');
+      const out = { added: 0, updated: 0, skipped: 0 };
+      const how = `Copied from ${from.zoneId} ${from.segment}`;
+      for (const [k, v] of Object.entries({ ...m.priceMatrix })) {
+        const [sub, zone, seg] = k.split('|');
+        if (zone !== from.zoneId || seg !== from.segment) continue;
+        const target = `${sub}|${to.zoneId}|${to.segment}`, old = m.priceMatrix[target];
+        if (old === v) { out.skipped++; continue; }
+        if (old !== undefined && !overwrite) { out.skipped++; continue; }
+        setCell(actor, target, v, how);
+        if (old === undefined) out.added++; else out.updated++;
+      }
+      log(actor, 'Prices copied', `${from.zoneId} ${from.segment} to ${to.zoneId} ${to.segment}: ${out.added} added, ${out.updated} changed, ${out.skipped} left as they were${overwrite ? '' : ' (kept existing)'}`);
+      return delay(out, 60);
+    },
+    async bulkChange(keys, percent, note) {
+      const actor = need('pricing.edit');
+      if (!Number.isFinite(percent) || percent === 0 || percent < -90 || percent > 500) throw new Error('Percent must be between -90 and 500, and not 0.');
+      let changed = 0;
+      for (const k of keys) {
+        const old = m.priceMatrix[k];
+        if (old === undefined) continue;
+        const next = applyPercent(old, percent);
+        if (next === old) continue;
+        setCell(actor, k, next, `Bulk ${percent > 0 ? '+' : ''}${percent}%`, note.trim() || undefined);
+        changed++;
+      }
+      log(actor, 'Prices changed in bulk', `${percent > 0 ? '+' : ''}${percent}% on ${changed} prices${note.trim() ? `: ${note.trim()}` : ''}`);
+      return delay({ changed }, 60);
+    },
+    priceHistory: (key) => gate('pricing.edit', () => delay(m.priceHistory.filter((h) => h.key === key).map((h) => ({ ...h })).reverse())),
     async vendorQuotes() {
+      need('pricing.edit');
       // Mock: a stable pretend average, a little under or over our price.
       const out: Record<string, { avgPaise: number; vendors: number }> = {};
       for (const [k, v] of Object.entries(m.priceMatrix)) {
@@ -244,7 +474,8 @@ export const mockRepo: Repo = {
       return delay(out);
     },
     cities: () => m.cityList.filter((c) => c.active).map((c) => c.name),
-    async saveCategory(c, actor) {
+    async saveCategory(c) {
+      const actor = need('catalog.edit');
       const name = c.name.trim();
       if (!name) throw new Error('Give the category a name.');
       if (m.categories.some((x) => x.id !== c.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('A category with this name exists.');
@@ -253,7 +484,8 @@ export const mockRepo: Repo = {
       log(actor, i >= 0 ? 'Category edited' : 'Category added', name);
       return delay(undefined, 60);
     },
-    async saveSubtype(catId, s, actor) {
+    async saveSubtype(catId, s) {
+      const actor = need('catalog.edit');
       const cat = find(m.categories, catId);
       const name = s.name.trim();
       if (!name) throw new Error('Give the item a name.');
@@ -266,7 +498,8 @@ export const mockRepo: Repo = {
       log(actor, cur ? 'Scrap item edited' : 'Scrap item added', `${cat.name} / ${name}`);
       return delay(undefined, 60);
     },
-    async saveCity(c, actor) {
+    async saveCity(c) {
+      const actor = need('catalog.edit');
       const name = c.name.trim();
       if (!name) throw new Error('Give the city a name.');
       if (m.cityList.some((x) => x.id !== c.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('This city already exists.');
@@ -275,11 +508,12 @@ export const mockRepo: Repo = {
       log(actor, i >= 0 ? 'City edited' : 'City added', name);
       return delay(undefined, 60);
     },
-    allCities: () => delay([...m.cityList]),
+    allCities: () => gate(['catalog.edit', 'pricing.edit'], () => delay([...m.cityList])),
   },
   zones: {
-    list: () => delay(m.zones.map((z) => ({ ...z }))),
-    async save(z, actor, copyFrom) {
+    list: () => gate('pricing.edit', () => delay(m.zones.map((z) => ({ ...z })))),
+    async save(z, copyFrom) {
+      const actor = need('pricing.edit');
       const name = z.name.trim();
       if (!name) throw new Error('Give the zone a name.');
       if (!m.cityList.some((c) => c.name === z.city)) throw new Error('Pick a city.');
@@ -291,23 +525,25 @@ export const mockRepo: Repo = {
       if (i >= 0) m.zones[i] = { ...z, name };
       else {
         m.zones.push({ ...z, name });
-        if (copyFrom) for (const [k, v] of Object.entries(m.priceMatrix)) {
+        if (copyFrom) for (const [k, v] of Object.entries({ ...m.priceMatrix })) {
           const [sub, zone, seg] = k.split('|');
-          if (zone === copyFrom) m.priceMatrix[`${sub}|${z.id}|${seg}`] = v;
+          if (zone === copyFrom) setCell(actor, `${sub}|${z.id}|${seg}`, v, `Copied from ${copyFrom} (new zone)`);
         }
       }
       log(actor, i >= 0 ? 'Zone edited' : 'Zone added', `${z.city} / ${name}, ${z.radiusKm} km${copyFrom ? `, prices copied from ${copyFrom}` : ''}`);
       return delay(undefined, 60);
     },
     async resolve(lat, lng) {
+      need('pricing.edit');
       const p = { lat, lng };
       const a = assignZone(m.zones, p);
       return delay({ ...a, holdMin: Number(m.settings.price_hold_min) || 30, hubs: nearestHubs(m.vendors, p).slice(0, 5) });
     },
   },
   templates: {
-    list: () => delay(m.templates.map((t) => ({ ...t }))),
-    async save(t, actor) {
+    list: () => gate('templates.edit', () => delay(m.templates.map((t) => ({ ...t })))),
+    async save(t) {
+      const actor = need('templates.edit');
       const cur = find(m.templates, t.id);
       for (const [lang, title, body] of [['English', t.titleEn, t.bodyEn], ['Hindi', t.titleHi, t.bodyHi]] as const) {
         if (!title.trim() || !body.trim()) throw new Error(`${lang} title and message are both needed.`);
@@ -322,39 +558,106 @@ export const mockRepo: Repo = {
     },
   },
   roles: {
-    list: () => delay(m.roles.map((r) => ({ ...r, permissions: [...r.permissions] }))),
-    async save(r, actor) {
+    list: () => gate('roles.edit', () => delay(m.roles.map((r) => ({ ...r, permissions: [...r.permissions], members: memberCount(r.name) })))),
+    async save(r) {
+      const actor = need('roles.edit');
       const cur = m.roles.find((x) => x.id === r.id);
       if (cur?.locked) throw new Error('Super Admin always has every permission and cannot be changed.');
       const name = r.name.trim();
       if (!name) throw new Error('Give the role a name.');
       if (m.roles.some((x) => x.id !== r.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('A role with this name exists.');
-      if (cur) { cur.name = name; cur.permissions = [...r.permissions]; } else m.roles.push({ ...r, name, members: 0, locked: false });
+      if (cur) {
+        // Staff point at a role by name, so a rename must move them with it.
+        for (const s of m.staff) if (s.role === cur.name) s.role = name;
+        cur.name = name; cur.permissions = [...r.permissions];
+      } else m.roles.push({ ...r, name, members: 0, locked: false });
       log(actor, cur ? 'Role changed' : 'Role added', `${name}: ${r.permissions.length} permissions`);
       return delay(undefined);
     },
-    async remove(id, actor) {
+    async remove(id) {
+      const actor = need('roles.edit');
       const r = find(m.roles, id);
       if (r.locked) throw new Error('Super Admin cannot be deleted.');
-      if (r.members > 0) throw new Error(`${r.members} staff still have this role. Move them to another role first.`);
+      const n = memberCount(r.name);
+      if (n > 0) throw new Error(`${n} staff still have this role. Move them to another role first.`);
       m.roles.splice(m.roles.indexOf(r), 1);
       log(actor, 'Role deleted', r.name);
       return delay(undefined);
     },
   },
   plans: {
-    list: () => delay([...m.feePlans]),
-    async save(p, actor) {
+    list: () => gate('plans.edit', () => delay([...m.feePlans])),
+    async save(p) {
+      const actor = need('plans.edit');
       if (p.pricePaise < 0) throw new Error('Price cannot be negative.');
       const i = m.feePlans.findIndex((x) => x.id === p.id);
-      if (i >= 0) m.feePlans[i] = p; else m.feePlans.push(p);
-      log(actor, 'Fee plan saved', p.name);
+      if (i >= 0) {
+        const old = m.feePlans[i];
+        const diff = ([
+          ['name', old.name, p.name], ['type', old.kind, p.kind], ['period', old.period, p.period],
+          ['price', rupeeText(old.pricePaise), rupeeText(p.pricePaise)], ['must pay', old.requirement, p.requirement],
+          ['on sale', old.active ? 'yes' : 'no', p.active ? 'yes' : 'no'],
+        ] as const).filter(([, a, b]) => a !== b).map(([k, a, b]) => `${k} ${a} to ${b}`);
+        if (p.name !== old.name) m.vendors.forEach((v) => { if (v.planName === old.name) v.planName = p.name; });
+        m.feePlans[i] = p;
+        log(actor, 'Fee plan saved', `${old.name}: ${diff.length ? diff.join(', ') : 'no change'}`);
+      } else {
+        m.feePlans.push(p);
+        log(actor, 'Fee plan created', `${p.name}: ${rupeeText(p.pricePaise)} ${p.period}`);
+      }
+      return delay(undefined);
+    },
+    usage: () => gate('plans.edit', () => {
+      const out: Record<string, PlanUsage> = {};
+      for (const v of m.vendors) {
+        const u = (out[v.planName] ??= { total: 0, byState: {} });
+        u.total++; u.byState[v.sub] = (u.byState[v.sub] ?? 0) + 1;
+      }
+      return delay(out, 60);
+    }),
+    subscribers: (p) => gate('plans.edit', () => delay(listFrom(m.vendors, p, ['id', 'shop', 'owner', 'phone'], ['sub', 'planName']))),
+    async changeVendorPlan(vendorId, planId, reason) {
+      const actor = need('plans.edit');
+      const v = find(m.vendors, vendorId);
+      const plan = find(m.feePlans, planId);
+      if (v.sub === 'Free') throw new Error('This vendor is on the free tier and has no plan to change.');
+      if (plan.kind !== 'Subscription') throw new Error('Only a subscription plan can be given to a vendor.');
+      if (!plan.active) throw new Error(`${plan.name} is hidden. Put it on sale first, or pick another plan.`);
+      if (plan.name === v.planName) throw new Error(`This vendor is already on ${plan.name}.`);
+      if (!reason.trim()) throw new Error('Give a reason. It is kept in the audit log.');
+      const from = v.planName;
+      v.planName = plan.name;
+      log(actor, 'Vendor plan changed', `${v.id}: ${from} to ${plan.name} (${v.sub}), ${reason.trim()}`);
+      return delay(undefined);
+    },
+    async extendTrial(vendorId, days, reason) {
+      const actor = need('plans.edit');
+      const v = find(m.vendors, vendorId);
+      if (v.sub !== 'Trial') throw new Error(`Only a vendor in Trial can get more trial days. This one is ${v.sub}.`);
+      if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error('Extend by a whole number of days, 1 to 90.');
+      if (!reason.trim()) throw new Error('Give a reason. It is kept in the audit log.');
+      const from = v.planEnds ?? new Date(m.mockNow).toISOString();
+      v.planEnds = new Date(+new Date(from) + days * 86400000).toISOString();
+      log(actor, 'Trial extended', `${v.id}: +${days} days, now ends ${v.planEnds.slice(0, 10)}, ${reason.trim()}`);
       return delay(undefined);
     },
   },
   payments: {
-    list: (p) => delay(listFrom(m.payments, p, ['id', 'vendor', 'invoice'], ['status', 'plan'])),
-    async refund(id, reason, actor) {
+    list: (p) => gate('payments.view', () => {
+      const from = p.filters?.from ? new Date(p.filters.from + 'T00:00:00+05:30').getTime() : -Infinity;
+      const to = p.filters?.to ? new Date(p.filters.to + 'T23:59:59.999+05:30').getTime() : Infinity;
+      const inRange = m.payments.filter((x) => +new Date(x.at) >= from && +new Date(x.at) <= to);
+      return delay(listFrom(inRange, p, ['id', 'vendor', 'invoice'], ['status', 'plan']));
+    }),
+    planNames: () => gate('payments.view', () => delay([...new Set([...m.feePlans.map((f) => f.name), ...m.payments.map((x) => x.plan)])])),
+    invoice: (id) => gate('payments.view', () => {
+      const payment = find(m.payments, id);
+      if (!payment.invoice) throw new Error('This payment has no invoice because it did not go through.');
+      const v = m.vendors.find((x) => x.shop === payment.vendor);
+      return delay({ payment, vendor: v ? { id: v.id, shop: v.shop, owner: v.owner, city: v.city, gstin: v.gstin } : null });
+    }),
+    async refund(id, reason) {
+      const actor = need('payments.refund');
       const pay = find(m.payments, id);
       if (pay.status !== 'Captured') throw new Error('Only captured payments can be refunded.');
       if (!reason.trim()) throw new Error('A refund needs a reason.');
@@ -363,12 +666,13 @@ export const mockRepo: Repo = {
     },
   },
   leads: {
-    list: (p) => delay(listFrom(m.leads, p, ['name', 'phone', 'message'], ['kind', 'status', 'city'])),
-    async setStatus(id, s) { find(m.leads, id).status = s; return delay(undefined, 40); },
+    list: (p) => gate('leads.view', () => delay(listFrom(m.leads, p, ['name', 'phone', 'message'], ['kind', 'status', 'city']))),
+    async setStatus(id, s) { need('leads.view'); find(m.leads, id).status = s; return delay(undefined, 40); },
   },
   deletions: {
-    list: (p) => delay(listFrom(m.deletions, p, ['who', 'phone'], ['status', 'app'])),
-    async advance(id, actor) {
+    list: (p) => gate('deletions.manage', () => delay(listFrom(m.deletions, p, ['who', 'phone'], ['status', 'app']))),
+    async advance(id) {
+      const actor = need('deletions.manage');
       const d = find(m.deletions, id);
       if (!d.verified) throw new Error('The phone is not verified yet. Do not delete.');
       d.status = d.status === 'Requested' ? 'In progress' : 'Done';
@@ -376,8 +680,74 @@ export const mockRepo: Repo = {
       return delay(undefined);
     },
   },
-  audit: { list: (p) => delay(listFrom(m.audit, p, ['actor', 'action', 'target'])) },
+  staff: {
+    list: () => gate('roles.edit', () => delay(m.staff.map((s) => ({
+      email: s.email, name: s.name, role: s.role, active: isActive(s.email),
+      addedAt: m.staffMeta[s.email]?.addedAt ?? nowIso(), authenticatorResetAt: m.staffMeta[s.email]?.authenticatorResetAt,
+    })))),
+    async save({ email, name, role }) {
+      const actor = need('roles.edit');
+      const mail = email.trim().toLowerCase();
+      const nm = name.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error('Enter a valid work email.');
+      if (!nm) throw new Error('Enter the staff member\'s name.');
+      const newRole = m.roles.find((r) => r.name === role);
+      if (!newRole) throw new Error('Pick a role from the list.');
+      const cur = m.staff.find((s) => s.email === mail);
+      if (!cur) {
+        m.staff.push({ email: mail, name: nm, role: newRole.name, permissions: [] });
+        m.staffMeta[mail] = { active: true, addedAt: nowIso() };
+        log(actor, 'Staff added', `${mail} as ${newRole.name}`);
+        return delay(undefined);
+      }
+      if (cur.role !== newRole.name) {
+        if (mail === actor) throw new Error('You cannot change your own role. Ask another Super Admin.');
+        if (isSuperAdmin(cur) && isActive(mail) && activeSuperAdmins().length <= 1) throw new Error('This is the last Super Admin. Make another person a Super Admin first.');
+      }
+      const diff: string[] = [];
+      if (cur.role !== newRole.name) diff.push(`role ${cur.role} to ${newRole.name}`);
+      if (cur.name !== nm) diff.push(`name ${cur.name} to ${nm}`);
+      cur.name = nm; cur.role = newRole.name;
+      log(actor, 'Staff edited', `${mail}: ${diff.length ? diff.join(', ') : 'no change'}`);
+      return delay(undefined);
+    },
+    async setActive(email, active) {
+      const actor = need('roles.edit');
+      const s = find(m.staff.map((x) => ({ ...x, id: x.email })), email);
+      const cur = m.staff.find((x) => x.email === s.email)!;
+      if (!active) {
+        if (cur.email === actor) throw new Error('You cannot disable your own account.');
+        if (isSuperAdmin(cur) && isActive(cur.email) && activeSuperAdmins().length <= 1) throw new Error('This is the last Super Admin. Make another person a Super Admin first.');
+      }
+      (m.staffMeta[cur.email] ??= { active: true, addedAt: nowIso() }).active = active;
+      log(actor, active ? 'Staff enabled' : 'Staff disabled', cur.email);
+      return delay(undefined);
+    },
+    async resetAuthenticator(email) {
+      const actor = need('roles.edit');
+      const cur = m.staff.find((x) => x.email === email);
+      if (!cur) throw new Error(`Not found: ${email}`);
+      (m.staffMeta[cur.email] ??= { active: true, addedAt: nowIso() }).authenticatorResetAt = nowIso();
+      log(actor, 'Authenticator reset', `${cur.email}. They set up a new one at next sign-in.`);
+      return delay(undefined);
+    },
+  },
+  audit: {
+    list: (p) => gate('audit.view', () => delay(listFrom(auditRows(p), p, ['actor', 'action', 'target']))),
+    options: () => gate('audit.view', () => delay({ actors: [...new Set(m.audit.map((a) => a.actor))].sort(), actions: [...new Set(m.audit.map((a) => a.action))].sort() })),
+    exportCsv: (p) => gate('audit.view', (actor) => {
+      const rows = listFrom(auditRows(p), { ...p, page: 1, pageSize: Number.MAX_SAFE_INTEGER, sort: { key: 'at', dir: 'desc' } }, ['actor', 'action', 'target']).rows;
+      const cell = (v: string) => {
+        const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v; // stop spreadsheets running a cell as a formula
+        return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+      };
+      const csv = ['When (IST),Who,Action,Details', ...rows.map((a) => [istStamp(a.at), a.actor, a.action, a.target].map(cell).join(','))].join('\r\n');
+      log(actor, 'Audit log exported', `${rows.length} rows${p.filters?.from || p.filters?.to ? `, ${p.filters?.from || 'start'} to ${p.filters?.to || 'now'}` : ''}`);
+      return delay({ fileName: `audit-log-${nowIso().slice(0, 10)}.csv`, csv, rows: rows.length });
+    }),
+  },
   async health() {
+    need('health.view');
     const stuck = m.orders.filter((o) => ['Searching', 'NoVendorFound'].includes(o.status))
       .map((o) => ({ id: o.id, status: o.status, minutes: Math.round((m.mockNow - +new Date(o.createdAt)) / 60000) }))
       .filter((o) => o.minutes > 15);
@@ -390,8 +760,9 @@ export const mockRepo: Repo = {
     });
   },
   settings: {
-    get: () => delay({ ...m.settings }),
-    async save(s, actor) {
+    get: () => gate('settings.edit', () => delay({ ...m.settings })),
+    async save(s) {
+      const actor = need('settings.edit');
       for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'offer_timeout_s', 'max_offers_per_step']) {
         if (!/^\d+$/.test(s[k] ?? '')) throw new Error(`${k.replaceAll('_', ' ')} must be a whole number.`);
       }

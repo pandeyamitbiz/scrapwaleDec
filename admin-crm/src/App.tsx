@@ -10,9 +10,11 @@ import { OrderDetailPage, OrdersPage } from './pages/Orders';
 import { VendorDetailPage, VendorsPage } from './pages/Vendors';
 import { AuditPage, CustomersPage, DeletionsPage, LeadsPage, PaymentsPage } from './pages/Lists';
 import { FeePlansPage, PriceMatrixPage } from './pages/Pricing';
+import { SubscriptionsPage } from './pages/Subscriptions';
 import { CatalogPage, CitiesPage } from './pages/Catalog';
 import { ZonesPage } from './pages/Zones';
 import { RolesPage } from './pages/Roles';
+import { StaffPage } from './pages/Staff';
 import { RatingsPage } from './pages/Ratings';
 import { TemplatesPage } from './pages/Templates';
 import { HealthPage, SettingsPage } from './pages/System';
@@ -28,12 +30,14 @@ const NAV: NavItem[] = [
   { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Catalog' },
   { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
+  { to: '/subscriptions', label: 'Vendor subscriptions', perm: 'plans.edit', group: 'Money' },
   { to: '/payments', label: 'Payments', perm: 'payments.view', group: 'Money' },
   { to: '/templates', label: 'Notification templates', perm: 'templates.edit', group: 'Inbox' },
   { to: '/leads', label: 'Website leads', perm: 'leads.view', group: 'Inbox' },
   { to: '/deletions', label: 'Deletion requests', perm: 'deletions.manage', group: 'Inbox' },
   { to: '/health', label: 'System health', perm: 'health.view', group: 'System' },
   { to: '/audit', label: 'Audit log', perm: 'audit.view', group: 'System' },
+  { to: '/staff', label: 'Staff', perm: 'roles.edit', group: 'System' },
   { to: '/roles', label: 'Roles', perm: 'roles.edit', group: 'System' },
   { to: '/settings', label: 'Settings', perm: 'settings.edit', group: 'System' },
 ];
@@ -75,7 +79,7 @@ function Shell({ children }: { children: ReactNode }) {
         <header className="top">
           <span className="muted small">admin.thescrapwale.com · mock data</span>
           <span className="row small">{staff?.name} <span className="muted">({staff?.role})</span>
-            <button className="btn sm" onClick={signOut}>Sign out</button></span>
+            <button className="btn sm" onClick={() => void signOut()}>Sign out</button></span>
         </header>
         <main className="content">{children}</main>
       </div>
@@ -84,7 +88,8 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 export function App() {
-  const { staff } = useAuth();
+  const { staff, loading } = useAuth();
+  if (loading) return <div className="empty">Checking your sign-in...</div>;
   return (
     <Routes>
       <Route path="/login" element={staff ? <Navigate to="/" replace /> : <Login />} />
@@ -102,10 +107,12 @@ export function App() {
               <Route path="catalog" element={<Guard perm="catalog.edit"><CatalogPage /></Guard>} />
               <Route path="cities" element={<Guard perm="catalog.edit"><CitiesPage /></Guard>} />
               <Route path="templates" element={<Guard perm="templates.edit"><TemplatesPage /></Guard>} />
+              <Route path="staff" element={<Guard perm="roles.edit"><StaffPage /></Guard>} />
               <Route path="roles" element={<Guard perm="roles.edit"><RolesPage /></Guard>} />
               <Route path="zones" element={<Guard perm="pricing.edit"><ZonesPage /></Guard>} />
               <Route path="prices" element={<Guard perm="pricing.edit"><PriceMatrixPage /></Guard>} />
               <Route path="plans" element={<Guard perm="plans.edit"><FeePlansPage /></Guard>} />
+              <Route path="subscriptions" element={<Guard perm="plans.edit"><SubscriptionsPage /></Guard>} />
               <Route path="payments" element={<Guard perm="payments.view"><PaymentsPage /></Guard>} />
               <Route path="leads" element={<Guard perm="leads.view"><LeadsPage /></Guard>} />
               <Route path="deletions" element={<Guard perm="deletions.manage"><DeletionsPage /></Guard>} />

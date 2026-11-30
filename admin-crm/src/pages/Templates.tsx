@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
-import { useAuth } from '../auth';
 import type { NotificationTemplate } from '../data/types';
 import { ago } from '../format';
 import { Badge, ErrorBox, PageHead, Skeleton } from '../components/ui';
@@ -14,7 +13,6 @@ const fill = (s: string) => s.replace(/\{(\w+)\}/g, (_, k: string) => SAMPLE[k] 
 const LIMIT = 100;
 
 export function TemplatesPage() {
-  const { staff } = useAuth();
   const qc = useQueryClient();
   const { data, error, isLoading } = useQuery({ queryKey: ['templates'], queryFn: () => repo.templates.list() });
   const [sel, setSel] = useState('');
@@ -34,7 +32,7 @@ export function TemplatesPage() {
   const set = (p: Partial<NotificationTemplate>) => setDraft({ ...draft, ...p });
 
   async function save() {
-    try { await repo.templates.save(draft!, staff?.email ?? ''); await qc.invalidateQueries({ queryKey: ['templates'] }); setMsg({ ok: true, text: 'Saved. New messages use this text straight away.' }); }
+    try { await repo.templates.save(draft!); await qc.invalidateQueries({ queryKey: ['templates'] }); setMsg({ ok: true, text: 'Saved. New messages use this text straight away.' }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   }
 

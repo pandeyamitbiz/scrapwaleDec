@@ -93,3 +93,12 @@ tbody tr:hover { background: var(--table-row-hover); } tr.click { cursor: pointe
 .matrix td, .matrix th { padding: 0 6px; } .matrix td.cell { width: 110px; }
 .matrix .input { width: 100%; height: 28px; text-align: right; } .matrix .input.over { border-color: var(--color-accent); background: var(--color-accent-subtle); }
 .matrix tr.cat td { background: var(--color-bg-subtle); font-weight: 600; height: 30px; }
+
+/* invoice print: show only the invoice dialog */
+@media print {
+  body * { visibility: hidden; }
+  .scrim, .scrim .modal, .scrim .modal * { visibility: visible; }
+  .scrim { position: absolute; inset: 0; background: #fff; }
+  .modal { box-shadow: none; width: 100%; }
+  .no-print { display: none !important; }
+}

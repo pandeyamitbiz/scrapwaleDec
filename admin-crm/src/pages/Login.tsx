@@ -39,9 +39,11 @@ export function Login() {
         )}
         {err && <div className="banner err" role="alert">{err}</div>}
         <button className="btn primary" disabled={busy}>{busy ? 'Checking...' : step === 'password' ? 'Continue' : 'Sign in'}</button>
-        <div className="banner info small">
-          Mock mode. Try admin@scrapwale.test, ops@, kyc@ or finance@scrapwale.test. Password admin123, code 123456.
-        </div>
+        {import.meta.env.DEV && (
+          <div className="banner info small">
+            Dev mock mode only (not in the built app). Try admin@scrapwale.test, ops@, kyc@ or finance@scrapwale.test. Password admin123, code 123456.
+          </div>
+        )}
       </form>
     </div>
   );

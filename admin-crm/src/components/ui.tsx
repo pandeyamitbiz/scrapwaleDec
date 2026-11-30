@@ -17,6 +17,7 @@ export const OrderBadge = ({ s }: { s: OrderStatus }) => (
 export const KycBadge = ({ s }: { s: KycStatus | 'NA' }) =>
   s === 'NA' ? <span className="muted">-</span> : <Badge tone={s === 'Approved' ? 'good' : s === 'Pending' ? 'warn' : 'bad'}>{s}</Badge>;
 const subTone: Record<SubState, Tone> = { Trial: 'info', Active: 'good', Grace: 'warn', Expired: 'bad', Free: 'mute' };
+export const SuspendedBadge = () => <Badge tone="bad">Suspended</Badge>;
 export const SubBadge = ({ s }: { s: SubState }) => <Badge tone={subTone[s]}>{s}</Badge>;
 
 export function PageHead({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) {

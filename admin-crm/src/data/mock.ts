@@ -1,6 +1,6 @@
 import type {
   AuditEntry, Category, City, Customer, NotificationTemplate, Role, TemplateChannel, Deletion, FeePlan, Lead, Order, OrderEvent, OrderItem, OrderStatus,
-  Payment, PriceMatrix, KycDoc, Rating, Segment, Settings, Staff, SubState, Vendor, KycStatus, Zone,
+  Payment, PriceChange, PriceMatrix, KycDoc, Rating, Segment, Settings, Staff, SubState, Vendor, KycStatus, Zone,
 } from './types';
 import { assignZone, km, nearestHubs } from './zones';
 
@@ -108,6 +108,9 @@ vendors.forEach((v, i) => {
     ...(v.gstin ? [{ id: `${v.id}-gst`, kind: 'GST certificate', fileName: 'gst-certificate.pdf', mime: 'application/pdf', sizeKb: 90 + ((i * 11) % 60), uploadedAt: up(4) }] : []),
   ];
 });
+
+const demoSuspended = vendors.find((v) => v.kyc === 'Approved' && v.sub === 'Active');
+if (demoSuspended) { demoSuspended.online = false; demoSuspended.suspended = { reason: 'Customers reported short weight on three pickups.', by: 'Super Admin', at: ago(3 * 1440) }; }
 
 // ---- customers ----
 export const customers: Customer[] = Array.from({ length: 40 }, (_, i) => {
@@ -258,6 +261,11 @@ export const deletions: Deletion[] = Array.from({ length: 6 }, (_, i) => ({
   requestedAt: ago(int(100, 60 * 24 * 20)), verified: i !== 4, status: (['Requested', 'Requested', 'In progress', 'Done', 'Requested', 'Done'] as const)[i],
 }));
 
+/** Newest first is done by the reader; entries are pushed in time order. */
+export const priceHistory: PriceChange[] = [
+  { key: 'newspaper|gurugram-dlf-phase-3|Household', at: ago(140), by: 'admin@scrapwale.test', fromPaise: 1400, toPaise: 1500, how: 'Edited by hand' },
+];
+
 export const audit: AuditEntry[] = [
   { id: 1, at: ago(12), actor: 'ops@scrapwale.test', action: 'Manual dispatch', target: 'SW-24103 to V1012' },
   { id: 2, at: ago(55), actor: 'kyc@scrapwale.test', action: 'KYC approved', target: 'V1008' },
@@ -296,6 +304,9 @@ export const templates: NotificationTemplate[] = [
   T('delete-done', 'Account deleted', 'Customer', 'SMS', [], 'Account deleted', 'Your Scrapwale account and personal details have been removed.', 'अकाउंट हटाया गया', 'आपका Scrapwale अकाउंट और निजी जानकारी हटा दी गई है।', false),
 ];
 export const cityList: City[] = cities.map((name) => ({ id: name.toLowerCase(), name, active: true }));
+/** Staff added after the first four. `active` false = disabled. */
+export const staffMeta: Record<string, { active: boolean; addedAt: string; authenticatorResetAt?: string }> =
+  Object.fromEntries(staff.map((s) => [s.email, { active: true, addedAt: ago(60 * 24 * 40) }]));
 export const roles: Role[] = staff.map((s) => ({
   id: s.role.toLowerCase().replace(/\s+/g, '-'), name: s.role, permissions: [...s.permissions], locked: s.role === 'Super Admin', members: 1,
 }));

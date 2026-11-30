@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { repo } from '../data/repo';
-import { useAuth } from '../auth';
 import type { Settings } from '../data/types';
 import { Badge, ErrorBox, OrderBadge, PageHead, Skeleton } from '../components/ui';
 
@@ -61,7 +60,6 @@ const FIELDS: { key: string; label: string; hint: string; group: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { staff } = useAuth();
   const { data, error, isLoading } = useQuery({ queryKey: ['settings'], queryFn: () => repo.settings.get() });
   const [s, setS] = useState<Settings>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -73,7 +71,7 @@ export function SettingsPage() {
     <>
       <PageHead title="Settings" sub="Changes apply to new orders and new vendor plans. Each save is audited."
         actions={<button className="btn primary" onClick={async () => {
-          try { await repo.settings.save(s, staff?.email ?? ''); setMsg({ ok: true, text: 'Saved.' }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+          try { await repo.settings.save(s); setMsg({ ok: true, text: 'Saved.' }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
         }}>Save settings</button>} />
       {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status" style={{ marginBottom: 12 }}>{msg.text}</div>}
       <div className="grid g2">

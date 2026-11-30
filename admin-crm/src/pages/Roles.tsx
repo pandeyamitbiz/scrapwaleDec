@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
-import { useAuth } from '../auth';
 import { PERMISSION_GROUPS, type Permission, type Role } from '../data/types';
 import { Badge, ConfirmDialog, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
 
 export function RolesPage() {
-  const { staff } = useAuth();
   const qc = useQueryClient();
   const { data, error, isLoading } = useQuery({ queryKey: ['roles'], queryFn: () => repo.roles.list() });
   const [sel, setSel] = useState('');
@@ -14,7 +12,6 @@ export function RolesPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const actor = staff?.email ?? '';
 
   const role = data?.find((r) => r.id === sel) ?? data?.[0];
   useEffect(() => { if (role) { setSel(role.id); setDraft(role.permissions); setMsg(null); } }, [role?.id, role?.permissions.join()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -26,7 +23,7 @@ export function RolesPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['roles'] });
 
   async function save() {
-    try { await repo.roles.save({ ...role!, permissions: draft }, actor); await refresh(); setMsg({ ok: true, text: 'Saved. Staff get the change the next time they sign in.' }); }
+    try { await repo.roles.save({ ...role!, permissions: draft }); await refresh(); setMsg({ ok: true, text: 'Saved. Staff get the change on their next request, or when they return to the tab.' }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   }
 
@@ -64,19 +61,19 @@ export function RolesPage() {
           <div className="hint">Seeing a page needs its "see" permission. Dangerous actions (refund, suspend, cancel) have their own permission.</div>
         </div>
       </div>
-      {adding && <NewRole actor={actor} onClose={() => setAdding(false)} onDone={async (id) => { await refresh(); setSel(id); }} />}
+      {adding && <NewRole onClose={() => setAdding(false)} onDone={async (id) => { await refresh(); setSel(id); }} />}
       {deleting && <ConfirmDialog title={`Delete ${role.name}?`} danger confirmLabel="Delete role" body="This cannot be undone. A role with staff in it cannot be deleted."
-        onConfirm={async () => { await repo.roles.remove(role.id, actor); setSel(''); await refresh(); }} onClose={() => setDeleting(false)} />}
+        onConfirm={async () => { await repo.roles.remove(role.id); setSel(''); await refresh(); }} onClose={() => setDeleting(false)} />}
     </>
   );
 }
 
-function NewRole({ actor, onClose, onDone }: { actor: string; onClose(): void; onDone(id: string): Promise<void> }) {
+function NewRole({ onClose, onDone }: { onClose(): void; onDone(id: string): Promise<void> }) {
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   async function go() {
     const r: Role = { id: name.trim().toLowerCase().replace(/\s+/g, '-'), name, permissions: [], locked: false, members: 0 };
-    try { await repo.roles.save(r, actor); await onDone(r.id); onClose(); } catch (e) { setErr((e as Error).message); }
+    try { await repo.roles.save(r); await onDone(r.id); onClose(); } catch (e) { setErr((e as Error).message); }
   }
   return (
     <Modal title="New role" onClose={onClose}>

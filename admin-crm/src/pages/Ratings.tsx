@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
 import type { Rating, RatingStatus } from '../data/types';
@@ -22,12 +22,19 @@ function actionsFor(r: Rating): Act[] {
 const LABEL: Record<Act, string> = { keep: 'Keep it', 'hide-comment': 'Hide comment', remove: 'Remove rating', restore: 'Restore' };
 
 export function RatingsPage() {
-  const { staff, can } = useAuth();
+  const { can } = useAuth();
   const qc = useQueryClient();
   const [sel, setSel] = useState<Rating | null>(null);
   const [act, setAct] = useState<Act | null>(null);
   const [tick, setTick] = useState(0);
-  const actor = staff?.email ?? 'unknown';
+  const counts = useQuery({ queryKey: ['ratings-counts', tick], queryFn: () => repo.ratings.counts() });
+  const c = counts.data;
+  /** Adds " (n)" to each option once the counts have loaded. */
+  const withCounts = (key: 'report' | 'stars' | 'status' | 'direction', label: string, options: string[]) => ({
+    key, label, options,
+    labels: c ? { '': `${label}: all (${c.all})`, ...Object.fromEntries(options.map((o) => [o, `${o} (${c.by[key][o] ?? 0})`])) } : undefined,
+  });
+  const vendorLink = (r: Rating, name: string) => <Link to={`/vendors/${r.vendorId}`} onClick={(e) => e.stopPropagation()}>{name}</Link>;
 
   const cols: Column<Rating>[] = [
     { key: 'stars', header: 'Stars', sortable: true, render: (r) => <span style={r.stars <= 2 ? { color: 'var(--color-danger-text)' } : undefined} aria-label={`${r.stars} of 5`}>{stars(r.stars)}</span> },
@@ -35,7 +42,7 @@ export function RatingsPage() {
       <span style={r.status !== 'Visible' ? { opacity: 0.6 } : undefined}>
         {r.status === 'Visible' ? r.comment : <i>{r.status === 'Removed' ? 'Removed by a moderator' : 'Comment hidden'}</i>}
       </span>) },
-    { key: 'who', header: 'From → about', render: (r) => <>{r.fromName} → {r.aboutName}<div className="muted small">{r.direction}</div></> },
+    { key: 'who', header: 'From → about', render: (r) => <>{r.direction === 'Vendor to customer' ? vendorLink(r, r.fromName) : r.fromName} → {r.direction === 'Customer to vendor' ? vendorLink(r, r.aboutName) : r.aboutName}<div className="muted small">{r.direction}</div></> },
     { key: 'orderId', header: 'Order', render: (r) => <span className="mono">{r.orderId}</span> },
     { key: 'at', header: 'Date', sortable: true, render: (r) => <span className="muted small">{when(r.at)}</span> },
     { key: 'status', header: 'Status', render: (r) => (
@@ -59,10 +66,10 @@ export function RatingsPage() {
         searchPlaceholder="Search order, name or comment"
         initialFilters={{ report: 'Waiting for a decision' }}
         filters={[
-          { key: 'report', label: 'Reports', options: ['Waiting for a decision'] },
-          { key: 'stars', label: 'Stars', options: ['1', '2', '3', '4', '5'] },
-          { key: 'status', label: 'Status', options: ['Visible', 'Comment hidden', 'Removed'] },
-          { key: 'direction', label: 'Direction', options: ['Customer to vendor', 'Vendor to customer'] },
+          withCounts('report', 'Reports', ['Waiting for a decision']),
+          withCounts('stars', 'Stars', ['1', '2', '3', '4', '5']),
+          withCounts('status', 'Status', ['Visible', 'Comment hidden', 'Removed']),
+          withCounts('direction', 'Direction', ['Customer to vendor', 'Vendor to customer']),
         ]}
         empty="Nothing waiting. Clear the filter to see every rating." />
 
@@ -70,8 +77,8 @@ export function RatingsPage() {
         <Modal title={`Rating on ${sel.orderId}`} onClose={() => setSel(null)}>
           <dl className="kv">
             <dt>Stars</dt><dd><span aria-label={`${sel.stars} of 5`}>{stars(sel.stars)}</span> <Badge tone={statusTone[sel.status]}>{sel.status}</Badge></dd>
-            <dt>From</dt><dd>{sel.fromName}</dd>
-            <dt>About</dt><dd>{sel.aboutName} <span className="muted small">({sel.direction})</span></dd>
+            <dt>From</dt><dd>{sel.direction === 'Vendor to customer' ? vendorLink(sel, sel.fromName) : sel.fromName}</dd>
+            <dt>About</dt><dd>{sel.direction === 'Customer to vendor' ? vendorLink(sel, sel.aboutName) : sel.aboutName} <span className="muted small">({sel.direction})</span></dd>
             <dt>When</dt><dd>{when(sel.at)}</dd>
             <dt>Order</dt><dd><Link to={`/orders/${sel.orderId}`}>{sel.orderId}</Link></dd>
           </dl>
@@ -90,7 +97,7 @@ export function RatingsPage() {
       {sel && act && (
         <ConfirmDialog title={`${LABEL[act]}?`} body={body[act]} confirmLabel={LABEL[act]} danger={act === 'remove'}
           reasonLabel={act === 'keep' || act === 'restore' ? 'Note (optional)' : 'Reason (kept in the audit log)'} reasonRequired={act === 'hide-comment' || act === 'remove'}
-          onConfirm={async (r) => { await repo.ratings.moderate(sel.id, act, r, actor); setTick((t) => t + 1); await qc.invalidateQueries(); setSel(null); }}
+          onConfirm={async (r) => { await repo.ratings.moderate(sel.id, act, r); setTick((t) => t + 1); await qc.invalidateQueries(); setSel(null); }}
           onClose={() => setAct(null)} />
       )}
     </>

@@ -16,9 +16,21 @@ export interface Order {
   /** Pickup pin and the price zone it was given. Rates above are a snapshot of this zone's price at booking. */
   lat: number; lng: number; zoneId?: string; zoneName?: string; zoneWhy: string;
   handledBy: 'Auto' | 'Admin'; priceQuotedAt: string; hubNote?: string;
+  /** Set when an admin closes a disputed order. The lines above then hold the corrected weights and rates. */
+  resolution?: DisputeResolution;
 }
+export type DisputeOutcome = 'Accept vendor weights' | 'Accept customer claim' | 'Set corrected weights';
+export interface DisputeResolution { outcome: DisputeOutcome; note: string; by: string; at: string; totalBeforePaise?: number; totalPaise: number }
+/** One corrected order line: actual kg and rate per kg (paise), in the same order as `Order.items`. */
+export interface CorrectedLine { actualKg: number; ratePaise: number }
+/** A vendor who may take an order, with straight-line distance from the pickup pin. */
+export type EligibleVendor = Vendor & { distanceKm: number };
 /** A file the vendor uploaded for KYC. The file itself is private; the CRM asks for a short-lived link each time. */
-export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string }
+export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string; review?: DocReview }
+/** The reviewer's verdict on one KYC file. `ok: false` means the vendor must upload a new photo; `note` says why. */
+export interface DocReview { ok: boolean; note?: string; by: string; at: string }
+/** Set while an admin has suspended a vendor. Separate from the fee plan: a lapsed plan is `sub`, a suspension is this. */
+export interface Suspension { reason: string; by: string; at: string }
 export type RatingStatus = 'Visible' | 'Comment hidden' | 'Removed';
 /**
  * One rating left after a completed order. `Comment hidden` keeps the stars in the average and hides only the words.
@@ -33,11 +45,13 @@ export interface Rating {
 export interface Vendor {
   kycDocs: KycDoc[];
   id: string; shop: string; owner: string; phone: string; city: string; gstin?: string;
-  kyc: KycStatus; kycReason?: string; online: boolean; sub: SubState; planName: string;
+  kyc: KycStatus; kycReason?: string; suspended?: Suspension; online: boolean; sub: SubState; planName: string;
   planEnds?: string; rating: number; completed: number; cancelRate: number;
   categories: string[]; segments: Segment[]; radiusKm: number; joinedAt: string;
   /** Hub (shop) location */ lat: number; lng: number;
 }
+/** When the oldest KYC file was uploaded. For a Pending vendor this is how long they have been waiting. */
+export const waitingSince = (v: Vendor) => v.kycDocs.map((d) => d.uploadedAt).sort()[0] ?? v.joinedAt;
 export interface Customer {
   id: string; name: string; phone: string; segment: Segment; city: string;
   orders: number; kyc: KycStatus | 'NA'; joinedAt: string; status: 'Active' | 'Suspended';
@@ -60,14 +74,20 @@ export interface NotificationTemplate {
 export interface Role { id: string; name: string; permissions: Permission[]; locked: boolean; members: number }
 /** key = `${subtypeId}|${zoneId}|${segment}`. Our price only; no fallback. Paise per kg. */
 export type PriceMatrix = Record<string, number>;
+/** One change to one price cell. `from` is empty when the price was first set. `how` says where the change came from. */
+export interface PriceChange { key: string; at: string; by: string; fromPaise?: number; toPaise: number; how: string; note?: string }
+export interface CopyPricesResult { added: number; updated: number; skipped: number }
 export interface FeePlan {
   id: string; name: string; kind: 'Subscription' | 'One-time'; period: 'Monthly' | 'Annual' | 'Once';
   pricePaise: number; requirement: 'Free' | 'Compulsory' | 'Optional'; active: boolean;
 }
+/** How many vendors are on one fee plan, in total and by plan state. Matched by plan name. */
+export interface PlanUsage { total: number; byState: Partial<Record<SubState, number>> }
 export interface Payment {
   id: string; vendor: string; plan: string; amountPaise: number; gstPaise: number;
   status: 'Captured' | 'Failed' | 'Refunded'; invoice?: string; at: string; method: string;
 }
+export interface InvoiceView { payment: Payment; vendor: { id: string; shop: string; owner: string; city: string; gstin?: string } | null }
 export interface Lead { id: string; kind: 'Contact' | 'Vendor interest'; name: string; phone: string; city: string; message: string; at: string; status: 'New' | 'Contacted' | 'Closed' }
 export interface Deletion { id: string; who: string; phone: string; app: 'Customer' | 'Vendor' | 'Web'; requestedAt: string; verified: boolean; status: 'Requested' | 'In progress' | 'Done' }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target: string }
@@ -115,3 +135,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
 ];
 
 export interface Staff { email: string; name: string; role: string; permissions: Permission[] }
+/** One row on the Staff page. `active: false` means disabled: the person cannot sign in and an open session stops at the next call. */
+export interface StaffMember { email: string; name: string; role: string; active: boolean; addedAt: string; authenticatorResetAt?: string }
+/** Filters for the audit log: who, what, and a date range (yyyy-mm-dd, India time). All optional. */
+export interface AuditFilterOptions { actors: string[]; actions: string[] }

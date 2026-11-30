@@ -3,10 +3,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import type { KycDoc, Vendor } from '../data/types';
-import { when } from '../format';
+import { waitingSince, type KycDoc, type Rating, type Vendor } from '../data/types';
+import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
-import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, PageHead, Skeleton, SubBadge } from '../components/ui';
+import { ChangePlanDialog, ExtendTrialDialog } from './Subscriptions';
+import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
 
 export function VendorsPage() {
   const nav = useNavigate();
@@ -15,18 +16,20 @@ export function VendorsPage() {
     { key: 'shop', header: 'Shop', sortable: true, render: (v) => <>{v.shop}<div className="muted small">{v.owner} · {v.phone}</div></> },
     { key: 'city', header: 'City', sortable: true, render: (v) => v.city },
     { key: 'kyc', header: 'KYC', render: (v) => <KycBadge s={v.kyc} /> },
+    { key: 'age', header: 'Waiting', render: (v) => v.kyc === 'Pending' ? <span title={when(waitingSince(v))}>{ago(waitingSince(v))}</span> : <span className="muted">-</span> },
     { key: 'sub', header: 'Fee plan', render: (v) => <SubBadge s={v.sub} /> },
-    { key: 'online', header: 'Now', render: (v) => <Badge tone={v.online ? 'good' : 'mute'}>{v.online ? 'Online' : 'Offline'}</Badge> },
+    { key: 'online', header: 'Now', render: (v) => v.suspended ? <SuspendedBadge /> : <Badge tone={v.online ? 'good' : 'mute'}>{v.online ? 'Online' : 'Offline'}</Badge> },
     { key: 'rating', header: 'Rating', sortable: true, className: 'right', render: (v) => `★ ${v.rating}` },
     { key: 'completed', header: 'Pickups', sortable: true, className: 'right', render: (v) => v.completed },
   ];
   return (
     <>
-      <PageHead title="Vendors" sub="Onboarding, KYC and fee plan status" />
+      <PageHead title="Vendors" sub="Pending KYC first, longest waiting at the top. Click a heading to sort instead." />
       <DataTable name="vendors" columns={cols} fetch={(p) => repo.vendors.list(p)} onRow={(v) => nav(`/vendors/${v.id}`)}
         searchPlaceholder="Search shop, owner, phone or ID"
         filters={[
           { key: 'kyc', label: 'KYC', options: ['Pending', 'Approved', 'Rejected'] },
+          { key: 'status', label: 'Status', options: ['Suspended', 'Not suspended'] },
           { key: 'sub', label: 'Fee plan', options: ['Trial', 'Active', 'Grace', 'Expired', 'Free'] },
           { key: 'city', label: 'City', options: repo.catalog.cities() },
         ]} />
@@ -35,7 +38,7 @@ export function VendorsPage() {
 }
 
 /** Opens one KYC file through a short-lived link. Asking for the link is what writes the audit entry. */
-function DocViewer({ vendorId, doc, actor, onClose }: { vendorId: string; doc: KycDoc; actor: string; onClose(): void }) {
+function DocViewer({ vendorId, doc, onClose }: { vendorId: string; doc: KycDoc; onClose(): void }) {
   const [file, setFile] = useState<{ url: string; mime: string; expiresAt: string } | null>(null);
   const [err, setErr] = useState('');
   const [expired, setExpired] = useState(false);
@@ -45,14 +48,14 @@ function DocViewer({ vendorId, doc, actor, onClose }: { vendorId: string; doc: K
     let live = true, t: ReturnType<typeof setTimeout> | undefined;
     setFile(null); setExpired(false); setErr('');
     // One request per open, even though React runs effects twice in development: a second request would write a second audit entry.
-    if (!req.current || req.current.n !== n) req.current = { n, p: repo.vendors.openDoc(vendorId, doc.id, actor) };
+    if (!req.current || req.current.n !== n) req.current = { n, p: repo.vendors.openDoc(vendorId, doc.id) };
     req.current.p.then((f) => {
       if (!live) return;
       setFile(f);
       t = setTimeout(() => { setExpired(true); setFile(null); }, Math.max(0, +new Date(f.expiresAt) - Date.now()));
     }).catch((e) => live && setErr((e as Error).message));
     return () => { live = false; if (t) clearTimeout(t); };
-  }, [vendorId, doc.id, actor, n]);
+  }, [vendorId, doc.id, n]);
   return (
     <Modal title={doc.kind} onClose={onClose}>
       {err && <div className="banner err" role="alert">{err}</div>}
@@ -70,41 +73,181 @@ function DocViewer({ vendorId, doc, actor, onClose }: { vendorId: string; doc: K
   );
 }
 
+function FlagDialog({ doc, onSave, onClose }: { doc: KycDoc; onSave(note: string): Promise<unknown>; onClose(): void }) {
+  return <ConfirmDialog title={`${doc.kind}: needs a new photo`} danger confirmLabel="Save" reasonLabel="What is wrong with this file? (the vendor will see this)" reasonRequired
+    onConfirm={(r) => onSave(r)} onClose={onClose} />;
+}
+
+/** The reject reason starts from the files marked "needs a new photo", and the reviewer can edit it. */
+function RejectDialog({ vendor, draft, onConfirm, onClose }: { vendor: Vendor; draft: string; onConfirm(reason: string): Promise<unknown>; onClose(): void }) {
+  const [reason, setReason] = useState(draft);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const was = vendor.kyc === 'Approved';
+  async function go() {
+    if (!reason.trim()) { setErr('Please write a reason.'); return; }
+    setBusy(true); setErr('');
+    try { await onConfirm(reason.trim()); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
+  return (
+    <Modal title={was ? 'Withdraw approval' : 'Reject KYC'} onClose={onClose}>
+      {was && <div className="small">{vendor.shop} goes offline now and cannot get orders until they fix this and you approve again.</div>}
+      <div className="field"><label>What should the vendor fix? (they will see this)</label>
+        <textarea className="input" rows={4} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus /></div>
+      {!draft && <div className="hint">Tip: mark files as "New photo" first and this box fills itself.</div>}
+      {err && <div className="banner err" role="alert">{err}</div>}
+      <div className="actions">
+        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn danger" onClick={go} disabled={busy}>{busy ? 'Working...' : was ? 'Withdraw approval' : 'Reject'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+function RadiusDialog({ vendor, onSave, onClose }: { vendor: Vendor; onSave(km: number): Promise<unknown>; onClose(): void }) {
+  const [val, setVal] = useState(String(vendor.radiusKm));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function go() {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0.5 || n > 50) { setErr('Enter a radius between 0.5 and 50 km.'); return; }
+    setBusy(true); setErr('');
+    try { await onSave(n); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
+  return (
+    <Modal title="Change service radius" onClose={onClose}>
+      <div className="small">Orders are offered only to vendors whose radius covers the pickup pin. Matching steps are set in Settings.</div>
+      <div className="field"><label htmlFor="radius">Service radius (km)</label>
+        <input id="radius" className="input" inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} autoFocus /></div>
+      {err && <div className="banner err" role="alert">{err}</div>}
+      <div className="actions">
+        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save radius'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Orders, ratings and payments for one vendor. A tab shows only if the signed-in role may see that data. */
+/** How many of each star the vendor has, counting what counts in the average (Visible and Comment hidden; not Removed). */
+function StarsHistogram({ rows }: { rows: Rating[] }) {
+  const counted = rows.filter((r) => r.status !== 'Removed');
+  const n = counted.length;
+  const per = [5, 4, 3, 2, 1].map((s) => ({ s, k: counted.filter((r) => r.stars === s).length }));
+  const avg = n ? Math.round((counted.reduce((a, r) => a + r.stars, 0) / n) * 10) / 10 : 0;
+  const removed = rows.length - n;
+  if (rows.length === 0) return null;
+  return (
+    <div style={{ marginBottom: 12 }} aria-label="Stars histogram">
+      <div style={{ marginBottom: 6 }}><b>★ {n ? avg : '-'}</b> <span className="muted small">from {n} rating{n === 1 ? '' : 's'}{removed ? `. ${removed} removed, not counted` : ''}</span></div>
+      {per.map(({ s, k }) => (
+        <div key={s} className="row small" style={{ gap: 8, marginBottom: 2 }}>
+          <span style={{ width: 28 }}>{s} ★</span>
+          <span style={{ flex: 1, maxWidth: 260, height: 10, background: 'var(--color-border, #e5e5e5)', borderRadius: 5, overflow: 'hidden' }}
+            role="img" aria-label={`${k} of ${n} ratings have ${s} stars`}>
+            <span style={{ display: 'block', height: '100%', width: n ? `${(k / n) * 100}%` : 0, background: s <= 2 ? 'var(--color-danger-text, #b3261e)' : 'var(--color-primary, #2e7d32)' }} />
+          </span>
+          <span className="muted" style={{ width: 28, textAlign: 'right' }}>{k}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: 'orders' | 'ratings' | 'payments'; setTab(t: 'orders' | 'ratings' | 'payments'): void }) {
+  const { can } = useAuth();
+  const tabs = [
+    { key: 'orders' as const, label: 'Orders', ok: can('orders.view') },
+    { key: 'ratings' as const, label: 'Ratings', ok: can('ratings.moderate') },
+    { key: 'payments' as const, label: 'Payments', ok: can('payments.view') },
+  ].filter((t) => t.ok);
+  if (tabs.length === 0) return null;
+  const active = tabs.some((t) => t.key === tab) ? tab : tabs[0].key;
+  const all = { page: 1, pageSize: 200 };
+  const orders = useQuery({ queryKey: ['vendor-orders', vendor.id], enabled: active === 'orders',
+    queryFn: async () => (await repo.orders.list({ ...all, q: vendor.shop })).rows.filter((o) => o.vendorId === vendor.id) });
+  const ratings = useQuery({ queryKey: ['vendor-ratings', vendor.id], enabled: active === 'ratings',
+    queryFn: async () => (await repo.ratings.list({ ...all, filters: { direction: 'Customer to vendor' } })).rows.filter((r) => r.vendorId === vendor.id) });
+  const pays = useQuery({ queryKey: ['vendor-payments', vendor.id], enabled: active === 'payments',
+    queryFn: async () => (await repo.payments.list({ ...all, q: vendor.shop })).rows.filter((x) => x.vendor === vendor.shop) });
+  const q = active === 'orders' ? orders : active === 'ratings' ? ratings : pays;
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <div className="row" role="tablist" aria-label="Vendor activity" style={{ marginBottom: 8 }}>
+        {tabs.map((t) => <button key={t.key} role="tab" aria-selected={active === t.key} className={`btn sm ${active === t.key ? 'primary' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}
+      </div>
+      {active === 'ratings' && ratings.data && <StarsHistogram rows={ratings.data} />}
+      {q.error ? <ErrorBox error={q.error} retry={() => q.refetch()} /> : q.isLoading || !q.data ? <Skeleton n={3} /> : (
+        <table>
+          {active === 'orders' && <>
+            <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th className="right">Total</th><th>Placed</th></tr></thead>
+            <tbody>{orders.data?.map((o) => <tr key={o.id}>
+              <td><Link to={`/orders/${o.id}`} className="mono">{o.id}</Link></td><td>{o.customer}</td><td><OrderBadge s={o.status} /></td>
+              <td className="right">{rupees(o.totalPaise ?? o.estimatePaise)}</td><td>{when(o.createdAt)}</td></tr>)}</tbody></>}
+          {active === 'ratings' && <>
+            <thead><tr><th>Order</th><th>From</th><th>Stars</th><th>Comment</th><th>Status</th></tr></thead>
+            <tbody>{ratings.data?.map((r) => <tr key={r.id}>
+              <td><Link to={`/orders/${r.orderId}`} className="mono">{r.orderId}</Link></td><td>{r.fromName}</td><td>{'★'.repeat(r.stars)}{'☆'.repeat(5 - r.stars)}</td>
+              <td>{r.status === 'Visible' ? r.comment : <span className="muted">Hidden</span>}</td><td>{r.status}</td></tr>)}</tbody></>}
+          {active === 'payments' && <>
+            <thead><tr><th>Payment</th><th>Plan</th><th className="right">Amount</th><th>Status</th><th>Date</th></tr></thead>
+            <tbody>{pays.data?.map((x) => <tr key={x.id}>
+              <td className="mono">{x.id}</td><td>{x.plan}</td><td className="right">{rupees(x.amountPaise)}</td><td>{x.status}</td><td>{when(x.at)}</td></tr>)}</tbody></>}
+        </table>
+      )}
+      {q.data && q.data.length === 0 && <div className="empty">Nothing yet for this vendor.</div>}
+    </div>
+  );
+}
+
 export function VendorDetailPage() {
   const { id = '' } = useParams();
-  const { staff, can } = useAuth();
+  const { can } = useAuth();
   const qc = useQueryClient();
-  const [dlg, setDlg] = useState<'approve' | 'reject' | 'suspend' | 'reinstate' | null>(null);
+  const [dlg, setDlg] = useState<'approve' | 'reject' | 'suspend' | 'reinstate' | 'plan' | 'trial' | null>(null);
   const [doc, setDoc] = useState<KycDoc | null>(null);
+  const [flag, setFlag] = useState<KycDoc | null>(null);
+  const [rowErr, setRowErr] = useState('');
+  const [radiusOpen, setRadiusOpen] = useState(false);
+  const [tab, setTab] = useState<'orders' | 'ratings' | 'payments'>('orders');
   const { data: v, error, isLoading, refetch } = useQuery({ queryKey: ['vendor', id], queryFn: () => repo.vendors.get(id) });
-  const actor = staff?.email ?? 'unknown';
   const done = async () => { await qc.invalidateQueries(); };
   if (error) return <ErrorBox error={error} retry={() => refetch()} />;
   if (isLoading || !v) return <Skeleton n={8} />;
-  const suspended = v.kyc === 'Approved' && v.sub === 'Expired' && !v.online;
+  const suspended = !!v.suspended;
+  const review = async (d: KycDoc, ok: boolean | null, note?: string) => {
+    setRowErr('');
+    try { await repo.vendors.reviewDoc(v.id, d.id, ok, note); await done(); } catch (e) { setRowErr((e as Error).message); }
+  };
+  const flagged = v.kycDocs.filter((d) => d.review?.ok === false);
+  const allOk = v.kycDocs.length > 0 && v.kycDocs.every((d) => d.review?.ok === true);
+  const draftReason = flagged.map((d) => `${d.kind}: ${d.review?.note}`).join('\n');
 
   return (
     <>
       <PageHead title={v.shop} sub={`${v.id} · ${v.owner} · ${v.phone}`}
         actions={<>
-          {can('vendors.kyc') && v.kyc !== 'Approved' && <button className="btn primary" onClick={() => setDlg('approve')}>Approve KYC</button>}
-          {can('vendors.kyc') && v.kyc === 'Pending' && <button className="btn danger" onClick={() => setDlg('reject')}>Reject KYC</button>}
+          {can('vendors.kyc') && v.kyc !== 'Approved' && <button className="btn primary" onClick={() => setDlg('approve')} disabled={!allOk}
+            title={allOk ? undefined : 'Mark every file OK first'}>Approve KYC</button>}
+          {can('vendors.kyc') && v.kyc !== 'Rejected' && <button className="btn danger" onClick={() => setDlg('reject')}>{v.kyc === 'Approved' ? 'Withdraw approval' : 'Reject KYC'}</button>}
           {can('vendors.kyc') && v.kyc === 'Approved' && (suspended
             ? <button className="btn" onClick={() => setDlg('reinstate')}>Reinstate</button>
             : <button className="btn danger" onClick={() => setDlg('suspend')}>Suspend</button>)}
         </>} />
       <p className="small"><Link to="/vendors">← All vendors</Link></p>
       {v.kyc === 'Rejected' && <div className="banner err" style={{ marginBottom: 16 }}>Rejected: {v.kycReason}</div>}
+      {v.suspended && <div className="banner err" style={{ marginBottom: 16 }}>
+        Suspended {when(v.suspended.at)} by {v.suspended.by}: {v.suspended.reason}. Their fee plan ({v.planName}, {v.sub}) is unchanged.</div>}
       <div className="grid g2">
         <div className="card">
           <h2>Shop</h2>
           <dl className="kv">
-            <dt>KYC</dt><dd><KycBadge s={v.kyc} /></dd>
+            <dt>KYC</dt><dd><KycBadge s={v.kyc} /> {v.suspended && <SuspendedBadge />}</dd>
             <dt>City</dt><dd>{v.city}</dd>
             <dt>GSTIN</dt><dd>{v.gstin ?? <span className="muted">Not given</span>}</dd>
             <dt>Serves</dt><dd>{v.segments.join(' and ')}</dd>
             <dt>Takes</dt><dd>{v.categories.join(', ')}</dd>
-            <dt>Radius</dt><dd>{v.radiusKm} km</dd>
+            <dt>Radius</dt><dd>{v.radiusKm} km {can('vendors.kyc') && <button className="btn sm" onClick={() => setRadiusOpen(true)}>Change</button>}</dd>
             <dt>Joined</dt><dd>{when(v.joinedAt)}</dd>
           </dl>
           <h2 style={{ marginTop: 16 }}>KYC files</h2>
@@ -112,15 +255,24 @@ export function VendorDetailPage() {
             <tbody>
               {v.kycDocs.map((d) => (
                 <tr key={d.id}>
-                  <td>{d.kind}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div></td>
+                  <td>{d.kind}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div>
+                    {d.review && <div className="small" style={{ marginTop: 4 }}>
+                      <Badge tone={d.review.ok ? 'good' : 'bad'}>{d.review.ok ? 'OK' : 'Needs a new photo'}</Badge>{' '}
+                      <span className="muted">{d.review.by}, {when(d.review.at)}{d.review.note ? `: ${d.review.note}` : ''}</span></div>}</td>
                   <td className="right">{can('vendors.kyc')
-                    ? <button className="btn sm" onClick={() => setDoc(d)}>View</button>
+                    ? <div className="row" style={{ justifyContent: 'flex-end' }}>
+                        <button className="btn sm" onClick={() => setDoc(d)}>View</button>
+                        <button className="btn sm" disabled={d.review?.ok === true} onClick={() => review(d, true)} aria-label={`Mark ${d.kind} OK`}>OK</button>
+                        <button className="btn sm danger" onClick={() => setFlag(d)} aria-label={`Mark ${d.kind} as needing a new photo`}>New photo</button>
+                        {d.review && <button className="btn sm" onClick={() => review(d, null)} aria-label={`Clear review of ${d.kind}`}>Clear</button>}
+                      </div>
                     : <span className="muted small">Needs KYC permission</span>}</td>
                 </tr>
               ))}
               {v.kycDocs.length === 0 && <tr><td className="muted">No files uploaded yet.</td></tr>}
             </tbody>
           </table>
+          {rowErr && <div className="banner err" role="alert" style={{ marginTop: 8 }}>{rowErr}</div>}
           <div className="hint" style={{ marginTop: 10 }}>Files are private. Each view opens a link that stops working after 5 minutes, and is written to the audit log.</div>
         </div>
         <div className="card">
@@ -133,18 +285,28 @@ export function VendorDetailPage() {
             <dt>Cancel rate</dt><dd>{v.cancelRate}%</dd>
             <dt>Status now</dt><dd><Badge tone={v.online ? 'good' : 'mute'}>{v.online ? 'Online' : 'Offline'}</Badge></dd>
           </dl>
+          {can('plans.edit') && <div className="row" style={{ marginTop: 12 }}>
+            <button className="btn sm" disabled={v.sub === 'Free'} onClick={() => setDlg('plan')}>Change plan</button>
+            <button className="btn sm" disabled={v.sub !== 'Trial'} title={v.sub === 'Trial' ? undefined : 'Only vendors in Trial can be extended'} onClick={() => setDlg('trial')}>Extend trial</button>
+          </div>}
         </div>
       </div>
 
-      {doc && <DocViewer vendorId={v.id} doc={doc} actor={actor} onClose={() => setDoc(null)} />}
+      {dlg === 'plan' && <ChangePlanDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
+      {dlg === 'trial' && <ExtendTrialDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
+      <VendorTabs vendor={v} tab={tab} setTab={setTab} />
+      {radiusOpen && <RadiusDialog vendor={v} onSave={(km) => repo.vendors.setRadius(v.id, km).then(done)} onClose={() => setRadiusOpen(false)} />}
+      {doc && <DocViewer vendorId={v.id} doc={doc} onClose={() => setDoc(null)} />}
       {dlg === 'approve' && <ConfirmDialog title="Approve this vendor?" confirmLabel="Approve" body={`${v.shop} can go online and receive orders once their fee plan is in order.`}
-        onConfirm={async () => { await repo.vendors.decideKyc(v.id, 'Approved', '', actor); await done(); }} onClose={() => setDlg(null)} />}
-      {dlg === 'reject' && <ConfirmDialog title="Reject KYC" danger confirmLabel="Reject" reasonLabel="What should the vendor fix? (they will see this)" reasonRequired
-        onConfirm={async (r) => { await repo.vendors.decideKyc(v.id, 'Rejected', r, actor); await done(); }} onClose={() => setDlg(null)} />}
-      {dlg === 'suspend' && <ConfirmDialog title="Suspend this vendor?" danger confirmLabel="Suspend" body="They go offline now and stop getting orders. Their history stays."
-        onConfirm={async () => { await repo.vendors.setSuspended(v.id, true, actor); await done(); }} onClose={() => setDlg(null)} />}
+        onConfirm={async () => { await repo.vendors.decideKyc(v.id, 'Approved', ''); await done(); }} onClose={() => setDlg(null)} />}
+      {flag && <FlagDialog doc={flag} onSave={(note) => repo.vendors.reviewDoc(v.id, flag.id, false, note).then(done)} onClose={() => setFlag(null)} />}
+      {dlg === 'reject' && <RejectDialog vendor={v} draft={draftReason}
+        onConfirm={async (r) => { await repo.vendors.decideKyc(v.id, 'Rejected', r); await done(); }} onClose={() => setDlg(null)} />}
+      {dlg === 'suspend' && <ConfirmDialog title="Suspend this vendor?" danger confirmLabel="Suspend" body="They go offline now and stop getting orders. Their history and fee plan stay as they are."
+        reasonLabel="Why are you suspending them? (kept in the audit log)" reasonRequired
+        onConfirm={async (r) => { await repo.vendors.setSuspended(v.id, true, r); await done(); }} onClose={() => setDlg(null)} />}
       {dlg === 'reinstate' && <ConfirmDialog title="Reinstate this vendor?" confirmLabel="Reinstate"
-        onConfirm={async () => { await repo.vendors.setSuspended(v.id, false, actor); await done(); }} onClose={() => setDlg(null)} />}
+        onConfirm={async () => { await repo.vendors.setSuspended(v.id, false); await done(); }} onClose={() => setDlg(null)} />}
     </>
   );
 }

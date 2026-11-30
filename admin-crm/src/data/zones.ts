@@ -38,7 +38,7 @@ export function assignZone(zones: Zone[], p: Point): Assignment {
 /** Vendors who may take an order: KYC approved, subscription active (trial counts), and the pin is inside their service radius. Nearest hub first. */
 export function nearestHubs(vendors: Vendor[], p: Point): { vendor: Vendor; km: number }[] {
   return vendors
-    .filter((v) => v.kyc === 'Approved' && (v.sub === 'Active' || v.sub === 'Trial'))
+    .filter((v) => v.kyc === 'Approved' && !v.suspended && (v.sub === 'Active' || v.sub === 'Trial'))
     .map((vendor) => ({ vendor, km: km(vendor, p) }))
     .filter((x) => x.km <= x.vendor.radiusKm)
     .sort((a, b) => a.km - b.km);

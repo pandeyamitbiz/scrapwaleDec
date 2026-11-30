@@ -4,7 +4,8 @@ import type { ListParams, Page } from '../data/types';
 import { ErrorBox, Skeleton } from './ui';
 
 export interface Column<T> { key: string; header: string; sortable?: boolean; className?: string; render(row: T): ReactNode }
-export interface FilterDef { key: string; label: string; options: string[] }
+/** `labels` replaces what an option shows (key is the option value; key '' is the "all" entry), e.g. to add a count. The value sent stays the same. */
+export interface FilterDef { key: string; label: string; options: string[]; labels?: Record<string, string> }
 
 export function useDebounced<T>(v: T, ms = 300) {
   const [d, setD] = useState(v);
@@ -17,6 +18,10 @@ export function DataTable<T extends { id: string | number }>(props: {
   name: string; columns: Column<T>[]; filters?: FilterDef[]; searchPlaceholder?: string; pageSize?: number;
   fetch(p: ListParams): Promise<Page<T>>; onRow?(row: T): void; initialFilters?: Record<string, string>;
   empty?: string; refreshKey?: unknown;
+  /** Adds From and To date boxes. They are sent as filters `from` and `to` (yyyy-mm-dd). */
+  dateRange?: boolean;
+  /** Extra controls at the right end of the toolbar. Gets the current search, filters and sort, e.g. for an export button. */
+  toolbarExtra?(params: ListParams): ReactNode;
 }) {
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>(props.initialFilters ?? {});
@@ -45,14 +50,21 @@ export function DataTable<T extends { id: string | number }>(props: {
         {props.filters?.map((f) => (
           <select key={f.key} className="input" aria-label={f.label} value={filters[f.key] ?? ''}
             onChange={(e) => setFilters({ ...filters, [f.key]: e.target.value })}>
-            <option value="">{f.label}: all</option>
-            {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            <option value="">{f.labels?.[''] ?? `${f.label}: all`}</option>
+            {f.options.map((o) => <option key={o} value={o}>{f.labels?.[o] ?? o}</option>)}
           </select>
+        ))}
+        {props.dateRange && (['from', 'to'] as const).map((k) => (
+          <label key={k} className="row small muted" style={{ gap: 4 }}>{k === 'from' ? 'From' : 'To'}
+            <input type="date" className="input" value={filters[k] ?? ''} min={k === 'to' ? filters.from || undefined : undefined} max={k === 'from' ? filters.to || undefined : undefined}
+              onChange={(e) => setFilters({ ...filters, [k]: e.target.value })} />
+          </label>
         ))}
         {(q || Object.values(filters).some(Boolean)) && (
           <button className="btn sm ghost" onClick={() => { setQ(''); setFilters({}); }}>Clear</button>
         )}
         <span className="grow" />{isFetching && <span className="muted small">Updating...</span>}
+        {props.toolbarExtra?.(params)}
       </div>
       {error ? <div style={{ padding: 12 }}><ErrorBox error={error} retry={() => refetch()} /></div> : isLoading ? <Skeleton n={6} /> : (
         <>

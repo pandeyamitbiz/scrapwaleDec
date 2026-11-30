@@ -9,13 +9,13 @@ import { Badge, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
 const blank = (city: string): Zone => ({ id: '', city, name: '', lat: 0, lng: 0, radiusKm: 4, priority: 1, active: true });
 
 export function ZonesPage() {
-  const { staff } = useAuth();
+  const { can } = useAuth();
   const qc = useQueryClient();
   const [edit, setEdit] = useState<Zone | null>(null);
   const [city, setCity] = useState('');
   const [pin, setPin] = useState<{ lat: number; lng: number; n: number } | null>(null);
   const zones = useQuery({ queryKey: ['zones'], queryFn: () => repo.zones.list() });
-  const vendors = useQuery({ queryKey: ['vendors-all'], queryFn: () => repo.vendors.list({ page: 1, pageSize: 200 }) });
+  const vendors = useQuery({ queryKey: ['vendors-all'], queryFn: () => repo.vendors.list({ page: 1, pageSize: 200 }), enabled: can('vendors.view') });
   const prices = useQuery({ queryKey: ['prices'], queryFn: () => repo.catalog.prices() });
   if (zones.error || prices.error) return <ErrorBox error={zones.error ?? prices.error} />;
   if (!zones.data || !prices.data) return <Skeleton n={8} />;
@@ -68,7 +68,7 @@ export function ZonesPage() {
         Where zones overlap, the nearest centre wins. Priority only breaks an exact tie (lower number wins). Overlapping zones with different prices are flagged so a customer near the edge is never a surprise.
       </div>
       {edit && <ZoneDialog zone={edit} zones={Z} onClose={() => setEdit(null)}
-        onSave={async (z, copy) => { await repo.zones.save(z, staff?.email ?? '', copy); await qc.invalidateQueries({ queryKey: ['zones'] }); await qc.invalidateQueries({ queryKey: ['prices'] }); }} />}
+        onSave={async (z, copy) => { await repo.zones.save(z, copy); await qc.invalidateQueries({ queryKey: ['zones'] }); await qc.invalidateQueries({ queryKey: ['prices'] }); }} />}
     </>
   );
 }
