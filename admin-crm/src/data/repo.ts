@@ -230,7 +230,8 @@ export const mockRepo: Repo = {
     setToken(s.email);
     return delay(current());
   },
-  me: () => delay(current(), 40),
+  // async, so a signed-out caller gets a rejected promise (auth.tsx shows the sign-in screen) instead of a synchronous throw during render
+  me: async () => delay(current(), 40),
   async logout() { setToken(null); return delay(undefined, 20); },
   async dashboard() {
     need('orders.view', 'vendors.view');
