@@ -27,7 +27,7 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
   @override
   void initState() {
     super.initState();
-    startLoad('reschedule', ms: 800);
+    startLoad('reschedule');
   }
 
   Future<void> _go() async {
@@ -50,7 +50,9 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
       _fail = false;
     });
     try {
-      await ref.read(ordersProvider.notifier).reschedule(widget.orderId, txt);
+      await ref
+          .read(ordersProvider.notifier)
+          .reschedule(widget.orderId, txt, slotStart(_day, _slot));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -156,16 +158,14 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
           chips([
             for (var i = 0; i < 5; i++)
               Opacity(
-                opacity: i == 3 ? .5 : 1,
+                opacity: 1,
                 child: ChoiceChipX(
-                  label:
-                      '${dayLabel(ref, i)} · ${dayOfMonth(i)}${i == 3 ? ' · ${ref.t('rsFull')}' : ''}',
+                  label: '${dayLabel(ref, i)} · ${dayOfMonth(i)}',
                   selected: _day == i,
                   onTap: () {
-                    if (i == 3) return;
                     setState(() {
                       _day = i;
-                      if (i == 0 && _slot < 2) _slot = -1;
+                      if (_slot >= 0 && slotTooSoon(i, _slot)) _slot = -1;
                       _err = '';
                       _fail = false;
                     });
@@ -180,13 +180,13 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
           chips([
             for (var i = 0; i < 5; i++)
               Opacity(
-                opacity: _day == 0 && i < 2 ? .5 : 1,
+                opacity: _day >= 0 && slotTooSoon(_day, i) ? .5 : 1,
                 child: ChoiceChipX(
                   label:
-                      '${slotLabel(ref, i)}${_day == 0 && i < 2 ? ' · ${ref.t('rsLate')}' : ''}',
+                      '${slotLabel(ref, i)}${_day >= 0 && slotTooSoon(_day, i) ? ' · ${ref.t('rsLate')}' : ''}',
                   selected: _slot == i,
                   onTap: () {
-                    if (_day == 0 && i < 2) return;
+                    if (_day >= 0 && slotTooSoon(_day, i)) return;
                     setState(() {
                       _slot = i;
                       _err = '';

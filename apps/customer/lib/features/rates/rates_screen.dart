@@ -11,7 +11,7 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
 
-/// Rates for the active profile. Mock data; backend later: resolve-price per city and segment.
+/// Rates for the active profile: our price in the zone of the customer's default address, or the range across zones until they have one.
 class RatesTab extends ConsumerStatefulWidget {
   const RatesTab({super.key});
   @override
@@ -25,7 +25,13 @@ class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    startLoad('rates', ms: 700);
+    startLoad('rates', load: _load);
+  }
+
+  Future<void> _load() {
+    final p = ref.read(customerProvider).active;
+    final a = ref.read(addressesProvider).where((e) => e.profile == p).firstOrNull;
+    return ref.read(catalogProvider.notifier).load(p, pincode: a?.pincode);
   }
 
   @override
@@ -34,10 +40,10 @@ class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
     super.dispose();
   }
 
-  Widget _delta(int d) {
+  Widget _delta(double d) {
     if (d == 0) return DeltaChip(label: ref.t('rkFlat'), up: false);
     return DeltaChip(
-      label: ref.t(d > 0 ? 'rkUp' : 'rkDown', {'n': d.abs()}),
+      label: ref.t(d > 0 ? 'rkUp' : 'rkDown', {'n': fmtRate(d.abs())}),
       up: d > 0,
       icon: d > 0 ? LucideIcons.arrowUp : LucideIcons.arrowDown,
     );
@@ -48,18 +54,20 @@ class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
     final cs = ref.watch(customerProvider);
     final c = context.c;
     final q = _q.trim().toLowerCase();
-    final rows = scrapTypes
-        .where(
-          (s) =>
-              s.profile == cs.active &&
-              (q.isEmpty || ref.t('n_${s.id}').toLowerCase().contains(q)),
-        )
+    final rows = ref
+        .watch(catalogProvider)
+        .of(cs.active)
+        .where((s) => q.isEmpty || s.name.toLowerCase().contains(q))
         .toList();
     return Column(
       children: [
         TabHeader(
           title: ref.t('rkT'),
-          subtitle: '${ref.t('rkCity')} · ${ref.t('rkUpd')}',
+          subtitle: ref
+              .watch(addressesProvider)
+              .where((e) => e.profile == cs.active)
+              .map((e) => e.area)
+              .firstOrNull ?? ref.t('rkAny'),
           trailing: const Padding(
             padding: EdgeInsets.only(right: Sp.s2),
             child: ProfileChip(),
@@ -146,11 +154,11 @@ class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      ref.t('n_${s.id}'),
+                                      s.name,
                                       style: context.tt.labelMedium,
                                     ),
                                     Text(
-                                      '₹${s.low}–${s.high} ${ref.t(s.piece ? 'rkPc' : 'rkKg')}',
+                                      '${s.priceText} ${ref.t('rkKg')}',
                                       style: context.tt.bodyMedium!.copyWith(
                                         color: c.textMuted,
                                       ),

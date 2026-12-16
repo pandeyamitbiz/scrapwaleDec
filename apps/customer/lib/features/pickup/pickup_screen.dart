@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +8,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
@@ -30,9 +34,10 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   String? _addrId;
   bool _sched = false;
   int _day = 0, _slot = -1;
-  String _cs = 'none'; // none | checking | ok | bad | exp
-  final _code = TextEditingController();
   bool _placing = false, _fail = false;
+
+  /// Kept for the whole screen so a retry after a lost reply never books the pickup twice.
+  final String _requestId = newRequestId();
 
   @override
   void initState() {
@@ -45,7 +50,6 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
     for (final c in _ctrls.values) {
       c.dispose();
     }
-    _code.dispose();
     super.dispose();
   }
 
@@ -65,25 +69,36 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         .where((a) => a.profile == cs.active)
         .toList();
     _addrId = list.isEmpty ? null : list.first.id;
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
+    _loadCatalog();
+  }
+
+  /// Prices for the first saved address's zone, or the range across zones when there is none yet.
+  Future<void> _loadCatalog({String? pincode}) async {
+    final p = ref.read(customerProvider).active;
+    final pin =
+        pincode ??
+        ref.read(addressesProvider).where((a) => a.profile == p).firstOrNull?.pincode;
+    try {
+      await ref.read(catalogProvider.notifier).load(p, pincode: pin);
       if (mounted) setState(() => _loading = false);
-    });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _err = 'load';
+        });
+      }
+    }
   }
 
   // ---- derived numbers -------------------------------------------------
-  List<ScrapType> get _types => scrapTypes
-      .where((s) => s.profile == ref.read(customerProvider).active)
-      .toList();
-  int _amt(ScrapType s) => ((s.low + s.high) / 2 * (_qty[s.id] ?? 0)).round();
+  List<ScrapType> get _types =>
+      ref.read(catalogProvider).of(ref.read(customerProvider).active);
+  int _amt(ScrapType s) => (s.mid * (_qty[s.id] ?? 0)).round();
   List<ScrapType> get _picked =>
       _types.where((s) => _qty.containsKey(s.id)).toList();
   int get _sub => _picked.fold(0, (a, s) => a + _amt(s));
-  bool get _fresh =>
-      !_ind &&
-      !ref.read(ordersProvider).any((o) => o.profile == Profile.household);
-  int get _bonus => _fresh ? 50 : 0;
-  int get _cpn => _cs == 'ok' ? (_ind ? 200 : 25) : 0;
-  int get _tot => _sub + _bonus + _cpn;
+  int get _tot => _sub;
 
   int _stepSize(ScrapType s) => s.piece ? 1 : (_ind ? 10 : 1);
   int _def(ScrapType s) => s.piece ? (_ind ? 10 : 2) : (_ind ? 100 : 5);
@@ -151,6 +166,19 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
       }
     });
     if (_err.isNotEmpty) HapticFeedback.mediumImpact();
+    if (_step == _Step.when) _refreshPrices();
+  }
+
+  /// The estimate should use the zone price of the chosen address, not the range.
+  Future<void> _refreshPrices() async {
+    final a = ref.read(addressesProvider).where((e) => e.id == _addrId).firstOrNull;
+    if (a == null || a.pincode == ref.read(catalogProvider).pincode) return;
+    try {
+      await ref.read(catalogProvider.notifier).load(ref.read(customerProvider).active, pincode: a.pincode);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // The server prices the pickup by the address anyway.
+    }
   }
 
   Future<void> _newAddress() async {
@@ -177,11 +205,13 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           .place(
             profile: cs.active,
             lines: [
-              for (final s in _picked) OrderLine(s.id, _qty[s.id]!.toDouble()),
+              for (final s in _picked)
+                OrderLine(s.id, s.name, _qty[s.id]!.toDouble()),
             ],
             address: addr,
-            slot: _sched ? _whenTxt() : null,
-            coupon: _cpn,
+            requestId: _requestId,
+            slotLabel: _sched ? _whenTxt() : null,
+            slotAt: _sched ? slotStart(_day, _slot) : null,
           );
     } catch (_) {
       if (mounted) {
@@ -202,21 +232,6 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
     } else {
       context.push('/track/${placed.id}');
     }
-  }
-
-  Future<void> _apply() async {
-    final v = _code.text.trim();
-    if (v.isEmpty) {
-      setState(() => _cs = 'bad');
-      return;
-    }
-    setState(() => _cs = 'checking');
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    if (!mounted) return;
-    final u = v.toUpperCase();
-    setState(
-      () => _cs = u == 'EXTRA25' ? 'ok' : (u == 'OLD10' ? 'exp' : 'bad'),
-    );
   }
 
   // ---- building blocks -------------------------------------------------
@@ -286,6 +301,25 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
     for (final s in _types) {
       if (!groups.contains(s.group)) groups.add(s.group);
     }
+    if (_types.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _heading(ref.t('rpPick'), ref.t('rpPickB')),
+          const SizedBox(height: Sp.s4),
+          ErrorState(
+            titleKey: 'errT',
+            onRetry: () {
+              setState(() {
+                _loading = true;
+                _err = '';
+              });
+              _loadCatalog();
+            },
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -299,7 +333,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           Padding(
             padding: const EdgeInsets.only(top: Sp.s4, bottom: Sp.s1),
             child: Text(
-              ref.t(g),
+              _types.firstWhere((e) => e.group == g).groupName,
               style: context.tt.labelMedium!.copyWith(color: c.textMuted),
             ),
           ),
@@ -347,8 +381,8 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         small: true,
         iconSize: 16,
         icon: LucideIcons.package,
-        title: ref.t('n_${s.id}'),
-        subtitle: '₹${s.low}–${s.high} ${ref.t(s.piece ? 'rkPc' : 'rkKg')}',
+        title: s.name,
+        subtitle: '${s.priceText} ${ref.t('rkKg')}',
         onTap: () {
           setState(() {
             if (on) {
@@ -541,7 +575,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
                 selected: _day == i,
                 onTap: () => setState(() {
                   _day = i;
-                  if (i == 0 && _slot < 2) _slot = -1;
+                  if (_slot >= 0 && slotTooSoon(i, _slot)) _slot = -1;
                   _err = '';
                 }),
               ),
@@ -553,13 +587,13 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           chips([
             for (var i = 0; i < 5; i++)
               Opacity(
-                opacity: _day == 0 && i < 2 ? .5 : 1,
+                opacity: slotTooSoon(_day, i) ? .5 : 1,
                 child: ChoiceChipX(
                   label:
-                      '${_slotL(i)}${_day == 0 && i < 2 ? ' · ${ref.t('rpSlotLate')}' : ''}',
+                      '${_slotL(i)}${slotTooSoon(_day, i) ? ' · ${ref.t('rpSlotLate')}' : ''}',
                   selected: _slot == i,
                   onTap: () {
-                    if (_day == 0 && i < 2) return;
+                    if (slotTooSoon(_day, i)) return;
                     setState(() {
                       _slot = i;
                       _err = '';
@@ -592,67 +626,6 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         _link(ref.t('rpChange'), f),
       ],
     );
-    final cpn = _ind
-        ? const SizedBox()
-        : Padding(
-            padding: const EdgeInsets.only(top: Sp.s4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(ref.t('rpCode'), style: context.tt.labelMedium),
-                const SizedBox(height: Sp.s2),
-                if (_cs == 'ok')
-                  MessageBanner(
-                    kind: MsgKind.success,
-                    body: ref.t('rpCodeOk', {
-                      'c': _code.text.trim().toUpperCase(),
-                      'a': _cpn,
-                    }),
-                    action: _link(
-                      ref.t('rpRemove'),
-                      () => setState(() {
-                        _cs = 'none';
-                        _code.clear();
-                      }),
-                    ),
-                  )
-                else ...[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: LabeledField(
-                          label: '',
-                          controller: _code,
-                          hint: ref.t('rpCodePh'),
-                          prefixIcon: LucideIcons.tag,
-                          capitalize: true,
-                          error: null,
-                          onChanged: (_) {
-                            if (_cs == 'bad' || _cs == 'exp') {
-                              setState(() => _cs = 'none');
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: Sp.s2),
-                      SecondaryButton(
-                        fit: true,
-                        label: ref.t(
-                          _cs == 'checking' ? 'rpApplying' : 'rpApply',
-                        ),
-                        onPressed: _cs == 'checking' ? null : _apply,
-                      ),
-                    ],
-                  ),
-                  if (_cs == 'bad')
-                    FieldMsg(ref.t('rpCodeBad'))
-                  else if (_cs == 'exp')
-                    FieldMsg(ref.t('rpCodeExp')),
-                ],
-              ],
-            ),
-          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -665,7 +638,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
               head(ref.t('rpItems'), () => setState(() => _step = _Step.scrap)),
               for (final s in _picked)
                 SumRow(
-                  '${ref.t('n_${s.id}')} · ${_qtyU(s, _qty[s.id]!)}',
+                  '${s.name} · ${_qtyU(s, _qty[s.id]!)}',
                   rupees(_amt(s)),
                   kColor: c.text,
                 ),
@@ -703,48 +676,12 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
             ],
           ),
         ),
-        cpn,
         const SizedBox(height: Sp.s4),
         AppCard(
           child: Column(
             children: [
               SumRow(ref.t('rpSub'), rupees(_sub)),
               SumRow(ref.t('rpFee'), ref.t('rpFree')),
-              if (_bonus > 0)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: Sp.s1),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: Sp.s1,
-                          children: [
-                            Text(ref.t('rpAuto'), style: context.tt.bodyMedium),
-                            StatusChip(
-                              label: ref.t('rpAutoS'),
-                              bg: c.successSubtle,
-                              fg: c.success,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        '+${rupees(_bonus)}',
-                        style: context.tt.bodyMedium!.copyWith(
-                          color: c.success,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              if (_cpn > 0)
-                SumRow(
-                  ref.t('rpCpn'),
-                  '+${rupees(_cpn)}',
-                  vStyle: context.tt.bodyMedium!.copyWith(color: c.success),
-                ),
               Container(
                 margin: const EdgeInsets.only(top: Sp.s2),
                 padding: const EdgeInsets.only(top: Sp.s3),
@@ -877,13 +814,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
 // Add address: map picker then details. Pops with the saved Address.
 // ===================================================================
 
-const _places = [
-  ('Lajpat Nagar Market, New Delhi', .2, .4),
-  ('Sector 18 Market, Noida', .5, .55),
-  ('Cyber Hub, Gurugram', .8, .45),
-  ('Karol Bagh, New Delhi', .15, .7),
-];
-
+/// A new pickup address: the pincode decides the zone and price, so it is checked with the server before saving.
 class AddAddressScreen extends ConsumerStatefulWidget {
   const AddAddressScreen({super.key});
   @override
@@ -891,400 +822,135 @@ class AddAddressScreen extends ConsumerStatefulWidget {
 }
 
 class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
-  bool _details = false;
-  double _mx = .2, _my = .45;
-  bool _locating = false, _noRes = false, _saving = false, _derr = false;
+  bool _saving = false, _derr = false, _perr = false, _checking = false;
   int _lab = 0;
-  final _q = TextEditingController();
+  final _pin = TextEditingController();
   final _flat = TextEditingController();
-  List<(String, double, double)> _hits = [];
+
+  /// null until six digits are typed, then what the server says: served | coming_soon | not_served.
+  String? _status;
+  String _where = '';
+  String _failMsg = '';
+
+  // Address search (Google, through our server). Hidden when the server has no key.
+  final _q = TextEditingController();
+  Timer? _debounce;
+  bool _searchOff = false, _searching = false;
+  List<Json> _hits = [];
+
+  void _onSearch(String v) {
+    _debounce?.cancel();
+    if (v.trim().length < 3) {
+      setState(() => _hits = []);
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 450), () async {
+      setState(() => _searching = true);
+      try {
+        final r = await ref.read(customerApiProvider).get('places?q=${Uri.encodeQueryComponent(v.trim())}');
+        if (!mounted || _q.text.trim() != v.trim()) return;
+        setState(() => _hits = (r['results'] as List).cast<Json>());
+      } on ApiException catch (e) {
+        if (mounted && e.code == 'maps_off') setState(() => _searchOff = true);
+      } finally {
+        if (mounted) setState(() => _searching = false);
+      }
+    });
+  }
+
+  void _pick(Json h) {
+    final pin = h['pincode'] as String?;
+    setState(() {
+      _hits = [];
+      _q.text = h['label'] as String;
+      if (pin != null) _pin.text = pin;
+    });
+    FocusScope.of(context).unfocus();
+    if (pin != null) _check(pin);
+  }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _q.dispose();
+    _pin.dispose();
     _flat.dispose();
     super.dispose();
   }
 
-  String get _zone => _mx < .34
-      ? 'Lajpat Nagar, New Delhi, Delhi 110024'
-      : (_mx < .67
-            ? 'Sector 18, Noida, Uttar Pradesh 201301'
-            : 'Sector 29, Gurugram, Haryana 122001');
-  bool get _far => _mx >= .67;
-  String get _ll => ref.t('rpLL', {
-    'a': (28.6139 + (.5 - _my) * .12).toStringAsFixed(4),
-    'b': (77.2090 + (_mx - .5) * .3).toStringAsFixed(4),
-  });
-
-  void _search(String v) {
-    final s = v.trim().toLowerCase();
-    setState(
-      () => _hits = s.isEmpty
-          ? []
-          : _places.where((p) => p.$1.toLowerCase().contains(s)).toList(),
-    );
-    _noRes = s.isNotEmpty && _hits.isEmpty;
-  }
-
-  Future<void> _gps() async {
-    setState(() => _locating = true);
-    await Future<void>.delayed(const Duration(milliseconds: 1000));
-    if (mounted) {
+  Future<void> _check(String v) async {
+    setState(() {
+      _perr = false;
+      _failMsg = '';
+      _status = null;
+    });
+    if (v.length != 6) return;
+    setState(() => _checking = true);
+    try {
+      final r = await ref.read(apiSessionProvider).send('GET', '/v1/public/pincode/$v');
+      if (!mounted || _pin.text != v) return;
       setState(() {
-        _locating = false;
-        _mx = .22;
-        _my = .45;
+        _status = r['status'] as String?;
+        _where = [r['area'], r['city']].whereType<String>().join(', ');
       });
+    } catch (_) {
+      // Offline or busy: saving checks it again on the server.
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
   Future<void> _save() async {
-    if (_flat.text.trim().isEmpty) {
-      setState(() => _derr = true);
+    final badPin = !RegExp(r'^[1-9][0-9]{5}$').hasMatch(_pin.text);
+    final badFlat = _flat.text.trim().length < 3;
+    if (badPin || badFlat) {
+      setState(() {
+        _perr = badPin;
+        _derr = badFlat;
+      });
       return;
     }
-    setState(() => _saving = true);
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    if (!mounted) return;
+    if (_status == 'not_served') return;
+    setState(() {
+      _saving = true;
+      _failMsg = '';
+    });
     final cs = ref.read(customerProvider);
     final labs = cs.active == Profile.industry
         ? ['rpLWh', 'rpLOff', 'rpLOther']
         : ['rpLHome', 'rpLWork', 'rpLOther'];
-    final a = ref
-        .read(addressesProvider.notifier)
-        .add(
-          label: ref.t(labs[_lab]),
-          line: _flat.text.trim(),
-          area: _zone.split(',').first,
-          profile: cs.active,
-        );
-    hapticOk();
-    context.pop(a);
+    try {
+      final a = await ref
+          .read(addressesProvider.notifier)
+          .add(
+            label: ref.t(labs[_lab]),
+            line: _flat.text.trim(),
+            pincode: _pin.text,
+            profile: cs.active,
+          );
+      if (!mounted) return;
+      hapticOk();
+      context.pop(a);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        if (e.code == 'not_served') _status = 'not_served';
+        _failMsg = e.code == 'not_served' ? '' : ref.t('errT');
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     ref.watch(langProvider);
-    return _details ? _detailsView() : _mapView();
-  }
-
-  Widget _mapView() {
-    final c = context.c;
-    return Scaffold(
-      backgroundColor: c.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            SizedBox(
-              height: Sp.s12,
-              child: Row(
-                children: [
-                  BackBtn(onTap: () => context.pop()),
-                  Text(ref.t('rpMapT'), style: context.tt.labelMedium),
-                ],
-              ),
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (ctx, box) {
-                  final w = box.maxWidth, h = box.maxHeight;
-                  void pos(Offset p) => setState(() {
-                    _mx = (p.dx / w).clamp(.02, .98);
-                    _my = (p.dy / h).clamp(.1, .95);
-                    _noRes = false;
-                  });
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanDown: (d) => pos(d.localPosition),
-                    onPanUpdate: (d) => pos(d.localPosition),
-                    child: Stack(
-                      clipBehavior: Clip.hardEdge,
-                      children: [
-                        const Positioned.fill(child: MapBackdrop()),
-                        Positioned(
-                          left: _mx * w - 24,
-                          top: _my * h - 48,
-                          child: const IgnorePointer(
-                            child: MapPin(icon: LucideIcons.mapPin),
-                          ),
-                        ),
-                        Positioned(
-                          left: Sp.s4,
-                          bottom: Sp.s4,
-                          child: GestureDetector(
-                            onTap: _gps,
-                            child: Container(
-                              height: Sp.s8,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: Sp.s3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: c.primarySubtle,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: c.primary),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    LucideIcons.mapPin,
-                                    size: 16,
-                                    color: c.primary,
-                                  ),
-                                  const SizedBox(width: Sp.s1),
-                                  Text(
-                                    ref.t('rpGps'),
-                                    style: context.tt.labelMedium!.copyWith(
-                                      color: c.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: Sp.s4,
-                          right: Sp.s4,
-                          top: Sp.s3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: c.surface,
-                                  borderRadius: Rd.mdR,
-                                ),
-                                child: LabeledField(
-                                  label: '',
-                                  controller: _q,
-                                  hint: ref.t('rpSrch'),
-                                  prefixIcon: LucideIcons.search,
-                                  onChanged: _search,
-                                ),
-                              ),
-                              if (_q.text.trim().isNotEmpty)
-                                Container(
-                                  margin: const EdgeInsets.only(top: Sp.s2),
-                                  decoration: BoxDecoration(
-                                    color: c.surface,
-                                    borderRadius: Rd.mdR,
-                                    border: Border.all(color: c.border),
-                                    boxShadow: const [
-                                      BoxShadow(
-                                        color: Color(0x1F0F3D46),
-                                        blurRadius: 8,
-                                        offset: Offset(0, 2),
-                                      ),
-                                    ],
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: _hits.isEmpty
-                                      ? Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: Sp.s4,
-                                            vertical: Sp.s3,
-                                          ),
-                                          child: Text(
-                                            ref.t('rpNoT'),
-                                            style: context.tt.bodyMedium!
-                                                .copyWith(color: c.textMuted),
-                                          ),
-                                        )
-                                      : Column(
-                                          children: [
-                                            for (final p in _hits)
-                                              InkWell(
-                                                onTap: () {
-                                                  FocusScope.of(context)
-                                                      .unfocus();
-                                                  setState(() {
-                                                    _mx = p.$2;
-                                                    _my = p.$3;
-                                                    _q.text = p.$1;
-                                                    _hits = [];
-                                                  });
-                                                },
-                                                child: Container(
-                                                  constraints:
-                                                      const BoxConstraints(
-                                                        minHeight: Sp.s12,
-                                                      ),
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: Sp.s4,
-                                                      ),
-                                                  child: Row(
-                                                    children: [
-                                                      const Icon(
-                                                        LucideIcons.mapPin,
-                                                        size: 16,
-                                                      ),
-                                                      const SizedBox(
-                                                        width: Sp.s2,
-                                                      ),
-                                                      Expanded(
-                                                        child: Text(
-                                                          p.$1,
-                                                          style: context
-                                                              .tt
-                                                              .bodyMedium,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        if (_locating)
-                          Positioned.fill(
-                            child: Container(
-                              color: c.scrim,
-                              child: Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    SizedBox(
-                                      width: 32,
-                                      height: 32,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: c.primary,
-                                        backgroundColor: c.sunken,
-                                      ),
-                                    ),
-                                    const SizedBox(height: Sp.s3),
-                                    Text(
-                                      ref.t('rpFinding'),
-                                      style: context.tt.labelMedium!.copyWith(
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s4),
-              decoration: BoxDecoration(
-                color: c.surface,
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(Rd.lg),
-                ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x1F0F3D46),
-                    blurRadius: 16,
-                    offset: Offset(0, -4),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: Sp.s6,
-                      height: Sp.s1,
-                      margin: const EdgeInsets.only(bottom: Sp.s3),
-                      decoration: BoxDecoration(
-                        color: c.borderStrong,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                  ),
-                  if (_noRes)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: Sp.s3),
-                      child: MessageBanner(
-                        kind: MsgKind.info,
-                        title: ref.t('rpNoT'),
-                        body: ref.t('rpNoB'),
-                      ),
-                    ),
-                  if (_far)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: Sp.s3),
-                      child: MessageBanner(
-                        kind: MsgKind.warning,
-                        icon: LucideIcons.mapPin,
-                        title: ref.t('rpFarT'),
-                        body: ref.t('rpFarB'),
-                      ),
-                    ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const IconTile(LucideIcons.mapPin, size: 16),
-                      const SizedBox(width: Sp.s3),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(_zone, style: context.tt.bodyMedium),
-                            Text(
-                              _ll,
-                              style: context.tt.bodySmall!.copyWith(
-                                color: c.textMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: Sp.s2),
-                    child: Text(ref.t('rpHint'), style: context.tt.bodySmall),
-                  ),
-                  const SizedBox(height: Sp.s3),
-                  PrimaryButton(
-                    label: ref.t('rpConfAddr'),
-                    onPressed: () {
-                      if (_far) {
-                        showToast(context, ref.t('rpFarToast'));
-                        return;
-                      }
-                      setState(() {
-                        _flat.clear();
-                        _derr = false;
-                        _lab = 0;
-                        _details = true;
-                      });
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _detailsView() {
     final c = context.c;
     final ind = ref.read(customerProvider).active == Profile.industry;
     final labs = ind
         ? ['rpLWh', 'rpLOff', 'rpLOther']
         : ['rpLHome', 'rpLWork', 'rpLOther'];
     return FlowScaffold(
-      leading: BackBtn(onTap: () => setState(() => _details = false)),
+      leading: BackBtn(onTap: () => context.pop()),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1294,17 +960,100 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
             ref.t('rpDetB'),
             style: context.tt.bodyLarge!.copyWith(color: c.textMuted),
           ),
-          const SizedBox(height: Sp.s4),
-          AppCard(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const IconTile(LucideIcons.mapPin, size: 16),
-                const SizedBox(width: Sp.s3),
-                Expanded(child: Text(_zone, style: context.tt.bodyMedium)),
-              ],
+          if (!_searchOff) ...[
+            const SizedBox(height: Sp.s4),
+            LabeledField(
+              label: '',
+              controller: _q,
+              hint: ref.t('rpSrch'),
+              prefixIcon: LucideIcons.search,
+              onChanged: _onSearch,
             ),
+            if (_searching)
+              const Padding(padding: EdgeInsets.only(top: Sp.s2), child: Skeleton(height: Sp.s6))
+            else if (_hits.isNotEmpty)
+              Container(
+                margin: const EdgeInsets.only(top: Sp.s2),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: Rd.mdR,
+                  border: Border.all(color: c.border),
+                ),
+                child: Column(
+                  children: [
+                    for (final h in _hits)
+                      InkWell(
+                        onTap: () => _pick(h),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: Sp.s12),
+                          padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s2),
+                          child: Row(
+                            children: [
+                              const Icon(LucideIcons.mapPin, size: 16),
+                              const SizedBox(width: Sp.s2),
+                              Expanded(child: Text(h['label'] as String, style: context.tt.bodyMedium)),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+          const SizedBox(height: Sp.s4),
+          LabeledField(
+            label: ref.t('rpPin'),
+            controller: _pin,
+            hint: ref.t('rpPinPh'),
+            keyboard: TextInputType.number,
+            formatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 6,
+            error: _perr ? ref.t('rpPinErr') : null,
+            onChanged: _check,
           ),
+          if (_checking)
+            const Padding(
+              padding: EdgeInsets.only(top: Sp.s2),
+              child: Skeleton(height: Sp.s6),
+            )
+          else if (_status == 'not_served')
+            Padding(
+              padding: const EdgeInsets.only(top: Sp.s3),
+              child: MessageBanner(
+                kind: MsgKind.warning,
+                icon: LucideIcons.mapPin,
+                title: ref.t('rpFarT'),
+                body: ref.t('rpPinNo'),
+              ),
+            )
+          else if (_status == 'served' || _status == 'coming_soon')
+            Padding(
+              padding: const EdgeInsets.only(top: Sp.s3),
+              child: AppCard(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const IconTile(LucideIcons.mapPin, size: 16),
+                    const SizedBox(width: Sp.s3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_where, style: context.tt.bodyMedium),
+                          if (_status == 'coming_soon')
+                            Text(
+                              ref.t('rpPinSoon'),
+                              style: context.tt.bodySmall!.copyWith(
+                                color: c.textMuted,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: Sp.s4),
           LabeledField(
             label: ref.t('rpFlat'),
@@ -1332,12 +1081,17 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                 ),
             ],
           ),
+          if (_failMsg.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: Sp.s3),
+              child: FieldMsg(_failMsg),
+            ),
         ],
       ),
       footer: PrimaryButton(
         label: ref.t('rpSaveUse'),
         loading: _saving,
-        onPressed: _save,
+        onPressed: _status == 'not_served' ? null : _save,
       ),
     );
   }

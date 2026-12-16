@@ -16,7 +16,6 @@ import '../home/common.dart';
 import '../orders/orders_screen.dart';
 
 // TODO(backend): use the assigned vendor's real number from the order. Placeholder until then.
-const kVendorPhone = '+91 90000 00001';
 
 const _stepKeys = ['tkS1', 'tkS2', 'tkS3', 'tkS4', 'tkS5', 'tkS6'];
 
@@ -51,7 +50,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
   @override
   void initState() {
     super.initState();
-    startLoad('tracking', ms: 600);
+    startLoad('tracking', load: ref.read(ordersProvider.notifier).refresh);
     _r1 = Timer(
       const Duration(seconds: 3),
       () => mounted ? setState(() => _radius = 5) : null,
@@ -229,9 +228,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
 
   Widget _lines(Order o, bool done) {
     final c = context.c;
-    final showN = done ? o.lines.length : o.weighed.length;
-    final bonus = showN > 0 ? o.bonus : 0;
-    final run = o.weighed.fold<double>(0, (a, l) => a + l.total) + bonus;
+    final run = o.weighed.fold<double>(0, (a, l) => a + l.total);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -243,11 +240,11 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
               children: [
                 Text(ref.t('tkLines'), style: context.tt.labelMedium),
                 const SizedBox(height: Sp.s2),
-                for (var i = 0; i < o.lines.length; i++)
-                  if (i < o.weighed.length)
+                for (final l in o.lines)
+                  if (l.actual != null)
                     SumRow(
-                      '${ref.t('n_${o.weighed[i].typeId}')} · ${qtyLabel(ref, o.weighed[i])}',
-                      rupees(o.weighed[i].total),
+                      '${l.name} · ${qtyLabel(ref, OrderLine(l.typeId, l.name, l.actual!))}',
+                      rupees(l.total),
                       kColor: c.text,
                     )
                   else
@@ -257,7 +254,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            ref.t('n_${o.lines[i].typeId}'),
+                            l.name,
                             style: context.tt.bodyMedium!.copyWith(
                               color: c.textMuted,
                             ),
@@ -266,12 +263,6 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
                         ],
                       ),
                     ),
-                if (bonus > 0)
-                  SumRow(
-                    ref.t('tkBonus'),
-                    '+${rupees(bonus)}',
-                    vStyle: context.tt.bodyMedium!.copyWith(color: c.success),
-                  ),
                 Container(
                   margin: const EdgeInsets.only(top: Sp.s2),
                   padding: const EdgeInsets.only(top: Sp.s3),
@@ -288,33 +279,6 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
                       Text(rupees(run), style: context.tt.titleMedium),
                     ],
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: Sp.s3),
-          child: AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(ref.t('tkPhotos'), style: context.tt.labelMedium),
-                const SizedBox(height: Sp.s2),
-                Row(
-                  children: [
-                    for (var i = 0; i < 2; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: Sp.s2),
-                        child: done || showN > i
-                            ? const IconTile(
-                                LucideIcons.package,
-                                size: 24,
-                                box: Sp.s16,
-                              )
-                            : const Skeleton(height: Sp.s16, width: Sp.s16),
-                      ),
-                  ],
                 ),
               ],
             ),
@@ -388,28 +352,33 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
 
     final st = o.status;
     final cur = _stageOf(st);
-    final cancelBtn = Center(
-      child: TextBtn(
-        label: ref.t('tkCancel'),
-        danger: true,
-        onPressed: () => showCancelSheet(
-          context,
-          ref,
-          o,
-          onCancelled: () => context.go('/home'),
-        ),
-      ),
-    );
-    final callBtn = PrimaryButton(
-      label: ref.t('tkCall'),
-      icon: LucideIcons.phone,
-      onPressed: () => callNumber(context, ref, kVendorPhone),
-    );
     Widget noCancel() => Text(
       ref.t('tkNoCancel'),
       textAlign: TextAlign.center,
       style: context.tt.bodySmall!.copyWith(color: c.textMuted),
     );
+    final cancelBtn = !o.canCancel
+        ? noCancel()
+        : Center(
+            child: TextBtn(
+              label: ref.t('tkCancel'),
+              danger: true,
+              onPressed: () => showCancelSheet(
+                context,
+                ref,
+                o,
+                onCancelled: () => context.go('/home'),
+              ),
+            ),
+          );
+    final phone = o.vendorPhone;
+    final callBtn = phone == null
+        ? const SizedBox()
+        : PrimaryButton(
+            label: ref.t('tkCall'),
+            icon: LucideIcons.phone,
+            onPressed: () => callNumber(context, ref, phone),
+          );
     final pad = const EdgeInsets.only(top: Sp.s3);
 
     late final Widget hero;

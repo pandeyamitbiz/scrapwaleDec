@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' show File;
+import 'dart:math' show Random;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,9 +8,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'auth_api.dart';
 import 'models.dart';
 
+typedef Json = Map<String, dynamic>;
+
+/// A fresh id for one attempt to book a pickup.
+String newRequestId() {
+  final r = Random.secure();
+  return List.generate(12, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+}
+
 /// Repository interfaces. Screens talk to these through providers, never to a backend directly.
-/// Mock* classes back them today (no Supabase project exists yet). Swap the provider overrides
-/// for Supabase implementations later without touching UI.
 abstract class AuthRepository {
   Future<bool> hasSession();
   Future<void> sendOtp(String phone);
@@ -18,71 +26,51 @@ abstract class AuthRepository {
   Future<void> deleteAccount();
 }
 
-const _kSession = 'ts_cust_session';
 const _kOb = 'ts_cust_ob';
-const _kName = 'ts_cust_name';
-const _kProfiles = 'ts_cust_profiles';
 const _kActive = 'ts_cust_active';
-const _kKyc = 'ts_cust_kyc';
 
-/// Prototype behaviour: the code is always 123456; three wrong tries locks the number.
-class MockAuthRepository implements AuthRepository {
-  int _tries = 3;
-  DateTime? _sentAt;
-
-  @override
-  Future<bool> hasSession() async =>
-      (await SharedPreferences.getInstance()).getBool(_kSession) ?? false;
-
-  @override
-  Future<void> sendOtp(String phone) async {
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    _tries = 3;
-    _sentAt = DateTime.now();
-  }
-
-  @override
-  Future<OtpCheck> verifyOtp(String phone, String code) async {
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    if (_tries <= 0) return const OtpCheck(OtpResult.locked);
-    if (_sentAt == null ||
-        DateTime.now().difference(_sentAt!) > const Duration(minutes: 10)) {
-      return const OtpCheck(OtpResult.expired);
-    }
-    if (code == '123456') {
-      await (await SharedPreferences.getInstance()).setBool(_kSession, true);
-      return const OtpCheck(OtpResult.ok);
-    }
-    _tries--;
-    return _tries <= 0
-        ? const OtpCheck(OtpResult.locked)
-        : OtpCheck(OtpResult.wrong, triesLeft: _tries);
-  }
-
-  @override
-  Future<void> signInWithGoogle() async {
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    await (await SharedPreferences.getInstance()).setBool(_kSession, true);
-  }
-
-  @override
-  Future<void> signOut() async {
-    final p = await SharedPreferences.getInstance();
-    for (final k in [_kSession, _kName, _kProfiles, _kActive, _kKyc]) {
-      await p.remove(k);
-    }
-  }
-
-  /// Backend later: DELETE account endpoint that hard-deletes personal data and anonymises
-  /// the order and payment records the law makes us keep.
-  @override
-  Future<void> deleteAccount() async {
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    await signOut();
-  }
+/// What the app keeps on the phone besides the sign-in tokens: only which profile was last open.
+Future<void> clearLocalCustomerData() async {
+  await (await SharedPreferences.getInstance()).remove(_kActive);
 }
 
 final authRepoProvider = Provider<AuthRepository>((ref) => ApiAuthRepository(ref));
+
+/// Turned on when the server no longer accepts this phone's sign-in; the app then shows the sign-in screen.
+class SessionExpired extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void set(bool v) => state = v;
+}
+
+final sessionExpiredProvider = NotifierProvider<SessionExpired, bool>(SessionExpired.new);
+
+/// Calls to /v1/customer with the signed-in phone's tokens.
+class CustomerApi {
+  CustomerApi(this.ref);
+  final Ref ref;
+  ApiSession get _session => ref.read(apiSessionProvider);
+
+  Future<T> _guard<T>(Future<T> Function() job) async {
+    try {
+      return await job();
+    } on ApiException catch (e) {
+      if (e.status == 401) ref.read(sessionExpiredProvider.notifier).set(true);
+      rethrow;
+    }
+  }
+
+  Future<Json> get(String path) => _guard(() => _session.call('GET', '/v1/customer/$path'));
+  Future<Json> post(String path, [Object? body]) =>
+      _guard(() => _session.call('POST', '/v1/customer/$path', body ?? const <String, Object>{}));
+  Future<void> upload(String kind, String filePath) => _guard(() async {
+    final bytes = await File(filePath).readAsBytes();
+    if (bytes.length > 5 * 1024 * 1024) throw const ApiException(413, 'too_large', 'That file is larger than 5 MB.');
+    await _session.upload('/v1/customer/files/$kind', bytes);
+  });
+}
+
+final customerApiProvider = Provider<CustomerApi>(CustomerApi.new);
 
 /// What we know about the signed-in customer. Household and Industry are separate profiles
 /// that can both exist; `active` decides which one orders, addresses and rates are scoped to.
@@ -93,6 +81,7 @@ class CustomerState {
     this.profiles = const {},
     this.active = Profile.household,
     this.kyc = KycStatus.none,
+    this.kycReason,
   });
   final bool loaded;
   final String name;
@@ -100,11 +89,13 @@ class CustomerState {
   final Profile active;
   final KycStatus kyc;
 
+  /// Why our team turned the business down, when it did.
+  final String? kycReason;
+
   bool get hasProfile => profiles.isNotEmpty;
   bool get both => profiles.length > 1;
   bool get industryReady => kyc == KycStatus.approved;
-  String get firstName =>
-      name.trim().isEmpty ? '' : name.trim().split(' ').first;
+  String get firstName => name.trim().isEmpty ? '' : name.trim().split(' ').first;
 
   CustomerState copyWith({
     bool? loaded,
@@ -112,119 +103,122 @@ class CustomerState {
     Set<Profile>? profiles,
     Profile? active,
     KycStatus? kyc,
+    String? kycReason,
   }) => CustomerState(
     loaded: loaded ?? this.loaded,
     name: name ?? this.name,
     profiles: profiles ?? this.profiles,
     active: active ?? this.active,
     kyc: kyc ?? this.kyc,
+    kycReason: kycReason ?? this.kycReason,
   );
 }
 
 class CustomerController extends Notifier<CustomerState> {
-  int _checks = 0;
+  CustomerApi get _api => ref.read(customerApiProvider);
 
   @override
   CustomerState build() => const CustomerState();
 
-  Future<void> load() async {
-    final p = await SharedPreferences.getInstance();
-    final profiles = (p.getStringList(_kProfiles) ?? [])
-        .map((e) => Profile.values.where((x) => x.name == e).firstOrNull)
-        .whereType<Profile>()
-        .toSet();
-    final active = Profile.values.firstWhere(
-      (e) => e.name == p.getString(_kActive),
-      orElse: () => profiles.isEmpty ? Profile.household : profiles.first,
-    );
-    final kyc = KycStatus.values.firstWhere(
-      (e) => e.name == p.getString(_kKyc),
-      orElse: () => KycStatus.none,
-    );
-    state = CustomerState(
+  CustomerState _apply(Json me, {Profile? prefer}) {
+    final list = (me['profiles'] as List).cast<Json>();
+    final profiles = {for (final p in list) p['segment'] == 'Industry' ? Profile.industry : Profile.household};
+    final ind = list.where((p) => p['segment'] == 'Industry').firstOrNull;
+    final kyc = switch (ind?['kyc']) {
+      'pending' => KycStatus.pending,
+      'approved' => KycStatus.approved,
+      'rejected' => KycStatus.rejected,
+      _ => KycStatus.none,
+    };
+    final want = prefer ?? state.active;
+    return CustomerState(
       loaded: true,
-      name: p.getString(_kName) ?? '',
+      name: me['name'] as String? ?? '',
       profiles: profiles,
-      active: active,
+      active: profiles.contains(want) ? want : (profiles.isEmpty ? Profile.household : profiles.first),
       kyc: kyc,
+      kycReason: ind?['kycReason'] as String?,
     );
   }
 
-  Future<void> _save() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString(_kName, state.name);
-    await p.setStringList(
-      _kProfiles,
-      state.profiles.map((e) => e.name).toList(),
-    );
-    await p.setString(_kActive, state.active.name);
-    await p.setString(_kKyc, state.kyc.name);
+  Future<void> _remember() async =>
+      (await SharedPreferences.getInstance()).setString(_kActive, state.active.name);
+
+  /// Fetches the profile, saved addresses and pickups. Throws when the server cannot be reached.
+  Future<void> load() async {
+    final me = await _api.get('me');
+    final saved = (await SharedPreferences.getInstance()).getString(_kActive);
+    state = _apply(me, prefer: Profile.values.where((e) => e.name == saved).firstOrNull);
+    await Future.wait([
+      ref.read(addressesProvider.notifier).load(),
+      ref.read(ordersProvider.notifier).refresh(),
+    ]);
   }
 
   Future<void> createHousehold(String name) async {
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    state = state.copyWith(
-      name: name.trim(),
-      profiles: {...state.profiles, Profile.household},
-      active: Profile.household,
-    );
-    await _save();
+    state = _apply(await _api.post('profile', {'segment': 'Household', 'name': name.trim()}), prefer: Profile.household);
+    await _remember();
   }
 
-  /// The Industry profile exists as soon as the customer chooses it; ordering stays locked until KYC is approved.
+  /// The Industry profile exists as soon as the customer chooses it; ordering stays locked until our team approves.
   Future<void> createIndustry() async {
-    state = state.copyWith(
-      profiles: {...state.profiles, Profile.industry},
-      active: Profile.industry,
-    );
-    await _save();
+    state = _apply(await _api.post('profile', {'segment': 'Industry'}), prefer: Profile.industry);
+    await _remember();
   }
 
   Future<void> switchTo(Profile p) async {
     if (!state.profiles.contains(p)) return;
     state = state.copyWith(active: p);
-    await _save();
+    await _remember();
   }
 
+  /// Uploads the two documents, then sends the business details for approval.
   Future<void> submitKyc(KycDraft d) async {
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
-    _checks = 0;
-    state = state.copyWith(kyc: KycStatus.pending);
-    await _save();
+    if (d.gstPath.isEmpty || d.panPath.isEmpty) throw const ApiException(400, 'missing_docs', 'Add your GST certificate and PAN card.');
+    await _api.upload('gst', d.gstPath);
+    await _api.upload('pan', d.panPath);
+    final me = await _api.post('kyc', {
+      'biz': d.biz.trim(),
+      'type': d.type,
+      'owner': d.owner.trim(),
+      'gst': d.gst.trim().toUpperCase(),
+      'pan': d.pan.trim().toUpperCase(),
+      'addressId': d.addressId,
+    });
+    state = _apply(me);
   }
 
-  /// Mock: approves on the second check.
+  /// Asks the server where the approval stands.
   Future<KycStatus> refreshKyc() async {
-    await Future<void>.delayed(const Duration(milliseconds: 1000));
-    if (state.kyc == KycStatus.pending) {
-      _checks++;
-      if (_checks >= 2) {
-        state = state.copyWith(kyc: KycStatus.approved);
-        await _save();
-      }
-    }
+    state = _apply(await _api.get('me'));
     return state.kyc;
+  }
+
+  void _forget() {
+    ref.read(ordersProvider.notifier).clear();
+    ref.read(addressesProvider.notifier).clear();
+    state = const CustomerState(loaded: true);
   }
 
   Future<void> signOut() async {
     await ref.read(authRepoProvider).signOut();
-    state = const CustomerState(loaded: true);
+    _forget();
   }
 
+  /// Asks our team to erase the account, then signs out. Throws if a pickup is still open.
   Future<void> deleteAccount() async {
     await ref.read(authRepoProvider).deleteAccount();
-    state = const CustomerState(loaded: true);
+    _forget();
   }
 
-  Future<void> markOnboarded() async =>
-      (await SharedPreferences.getInstance()).setBool(_kOb, true);
-  Future<bool> onboarded() async =>
-      (await SharedPreferences.getInstance()).getBool(_kOb) ?? false;
+  /// The server no longer accepts this phone: drop what is shown without calling it.
+  void expired() => _forget();
+
+  Future<void> markOnboarded() async => (await SharedPreferences.getInstance()).setBool(_kOb, true);
+  Future<bool> onboarded() async => (await SharedPreferences.getInstance()).getBool(_kOb) ?? false;
 }
 
-final customerProvider = NotifierProvider<CustomerController, CustomerState>(
-  CustomerController.new,
-);
+final customerProvider = NotifierProvider<CustomerController, CustomerState>(CustomerController.new);
 
 /// Phone number typed on the sign-in screen, carried to the OTP screen.
 class PhoneController extends Notifier<String> {
@@ -233,77 +227,108 @@ class PhoneController extends Notifier<String> {
   void set(String v) => state = v;
 }
 
-final phoneProvider = NotifierProvider<PhoneController, String>(
-  PhoneController.new,
-);
+final phoneProvider = NotifierProvider<PhoneController, String>(PhoneController.new);
 
-/// Saved addresses, kept apart per profile. In memory for now.
+/// Scrap types with our prices, per profile.
+class CatalogState {
+  const CatalogState({this.household = const [], this.industry = const [], this.pincode = ''});
+  final List<ScrapType> household, industry;
+
+  /// The pincode the prices were fetched for. Empty means the range across all zones.
+  final String pincode;
+  List<ScrapType> of(Profile p) => p == Profile.industry ? industry : household;
+}
+
+class CatalogController extends Notifier<CatalogState> {
+  @override
+  CatalogState build() => const CatalogState();
+
+  Future<void> load(Profile p, {String? pincode}) async {
+    final seg = p == Profile.industry ? 'Industry' : 'Household';
+    final pin = pincode ?? '';
+    final r = await ref.read(customerApiProvider).get('catalog?segment=$seg${pin.isEmpty ? '' : '&pincode=$pin'}');
+    double rupees(Object? paise) => (paise as num) / 100;
+    final types = [
+      for (final c in (r['categories'] as List).cast<Json>())
+        for (final i in (c['items'] as List).cast<Json>())
+          ScrapType(
+            i['id'] as String,
+            i['name'] as String,
+            c['id'] as String,
+            c['name'] as String,
+            rupees(i['lowPaise']),
+            rupees(i['highPaise']),
+            rupees(i['changePaise']),
+          ),
+    ];
+    rememberScrapTypes(types);
+    state = p == Profile.industry
+        ? CatalogState(household: state.household, industry: types, pincode: pin)
+        : CatalogState(household: types, industry: state.industry, pincode: pin);
+  }
+}
+
+final catalogProvider = NotifierProvider<CatalogController, CatalogState>(CatalogController.new);
+
+/// Saved addresses, kept apart per profile.
 class AddressesController extends Notifier<List<Address>> {
+  CustomerApi get _api => ref.read(customerApiProvider);
+
   @override
   List<Address> build() => const [];
 
   List<Address> of(Profile p) => state.where((e) => e.profile == p).toList();
 
-  Address add({
+  static Address _from(Json a) => Address(
+    id: a['id'] as String,
+    label: a['label'] as String,
+    line: a['line'] as String,
+    area: a['area'] as String,
+    pincode: a['pincode'] as String,
+    profile: a['segment'] == 'Industry' ? Profile.industry : Profile.household,
+    isDefault: a['isDefault'] == true,
+  );
+
+  Future<void> load() async {
+    final r = await _api.get('addresses');
+    state = [for (final a in (r['addresses'] as List).cast<Json>()) _from(a)];
+  }
+
+  /// Saves an address in a pincode we serve. Throws an [ApiException] with code `not_served` when we do not.
+  Future<Address> add({
     required String label,
     required String line,
-    required String area,
+    required String pincode,
     required Profile profile,
-  }) {
-    final first = of(profile).isEmpty;
-    // Next id after the highest existing one, so deleting an address never reuses an id.
-    final next = state
-        .map((e) => int.tryParse(e.id.substring(1)) ?? 0)
-        .fold(0, (m, n) => n > m ? n : m);
-    final a = Address(
-      id: 'a${next + 1}',
-      label: label,
-      line: line,
-      area: area,
-      profile: profile,
-      isDefault: first,
-    );
+  }) async {
+    final a = _from(await _api.post('addresses', {
+      'segment': profile == Profile.industry ? 'Industry' : 'Household',
+      'label': label,
+      'line': line,
+      'pincode': pincode,
+    }));
     state = [...state, a];
     return a;
   }
 
-  void remove(String id) {
-    final gone = state.firstWhere((e) => e.id == id);
-    final next = state.where((e) => e.id != id).toList();
-    if (gone.isDefault) {
-      final i = next.indexWhere((e) => e.profile == gone.profile);
-      if (i >= 0) {
-        final n = next[i];
-        next[i] = Address(
-          id: n.id,
-          label: n.label,
-          line: n.line,
-          area: n.area,
-          profile: n.profile,
-          isDefault: true,
-        );
-      }
-    }
-    state = next;
+  Future<void> remove(String id) async {
+    await _api.post('addresses/$id/delete');
+    await load();
   }
+
+  void clear() => state = const [];
 }
 
-final addressesProvider = NotifierProvider<AddressesController, List<Address>>(
-  AddressesController.new,
-);
+final addressesProvider = NotifierProvider<AddressesController, List<Address>>(AddressesController.new);
 
-/// Orders. A placed "Now" order walks through the states on timers to mimic the vendor side.
-/// Backend later: Supabase Realtime on orders + create-order / cancel-order functions.
+/// Pickups. While one is in progress the list is fetched again every few seconds so the tracking screen follows the vendor.
 class OrdersController extends Notifier<List<Order>> {
-  final _timers = <Timer>[];
+  Timer? _poll;
+  CustomerApi get _api => ref.read(customerApiProvider);
 
   @override
   List<Order> build() {
-    ref.onDispose(() {
-      for (final t in _timers) {
-        t.cancel();
-      }
-    });
+    ref.onDispose(() => _poll?.cancel());
     return const [];
   }
 
@@ -321,107 +346,90 @@ class OrdersController extends Notifier<List<Order>> {
     return null;
   }
 
+  Future<void> refresh() async {
+    final r = await _api.get('orders');
+    state = [for (final o in (r['orders'] as List).cast<Json>()) Order.fromJson(o)];
+    _schedule();
+  }
+
+  void _schedule() {
+    _poll?.cancel();
+    if (!state.any((o) => o.isActive)) return;
+    _poll = Timer(const Duration(seconds: 8), () async {
+      try {
+        await refresh();
+      } catch (_) {
+        _schedule();
+      }
+    });
+  }
+
+  void _put(Json j) {
+    final o = Order.fromJson(j);
+    state = [o, ...state.where((e) => e.id != o.id)]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    _schedule();
+  }
+
+  /// [requestId] stays the same when the app retries, so a lost reply never books the pickup twice.
   Future<Order> place({
     required Profile profile,
     required List<OrderLine> lines,
     required Address address,
-    String? slot,
-    int coupon = 0,
+    required String requestId,
+    String? slotLabel,
+    DateTime? slotAt,
   }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 1000));
-    final first =
-        profile == Profile.household &&
-        !state.any((e) => e.profile == Profile.household);
-    final o = Order(
-      id: 'o${state.length + 1}',
-      profile: profile,
-      lines: lines,
-      address: address,
-      createdAt: DateTime.now(),
-      slot: slot,
-      bonus: first ? 50 : 0,
-      coupon: coupon,
-    );
-    state = [o, ...state];
-    if (slot == null) _walk(o.id);
-    return o;
+    final j = await _api.post('orders', {
+      'segment': profile == Profile.industry ? 'Industry' : 'Household',
+      'addressId': address.id,
+      'requestId': requestId,
+      'items': [for (final l in lines) {'subtypeId': l.typeId, 'kg': l.qty}],
+      if (slotAt != null) 'slotAt': slotAt.toUtc().toIso8601String(),
+      if (slotAt != null) 'slotLabel': slotLabel,
+    });
+    _put(j);
+    return Order.fromJson(j);
   }
 
-  void _set(String id, Order Function(Order) f) {
-    state = [for (final o in state) o.id == id ? f(o) : o];
+  Future<void> reschedule(String id, String label, DateTime at) async =>
+      _put(await _api.post('orders/$id/reschedule', {'slotAt': at.toUtc().toIso8601String(), 'slotLabel': label}));
+
+  Future<void> cancel(String id, {String? reason}) async =>
+      _put(await _api.post('orders/$id/cancel', {'reason': ?reason}));
+
+  Future<void> rate(String id, double stars, {String comment = ''}) async =>
+      _put(await _api.post('orders/$id/rate', {'stars': stars.round(), 'comment': comment}));
+
+  void clear() {
+    _poll?.cancel();
+    state = const [];
   }
-
-  bool _stillOn(String id, OrderStatus s) => byId(id)?.status == s;
-
-  void _at(int sec, void Function() f) =>
-      _timers.add(Timer(Duration(seconds: sec), f));
-
-  void _walk(String id) {
-    _at(5, () {
-      if (_stillOn(id, OrderStatus.searching)) {
-        _set(id, (o) => o.copyWith(status: OrderStatus.assigned));
-      }
-    });
-    _at(10, () {
-      if (_stillOn(id, OrderStatus.assigned)) {
-        _set(id, (o) => o.copyWith(status: OrderStatus.enroute));
-      }
-    });
-    _at(18, () {
-      if (_stillOn(id, OrderStatus.enroute)) {
-        _set(id, (o) => o.copyWith(status: OrderStatus.arrived));
-      }
-    });
-    _at(23, () {
-      if (_stillOn(id, OrderStatus.arrived)) {
-        _set(id, (o) => o.copyWith(status: OrderStatus.verifying));
-      }
-    });
-    // Reveal weighed lines one at a time, then complete.
-    final n = byId(id)!.lines.length;
-    for (var i = 0; i < n; i++) {
-      _at(25 + i * 3, () {
-        if (!_stillOn(id, OrderStatus.verifying)) return;
-        _set(id, (o) {
-          final l = o.lines[i];
-          final q = l.type.piece
-              ? l.qty
-              : (l.qty * (i.isEven ? 0.9 : 1.1) * 10).round() / 10;
-          return o.copyWith(
-            weighed: [
-              ...o.weighed,
-              OrderLine(l.typeId, q, rate: l.type.mid.roundToDouble()),
-            ],
-          );
-        });
-      });
-    }
-    _at(25 + n * 3 + 2, () {
-      if (_stillOn(id, OrderStatus.verifying)) {
-        _set(id, (o) => o.copyWith(status: OrderStatus.completed));
-      }
-    });
-  }
-
-  Future<void> reschedule(String id, String slot) async {
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
-    _set(id, (o) => o.copyWith(slot: slot));
-  }
-
-  void cancel(String id) => _set(
-    id,
-    (o) => o.canCancel ? o.copyWith(status: OrderStatus.cancelled) : o,
-  );
-
-  void rate(String id, double stars) =>
-      _set(id, (o) => o.copyWith(rating: stars));
-
-  void clear() => state = const [];
 }
 
-final ordersProvider = NotifierProvider<OrdersController, List<Order>>(
-  OrdersController.new,
-);
+final ordersProvider = NotifierProvider<OrdersController, List<Order>>(OrdersController.new);
+
+/// A rating a vendor gave this customer after a pickup.
+class ReceivedRating {
+  const ReceivedRating(this.stars, this.comment, this.at, this.from, this.profile);
+  final int stars;
+  final String comment, from;
+  final DateTime at;
+  final Profile profile;
+}
+
+final receivedRatingsProvider = FutureProvider.autoDispose<List<ReceivedRating>>((ref) async {
+  final r = await ref.read(customerApiProvider).get('ratings');
+  return [
+    for (final x in (r['ratings'] as List).cast<Json>())
+      ReceivedRating(
+        x['stars'] as int,
+        x['comment'] as String,
+        DateTime.parse(x['at'] as String).toLocal(),
+        x['from'] as String,
+        x['segment'] == 'Industry' ? Profile.industry : Profile.household,
+      ),
+  ];
+});
 
 /// Pickup request being built across the four steps.
 class PickupDraft {
@@ -451,8 +459,7 @@ class PickupDraft {
     slot: slot ?? this.slot,
   );
 
-  double get estimate =>
-      qty.entries.fold(0, (a, e) => a + e.value * scrapById(e.key).mid);
+  double get estimate => qty.entries.fold(0, (a, e) => a + e.value * scrapById(e.key).mid);
 }
 
 class PickupController extends Notifier<PickupDraft> {
@@ -462,9 +469,7 @@ class PickupController extends Notifier<PickupDraft> {
   void reset() => state = const PickupDraft();
 }
 
-final pickupProvider = NotifierProvider<PickupController, PickupDraft>(
-  PickupController.new,
-);
+final pickupProvider = NotifierProvider<PickupController, PickupDraft>(PickupController.new);
 
 class KycDraftController extends Notifier<KycDraft> {
   @override
@@ -472,6 +477,4 @@ class KycDraftController extends Notifier<KycDraft> {
   void update(KycDraft Function(KycDraft) f) => state = f(state);
 }
 
-final kycDraftProvider = NotifierProvider<KycDraftController, KycDraft>(
-  KycDraftController.new,
-);
+final kycDraftProvider = NotifierProvider<KycDraftController, KycDraft>(KycDraftController.new);

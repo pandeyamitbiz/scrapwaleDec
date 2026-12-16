@@ -41,7 +41,7 @@ async function view(db: Db, a: any, o: any, t: any) {
   return {
     ratesPaise: Object.fromEntries(rates.map((r) => [r.subtype_id, r.paise])),
     id: String(a.id), orderId: o.id, stage, customer: o.customer, phone: live ? o.phone : null,
-    area: o.area, pincode: o.pincode, lat: live ? o.lat : null, lng: live ? o.lng : null,
+    area: o.area, address: live ? o.address_line ?? null : null, pincode: o.pincode, lat: live ? o.lat : null, lng: live ? o.lng : null,
     slot: o.slot, createdAt: new Date(o.created_at).toISOString(),
     estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0), totalPaise: total,
     items: items.map((i) => ({ idx: i.idx, subtypeId: i.subtype_id, categoryId: i.category_id, category: i.category, subtype: i.subtype, estKg: i.est_kg, actualKg: weighed ? i.actual_kg : null, ratePaise: i.rate_paise })),

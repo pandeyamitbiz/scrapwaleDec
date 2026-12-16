@@ -5,7 +5,7 @@ import '../i18n/strings.dart';
 import '../theme/app_theme.dart';
 import 'widgets.dart';
 
-/// Test switches for states that mock data never reaches. Both are build-time only, so a
+/// Test switches for states that are hard to reach with a working server. Both are build-time only, so a
 /// release build ignores them.
 ///   flutter run --dart-define=FORCE_ERR=home,rates,orders,account,coupons,ratings,kyc,summary,reschedule,tracking
 ///   flutter run --dart-define=CITY=none
@@ -16,8 +16,8 @@ const customerCity = String.fromEnvironment('CITY', defaultValue: 'delhi');
 bool _forced(String key) =>
     _forceErr.split(',').map((e) => e.trim()).contains(key);
 
-/// Prototype `phase`: loading -> idle | error. Mix into a screen's State and call [startLoad]
-/// from initState. Retry goes back to loading and always succeeds with mock data.
+/// loading -> idle | error. Mix into a screen's State and call [startLoad] from initState with the
+/// real [load] call; a thrown error shows the error state and `retryLoad` runs it again.
 mixin LoadStateMixin<T extends StatefulWidget> on State<T> {
   bool loading = true;
   bool loadFailed = false;
@@ -26,24 +26,36 @@ mixin LoadStateMixin<T extends StatefulWidget> on State<T> {
   int _ms = 900;
 
   void Function()? _onLoaded;
+  Future<void> Function()? _load;
 
   /// [onLoaded] runs after each successful load (not after a failed one).
-  void startLoad(String key, {int ms = 900, void Function()? onLoaded}) {
+  void startLoad(
+    String key, {
+    int ms = 0,
+    void Function()? onLoaded,
+    Future<void> Function()? load,
+  }) {
     _key = key;
     _ms = ms;
     _onLoaded = onLoaded;
+    _load = load;
     _run();
   }
 
-  void _run() {
-    Future<void>.delayed(Duration(milliseconds: _ms), () {
-      if (!mounted) return;
-      setState(() {
-        loading = false;
-        loadFailed = !_retried && _forced(_key);
-      });
-      if (!loadFailed) _onLoaded?.call();
+  Future<void> _run() async {
+    var failed = false;
+    try {
+      if (_load != null) await _load!();
+      if (_ms > 0) await Future<void>.delayed(Duration(milliseconds: _ms));
+    } catch (_) {
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      loading = false;
+      loadFailed = failed || (!_retried && _forced(_key));
     });
+    if (!loadFailed) _onLoaded?.call();
   }
 
   void retryLoad() {

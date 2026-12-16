@@ -33,6 +33,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
     super.initState();
     startLoad(
       'summary',
+      load: ref.read(ordersProvider.notifier).refresh,
       onLoaded: () {
         final o = ref
             .read(ordersProvider)
@@ -118,7 +119,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
     }
     final lines = o.weighed.isEmpty ? o.lines : o.weighed;
     final sub = lines.fold<double>(0, (a, l) => a + l.total);
-    final tot = sub + o.bonus + o.coupon;
+    final tot = o.paidTotal > 0 ? o.paidTotal : sub;
     final rated = o.rating != null;
     String avg(double v) =>
         v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(1);
@@ -226,14 +227,14 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                ref.t('n_${l.typeId}'),
+                                l.name,
                                 style: context.tt.bodyMedium,
                               ),
                               Text(
                                 ref.t('smAt', {
                                   'q':
-                                      '${l.qty == l.qty.roundToDouble() ? l.qty.toInt() : l.qty.toStringAsFixed(1)} ${ref.t(l.type.piece ? 'rpUnitPc' : 'rpUnitKg')}',
-                                  'r': ((l.rate ?? l.type.mid)).round(),
+                                      '${l.qty == l.qty.roundToDouble() ? l.qty.toInt() : l.qty.toStringAsFixed(1)} ${ref.t('rpUnitKg')}',
+                                  'r': fmtRate(l.rate),
                                 }),
                                 style: context.tt.bodySmall!.copyWith(
                                   color: c.textMuted,
@@ -256,22 +257,6 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
                     children: [
                       SumRow(ref.t('smSub'), rupees(sub)),
                       SumRow(ref.t('smFee'), ref.t('smFree')),
-                      if (o.bonus > 0)
-                        SumRow(
-                          ref.t('smBonus'),
-                          '+${rupees(o.bonus)}',
-                          vStyle: context.tt.bodyMedium!.copyWith(
-                            color: c.success,
-                          ),
-                        ),
-                      if (o.coupon > 0)
-                        SumRow(
-                          ref.t('smCpn'),
-                          '+${rupees(o.coupon)}',
-                          vStyle: context.tt.bodyMedium!.copyWith(
-                            color: c.success,
-                          ),
-                        ),
                     ],
                   ),
                 ),
@@ -371,10 +356,19 @@ class _RateScreenState extends ConsumerState<RateScreen> {
       _sending = true;
       _fail = false;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
-    if (!mounted) return;
     final avg = (_vals.reduce((a, b) => a + b) / 5 * 10).round() / 10;
-    ref.read(ordersProvider.notifier).rate(widget.orderId, avg);
+    try {
+      await ref.read(ordersProvider.notifier).rate(widget.orderId, avg);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _fail = true;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
     HapticFeedback.heavyImpact();
     showToast(context, ref.t('rtThanks'));
     _leave(context);

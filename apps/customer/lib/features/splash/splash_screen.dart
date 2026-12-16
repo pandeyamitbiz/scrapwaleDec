@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/repositories.dart';
 
 /// Silently checks the session and routes:
@@ -39,8 +40,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
           ? (seen ? '/login' : '/onboarding')
           : (ref.read(customerProvider).hasProfile ? '/home' : '/role');
       context.go(dest);
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+    } catch (e) {
+      if (!mounted) return;
+      // The server refused this phone's saved sign-in: start again from the sign-in screen.
+      if (e is ApiException && e.status == 401) {
+        context.go('/login');
+      } else {
+        setState(() => _failed = true);
+      }
     }
   }
 

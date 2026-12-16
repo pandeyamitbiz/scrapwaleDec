@@ -149,5 +149,18 @@ export const customers: Record<string, Handler> = {
     sorts: { name: 'name', orders: 'orders', joinedAt: 'joined_at', city: 'city' }, defaultSort: 'joined_at desc, id',
     map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status })),
   }, p)),
+  /** Industry customers waiting for approval, with what they sent. The CRM screen for this is not built yet. */
+  'customers.kycQueue': h('vendors.kyc', async (ctx) => (await ctx.db.query(
+    `select c.id, c.phone, k.biz, k.biz_type, k.owner, k.gstin, k.pan, k.submitted_at from customers c join customer_kyc k on k.customer_id = c.id
+      where c.kyc = 'Pending' order by k.submitted_at`)).rows.map((r) => ({ id: r.id, phone: r.phone, biz: r.biz, type: r.biz_type, owner: r.owner, gstin: r.gstin, pan: r.pan, submittedAt: new Date(r.submitted_at).toISOString() }))),
+  'customers.reviewKyc': h('vendors.kyc', async (ctx, id: string, approve: boolean, note?: string) => {
+    const c = (await ctx.db.query('select id, kyc from customers where id = $1 for update', [id])).rows[0];
+    if (!c) throw notFound(id);
+    if (c.kyc !== 'Pending') throw bad('This customer is not waiting for approval.');
+    if (!approve && !note?.trim()) throw bad('Say why, so the customer knows what to fix.');
+    await ctx.db.query('update customers set kyc = $2, kyc_reason = $3 where id = $1', [id, approve ? 'Approved' : 'Rejected', approve ? null : note!.trim()]);
+    await ctx.db.query('update customer_kyc set review_by = $2, review_at = now() where customer_id = $1', [id, ctx.actor]);
+    await audit(ctx.db, ctx.actor, approve ? 'Customer business approved' : 'Customer business rejected', `${id}${note ? `: ${note}` : ''}`);
+  }),
 };
 void bad;

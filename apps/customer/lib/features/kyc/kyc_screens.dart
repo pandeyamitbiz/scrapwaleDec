@@ -524,7 +524,7 @@ class _KycStatusScreenState extends ConsumerState<KycStatusScreen>
   @override
   void initState() {
     super.initState();
-    startLoad('kyc');
+    startLoad('kyc', load: ref.read(customerProvider.notifier).refreshKyc);
   }
 
   Future<void> _check() async {

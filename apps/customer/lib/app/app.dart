@@ -6,10 +6,11 @@ import 'package:go_router/go_router.dart';
 import '../core/i18n/strings.dart';
 import '../core/theme/app_theme.dart';
 import '../data/models.dart';
+import '../data/repositories.dart';
 import '../features/orders/orders_screen.dart';
 import '../features/account/account_screen.dart';
 import '../features/account/account_extra_screens.dart';
-import '../features/account/offers_screens.dart';
+import '../features/account/ratings_screens.dart';
 import '../features/orders/reschedule_screen.dart';
 import '../features/auth/auth_screens.dart';
 import '../features/home/home_screen.dart';
@@ -70,7 +71,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/rate/:id', (s) => RateScreen(orderId: s.pathParameters['id']!)),
       r('/kyc', (_) => const KycScreen()),
       r('/kyc-status', (_) => const KycStatusScreen()),
-      r('/offers', (_) => const OffersScreen()),
       r('/ratings', (_) => const RatingsReceivedScreen()),
       r(
         '/reschedule/:id',
@@ -97,8 +97,15 @@ class CustomerApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final lang = ref.watch(langProvider);
     final hindi = lang == 'hi';
+    // The server no longer accepts this phone's sign-in (revoked or expired for good).
+    ref.listen(sessionExpiredProvider, (_, expired) {
+      if (!expired) return;
+      ref.read(sessionExpiredProvider.notifier).set(false);
+      ref.read(customerProvider.notifier).expired();
+      ref.read(routerProvider).go('/login');
+    });
     return MaterialApp.router(
-      title: 'The Scrapwale',
+      title: 'Scrapwale',
       debugShowCheckedModeBanner: false,
       routerConfig: ref.watch(routerProvider),
       locale: Locale(lang),

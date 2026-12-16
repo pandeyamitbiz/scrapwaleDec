@@ -31,7 +31,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    startLoad('orders', ms: 1200);
+    startLoad('orders', load: ref.read(ordersProvider.notifier).refresh);
   }
 
   @override
@@ -208,7 +208,6 @@ class OrderDetailScreen extends ConsumerWidget {
     }
     final done = o.status == OrderStatus.completed;
     final cancelled = o.status == OrderStatus.cancelled;
-    final enroute = o.status == OrderStatus.enroute;
 
     Widget scrapCard(List<Widget> rows) => Padding(
       padding: const EdgeInsets.only(top: Sp.s3),
@@ -254,7 +253,7 @@ class OrderDetailScreen extends ConsumerWidget {
           scrapCard([
             for (final l in lines)
               SumRow(
-                '${ref.t('n_${l.typeId}')} · ${qtyLabel(ref, l)}',
+                '${l.name} · ${qtyLabel(ref, l)}',
                 rupees(l.total),
                 kColor: c.text,
               ),
@@ -314,7 +313,7 @@ class OrderDetailScreen extends ConsumerWidget {
           scrapCard([
             for (final l in o.lines)
               SumRow(
-                ref.t('n_${l.typeId}'),
+                l.name,
                 '~${qtyLabel(ref, l)}',
                 kColor: c.text,
                 vStyle: context.tt.bodyMedium!.copyWith(color: c.textMuted),
@@ -335,7 +334,7 @@ class OrderDetailScreen extends ConsumerWidget {
           scrapCard([
             for (final l in o.lines)
               SumRow(
-                ref.t('n_${l.typeId}'),
+                l.name,
                 '~${qtyLabel(ref, l)}',
                 kColor: c.text,
                 vStyle: context.tt.bodyMedium!.copyWith(color: c.textMuted),
@@ -365,7 +364,7 @@ class OrderDetailScreen extends ConsumerWidget {
         foot = Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (o.slot != null && !enroute && o.status == OrderStatus.searching)
+            if (o.canReschedule)
               PrimaryButton(
                 label: ref.t('dResched'),
                 icon: LucideIcons.calendar,
@@ -377,13 +376,14 @@ class OrderDetailScreen extends ConsumerWidget {
                 icon: LucideIcons.truck,
                 onPressed: () => context.push('/track/${o.id}'),
               ),
-            Center(
-              child: TextBtn(
-                label: ref.t('dCancel'),
-                danger: true,
-                onPressed: () => showCancelSheet(context, ref, o),
+            if (o.canCancel)
+              Center(
+                child: TextBtn(
+                  label: ref.t('dCancel'),
+                  danger: true,
+                  onPressed: () => showCancelSheet(context, ref, o),
+                ),
               ),
-            ),
           ],
         );
       } else {
@@ -445,9 +445,16 @@ void showCancelSheet(
               child: TextBtn(
                 label: ref.t('xGo'),
                 danger: true,
-                onPressed: () {
-                  ref.read(ordersProvider.notifier).cancel(o.id);
-                  Navigator.of(ctx).pop();
+                onPressed: () async {
+                  try {
+                    await ref.read(ordersProvider.notifier).cancel(o.id);
+                  } catch (_) {
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (context.mounted) showToast(context, ref.t('errT'));
+                    return;
+                  }
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  if (!context.mounted) return;
                   showToast(context, ref.t('xDone'));
                   onCancelled?.call();
                 },

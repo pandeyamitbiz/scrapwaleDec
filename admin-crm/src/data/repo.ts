@@ -149,6 +149,8 @@ export interface Repo {
   };
   health(): Promise<Health>;
   settings: { get(): Promise<Settings>; save(s: Settings): Promise<void> };
+  /** Third-party keys. The value is sent once and never comes back; status only says whether a key is set. */
+  secrets: { status(): Promise<Record<string, { set: boolean; hint?: string; updatedAt?: string; by?: string }>>; set(name: string, value: string): Promise<void> };
 }
 
 
@@ -190,7 +192,7 @@ export const httpRepo = {
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
-  audit: namespace('audit'), settings: namespace('settings'),
+  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'),
 } as unknown as Repo;
 
 export const repo: Repo = httpRepo;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import type { Settings } from '../data/types';
 import { Badge, ErrorBox, OrderBadge, PageHead, Skeleton } from '../components/ui';
@@ -59,6 +59,38 @@ const FIELDS: { key: string; label: string; hint: string; group: string }[] = [
   { key: 'maintenance_banner', label: 'Maintenance banner', hint: 'Shown in both apps when not empty.', group: 'Apps' },
 ];
 
+/** Google Maps key: typed once, stored encrypted on the server, only the last 4 characters are shown afterwards. */
+function MapsKeyCard() {
+  const qc = useQueryClient();
+  const { data, error } = useQuery({ queryKey: ['secrets'], queryFn: () => repo.secrets.status() });
+  const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const cur = data?.google_maps_key;
+  const save = async (value: string) => {
+    setBusy(true);
+    try { await repo.secrets.set('google_maps_key', value); setV(''); setMsg({ ok: true, text: value ? 'Key saved (encrypted).' : 'Key removed.' }); await qc.invalidateQueries({ queryKey: ['secrets'] }); }
+    catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  if (error) return <ErrorBox error={error} />;
+  return (
+    <div className="card stack">
+      <h2>Google Maps</h2>
+      <div className="hint">{cur?.set ? `A key is set (ends in ${cur.hint}), updated ${cur.updatedAt ? new Date(cur.updatedAt).toLocaleString() : ''} by ${cur.by}.` : 'No key set yet. Address search in the customer app stays off until you add one.'}</div>
+      <div className="field">
+        <label htmlFor="mapsKey">{cur?.set ? 'Replace key' : 'API key'}</label>
+        <input id="mapsKey" className="input" type="password" autoComplete="off" value={v} onChange={(e) => setV(e.target.value)} placeholder="Paste the Google API key" />
+        <span className="hint">Stored encrypted. It is never shown again, and the phone never receives it: the server calls Google for the app.</span>
+      </div>
+      {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn primary" disabled={busy || !v.trim()} onClick={() => save(v.trim())}>Save key</button>
+        {cur?.set && <button className="btn" disabled={busy} onClick={() => { if (confirm('Remove the Google Maps key? Address search will stop.')) save(''); }}>Remove key</button>}
+      </div>
+    </div>
+  );
+}
+
 export function SettingsPage() {
   const { data, error, isLoading } = useQuery({ queryKey: ['settings'], queryFn: () => repo.settings.get() });
   const [s, setS] = useState<Settings>({});
@@ -87,6 +119,7 @@ export function SettingsPage() {
             ))}
           </div>
         ))}
+        <MapsKeyCard />
       </div>
     </>
   );

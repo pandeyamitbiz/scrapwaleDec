@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { requireApp } from '../appAuth.js';
 import { pool } from '../db.js';
 import { sweepSubscriptions } from './common.js';
+import { placesRoutes } from '../customer/places.js';
 import { profileRoutes } from './profile.js';
 import { tripRoutes } from './trips.js';
 
@@ -10,6 +11,7 @@ export async function vendorApi(app: FastifyInstance) {
   app.addHook('preHandler', requireApp('vendor'));
   profileRoutes(app);
   tripRoutes(app);
+  placesRoutes(app, 'vendor');
   const timer = setInterval(() => { sweepSubscriptions(pool).catch((e) => console.error('sweepSubscriptions', e)); }, 10 * 60_000);
   timer.unref();
   app.addHook('onClose', async () => clearInterval(timer));

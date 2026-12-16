@@ -59,3 +59,13 @@ String dayFull(WidgetRef ref, int i) {
 }
 
 String slotLabel(WidgetRef ref, int i) => (isHi(ref) ? _slotsHi : _slotsEn)[i];
+
+/// Start of a slot as a local time: the five slots begin at 9, 11, 1, 3 and 5 o'clock.
+DateTime slotStart(int day, int slot) {
+  final d = DateTime.now().add(Duration(days: day));
+  return DateTime(d.year, d.month, d.day, 9 + slot * 2);
+}
+
+/// A slot that starts in under two hours cannot be booked or moved to.
+bool slotTooSoon(int day, int slot) =>
+    slotStart(day, slot).isBefore(DateTime.now().add(const Duration(hours: 2)));

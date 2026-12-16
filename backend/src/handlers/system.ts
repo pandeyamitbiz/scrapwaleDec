@@ -1,3 +1,4 @@
+import { SECRET_NAMES, getSecret, setSecret, type SecretName } from '../secrets.js';
 import { audit, notFound } from '../db.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
@@ -58,6 +59,24 @@ export const system: Record<string, Handler> = {
     need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
     for (const [k, v] of Object.entries(s)) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
     await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
+  }),
+  /** Which keys are set, never their values. `hint` is the last 4 characters. */
+  'secrets.status': h('settings.edit', async (ctx) => {
+    const out: Record<string, { set: boolean; hint?: string; updatedAt?: string; by?: string }> = {};
+    for (const n of SECRET_NAMES) {
+      const row = (await ctx.db.query('select updated_at, updated_by from app_secrets where name = $1', [n])).rows[0];
+      const v = row ? await getSecret(ctx.db, n) : null;
+      out[n] = v ? { set: true, hint: v.slice(-4), updatedAt: new Date(row.updated_at).toISOString(), by: row.updated_by } : { set: false };
+    }
+    return out;
+  }),
+  /** An empty value removes the key. The value is encrypted before it is stored and is not written to the audit log. */
+  'secrets.set': h('settings.edit', async (ctx, name: string, value: string) => {
+    need((SECRET_NAMES as readonly string[]).includes(name), 'Unknown key.');
+    const v = String(value ?? '').trim();
+    need(v === '' || /^[A-Za-z0-9_\-]{20,128}$/.test(v), 'That does not look like a Google API key. Paste only the key.');
+    await setSecret(ctx.db, name as SecretName, v || null, ctx.actor);
+    await audit(ctx.db, ctx.actor, v ? 'Secret set' : 'Secret removed', name);
   }),
   'templates.list': h('templates.edit', async (ctx) => (await ctx.db.query('select * from notification_templates order by audience, event')).rows.map(tplFrom)),
   'templates.save': h('templates.edit', async (ctx, t: NotificationTemplate) => {

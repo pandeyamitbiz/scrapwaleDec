@@ -1,8 +1,13 @@
-import 'package:fake_async/fake_async.dart';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:the_scrapwale/core/i18n/strings.dart';
+import 'package:the_scrapwale/data/auth_api.dart';
 import 'package:the_scrapwale/data/models.dart';
 import 'package:the_scrapwale/data/repositories.dart';
 
@@ -27,170 +32,170 @@ void main() {
     expect(kStrings['en']!.keys.toSet(), kStrings['hi']!.keys.toSet());
   });
 
-  test(
-    'profiles stay separate, industry orders wait for KYC approval',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final c = ProviderContainer();
+  group('against the API', () {
+    final calls = <String>[];
+    Map<String, dynamic>? lastOrderBody;
+    var kyc = 'none';
+    var orderStatus = 'searching';
+    var addresses = <Map<String, dynamic>>[];
+
+    Map<String, dynamic> orderJson() => {
+      'id': 'SW-1',
+      'segment': 'Household',
+      'status': orderStatus,
+      'slot': null,
+      'slotAt': null,
+      'createdAt': '2026-12-16T10:00:00.000Z',
+      'address': {'id': 'A1', 'label': 'Home', 'line': 'B-12', 'area': 'Rohini 8', 'pincode': '110085'},
+      'vendors': orderStatus == 'searching' ? <String>[] : ['Sharma Scrap'],
+      'vendorPhone': orderStatus == 'assigned' ? '+91 98000 00000' : null,
+      'canCancel': orderStatus == 'searching' || orderStatus == 'assigned',
+      'canReschedule': false,
+      'unassigned': 0,
+      'needsRates': false,
+      'lines': [
+        {'subtypeId': 'iron', 'name': 'Iron', 'category': 'Metal', 'kg': 5, 'ratePaise': 2800, 'actualKg': orderStatus == 'completed' ? 4.5 : null},
+      ],
+      'totalPaise': orderStatus == 'completed' ? 12600 : null,
+      'rating': null,
+      'cancelReason': null,
+    };
+
+    ProviderContainer container() {
+      final client = MockClient((req) async {
+        calls.add('${req.method} ${req.url.path}');
+        final body = req.body.isEmpty ? <String, dynamic>{} : jsonDecode(req.body) as Map<String, dynamic>;
+        http.Response ok(Object o) => http.Response(jsonEncode(o), 200);
+        switch ('${req.method} ${req.url.path}') {
+          case 'GET /v1/customer/me':
+            return ok({
+              'name': 'Ravi Sharma',
+              'profiles': [
+                {'id': 'C1', 'segment': 'Household', 'kyc': 'none'},
+                {'id': 'C2', 'segment': 'Industry', 'kyc': kyc},
+              ],
+            });
+          case 'GET /v1/customer/addresses':
+            return ok({'addresses': addresses});
+          case 'POST /v1/customer/addresses':
+            if (body['pincode'] == '999999') return http.Response(jsonEncode({'code': 'not_served', 'message': 'no'}), 422);
+            final a = {'id': 'A${addresses.length + 1}', 'segment': body['segment'], 'label': body['label'], 'line': body['line'], 'pincode': body['pincode'], 'area': 'Rohini 8', 'city': 'Delhi', 'isDefault': addresses.isEmpty};
+            addresses = [...addresses, a];
+            return ok(a);
+          case 'GET /v1/customer/orders':
+            return ok({'orders': [orderJson()]});
+          case 'POST /v1/customer/orders':
+            lastOrderBody = body;
+            return ok(orderJson());
+          case 'POST /v1/customer/orders/SW-1/cancel':
+            orderStatus = 'cancelled';
+            return ok(orderJson());
+          case 'GET /v1/customer/catalog':
+            return ok({
+              'categories': [
+                {'id': 'metal', 'name': 'Metal', 'items': [{'id': 'iron', 'name': 'Iron', 'lowPaise': 2800, 'highPaise': 3400, 'changePaise': 100}]},
+              ],
+            });
+          case 'POST /v1/customer/kyc':
+            kyc = 'pending';
+            return ok({'name': 'Ravi Sharma', 'profiles': [{'id': 'C1', 'segment': 'Household', 'kyc': 'none'}, {'id': 'C2', 'segment': 'Industry', 'kyc': 'pending'}]});
+          default:
+            return http.Response(jsonEncode({'code': 'not_found'}), 404);
+        }
+      });
+      final c = ProviderContainer(overrides: [apiSessionProvider.overrideWithValue(ApiSession(client: client))]);
       addTearDown(c.dispose);
+      return c;
+    }
+
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({'customer_access': 'a1', 'customer_refresh': 'r1'});
+      SharedPreferences.setMockInitialValues({});
+      calls.clear();
+      lastOrderBody = null;
+      kyc = 'none';
+      orderStatus = 'searching';
+      addresses = [];
+    });
+
+    test('loads both profiles, the addresses and the pickups from the server', () async {
+      final c = container();
+      await c.read(customerProvider.notifier).load();
+      final cs = c.read(customerProvider);
+      expect(cs.firstName, 'Ravi');
+      expect(cs.profiles, {Profile.household, Profile.industry});
+      expect(cs.industryReady, isFalse);
+      expect(c.read(ordersProvider).single.id, 'SW-1');
+      expect(calls, containsAll(['GET /v1/customer/me', 'GET /v1/customer/addresses', 'GET /v1/customer/orders']));
+    });
+
+    test('the catalog gives per-kg prices in rupees and remembers names', () async {
+      final c = container();
+      await c.read(catalogProvider.notifier).load(Profile.household);
+      final t = c.read(catalogProvider).household.single;
+      expect((t.name, t.low, t.high, t.change), ('Iron', 28.0, 34.0, 1.0));
+      expect(t.priceText, '₹28–34');
+      expect(scrapById('iron').groupName, 'Metal');
+    });
+
+    test('addresses are per profile; an unserved pincode throws not_served', () async {
+      final c = container();
+      final a = c.read(addressesProvider.notifier);
+      final h = await a.add(label: 'Home', line: 'B-12', pincode: '110085', profile: Profile.household);
+      final w = await a.add(label: 'Warehouse', line: '9', pincode: '110085', profile: Profile.industry);
+      expect([h.isDefault, w.isDefault], [true, false]);
+      expect(a.of(Profile.household).length, 1);
+      await expectLater(
+        a.add(label: 'Home', line: 'x', pincode: '999999', profile: Profile.household),
+        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'not_served')),
+      );
+    });
+
+    test('placing a pickup sends our items and a request id, and shows the server order', () async {
+      final c = container();
+      final o = await c.read(ordersProvider.notifier).place(
+        profile: Profile.household,
+        lines: const [OrderLine('iron', 'Iron', 5)],
+        address: const Address(id: 'A1', label: 'Home', line: 'B-12', area: 'Rohini 8', profile: Profile.household),
+        requestId: 'req1',
+      );
+      expect(lastOrderBody!['requestId'], 'req1');
+      expect(lastOrderBody!['items'], [{'subtypeId': 'iron', 'kg': 5.0}]);
+      expect(lastOrderBody!.containsKey('slotAt'), isFalse);
+      expect((o.status, o.estTotal, o.canCancel), (OrderStatus.searching, 140.0, true));
+      expect(c.read(ordersProvider.notifier).activeFor(Profile.household), isNotNull);
+    });
+
+    test('cancel uses the server answer; weighed lines and totals come from the server', () async {
+      final c = container();
+      final orders = c.read(ordersProvider.notifier);
+      await orders.refresh();
+      await orders.cancel('SW-1');
+      expect(c.read(ordersProvider).single.status, OrderStatus.cancelled);
+      orderStatus = 'completed';
+      await orders.refresh();
+      final done = c.read(ordersProvider).single;
+      expect(done.weighed.single.qty, 4.5);
+      expect(done.finalTotal, 126.0);
+      orders.clear();
+    });
+
+    test('the vendor phone is only there while the vendor is on the job', () async {
+      final c = container();
+      orderStatus = 'assigned';
+      await c.read(ordersProvider.notifier).refresh();
+      expect(c.read(ordersProvider).single.vendorPhone, '+91 98000 00000');
+      expect(c.read(ordersProvider).single.vendor, 'Sharma Scrap');
+      c.read(ordersProvider.notifier).clear();
+    });
+
+    test('an Industry business waits for approval after sending its details', () async {
+      final c = container();
       final cust = c.read(customerProvider.notifier);
       await cust.load();
-      expect(c.read(customerProvider).hasProfile, isFalse);
-
-      await cust.createHousehold('Ravi Sharma');
-      expect(c.read(customerProvider).firstName, 'Ravi');
-      expect(c.read(customerProvider).both, isFalse);
-
-      await cust.createIndustry();
-      expect(c.read(customerProvider).both, isTrue);
-      expect(c.read(customerProvider).active, Profile.industry);
-      expect(c.read(customerProvider).industryReady, isFalse);
-
-      await cust.submitKyc(const KycDraft());
-      expect(c.read(customerProvider).kyc, KycStatus.pending);
-      expect(await cust.refreshKyc(), KycStatus.pending);
-      expect(await cust.refreshKyc(), KycStatus.approved);
-
-      // Survives a restart.
-      final c2 = ProviderContainer();
-      addTearDown(c2.dispose);
-      await c2.read(customerProvider.notifier).load();
-      expect(c2.read(customerProvider).profiles, {
-        Profile.household,
-        Profile.industry,
-      });
-      expect(c2.read(customerProvider).kyc, KycStatus.approved);
-    },
-  );
-
-  test('addresses are per profile and the first one is the default', () {
-    final c = ProviderContainer();
-    addTearDown(c.dispose);
-    final a = c.read(addressesProvider.notifier);
-    final h1 = a.add(
-      label: 'Home',
-      line: '14/2',
-      area: 'Saket',
-      profile: Profile.household,
-    );
-    final h2 = a.add(
-      label: 'Work',
-      line: '9',
-      area: 'Noida',
-      profile: Profile.household,
-    );
-    final i1 = a.add(
-      label: 'Warehouse',
-      line: '8',
-      area: 'Sector 62',
-      profile: Profile.industry,
-    );
-    expect([h1.isDefault, h2.isDefault, i1.isDefault], [true, false, true]);
-    expect(a.of(Profile.household).length, 2);
-    a.remove(h1.id);
-    expect(a.of(Profile.household).single.isDefault, isTrue);
-    expect(a.of(Profile.industry).length, 1);
-  });
-
-  test('an order walks through every state and ends with weighed lines', () {
-    fakeAsync((async) {
-      final c = ProviderContainer();
-      final addr = c
-          .read(addressesProvider.notifier)
-          .add(
-            label: 'Home',
-            line: '14/2',
-            area: 'Saket',
-            profile: Profile.household,
-          );
-      final orders = c.read(ordersProvider.notifier);
-      late Order o;
-      orders
-          .place(
-            profile: Profile.household,
-            lines: const [OrderLine('paper', 10), OrderLine('iron', 4)],
-            address: addr,
-          )
-          .then((v) => o = v);
-      async.elapse(const Duration(seconds: 2));
-      OrderStatus s() => c.read(ordersProvider).first.status;
-      expect(s(), OrderStatus.searching);
-      expect(orders.activeFor(Profile.household), isNotNull);
-      expect(orders.activeFor(Profile.industry), isNull);
-      async.elapse(const Duration(seconds: 5));
-      expect(s(), OrderStatus.assigned);
-      async.elapse(const Duration(seconds: 5));
-      expect(s(), OrderStatus.enroute);
-      async.elapse(const Duration(seconds: 8));
-      expect(s(), OrderStatus.arrived);
-      expect(c.read(ordersProvider).first.canCancel, isFalse);
-      async.elapse(const Duration(seconds: 6));
-      expect(s(), OrderStatus.verifying);
-      async.elapse(const Duration(seconds: 30));
-      final done = c.read(ordersProvider).first;
-      expect(done.status, OrderStatus.completed);
-      expect(done.weighed.length, 2);
-      expect(done.finalTotal, greaterThan(0));
-      expect(o.id, done.id);
-      c.dispose();
-    });
-  });
-
-  test('cancel works before arrival and is ignored after', () {
-    fakeAsync((async) {
-      final c = ProviderContainer();
-      final addr = c
-          .read(addressesProvider.notifier)
-          .add(
-            label: 'Home',
-            line: '1',
-            area: 'Saket',
-            profile: Profile.household,
-          );
-      final orders = c.read(ordersProvider.notifier);
-      orders.place(
-        profile: Profile.household,
-        lines: const [OrderLine('paper', 5)],
-        address: addr,
-      );
-      async.elapse(const Duration(seconds: 7));
-      final id = c.read(ordersProvider).first.id;
-      orders.cancel(id);
-      expect(c.read(ordersProvider).first.status, OrderStatus.cancelled);
-      async.elapse(const Duration(seconds: 60));
-      expect(
-        c.read(ordersProvider).first.status,
-        OrderStatus.cancelled,
-      ); // timers do not revive it
-      c.dispose();
-    });
-  });
-
-  test('scheduled orders do not auto-progress', () {
-    fakeAsync((async) {
-      final c = ProviderContainer();
-      final addr = c
-          .read(addressesProvider.notifier)
-          .add(
-            label: 'Home',
-            line: '1',
-            area: 'Saket',
-            profile: Profile.household,
-          );
-      final orders = c.read(ordersProvider.notifier);
-      orders.place(
-        profile: Profile.household,
-        lines: const [OrderLine('paper', 5)],
-        address: addr,
-        slot: 'Tomorrow, 11 am – 1 pm',
-      );
-      async.elapse(const Duration(seconds: 60));
-      expect(c.read(ordersProvider).first.status, OrderStatus.searching);
-      expect(
-        orders.activeFor(Profile.household),
-        isNull,
-      ); // not "in progress" until the day
-      c.dispose();
+      expect(c.read(customerProvider).kyc, KycStatus.none);
+      await expectLater(cust.submitKyc(const KycDraft()), throwsA(isA<ApiException>()));
+      expect(calls.contains('POST /v1/customer/kyc'), isFalse);
     });
   });
 }

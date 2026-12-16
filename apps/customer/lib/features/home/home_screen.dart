@@ -102,7 +102,7 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    startLoad('home', ms: 1200);
+    startLoad('home', load: ref.read(customerProvider.notifier).load);
   }
 
   Widget _kycMsg(CustomerState cs) {

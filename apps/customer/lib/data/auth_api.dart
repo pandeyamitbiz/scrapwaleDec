@@ -115,6 +115,38 @@ class ApiSession {
     }
   }
 
+  /// A file goes up as the raw request body. An expired access token is renewed once.
+  Future<void> upload(String path, List<int> bytes) async {
+    for (var attempt = 0;; attempt++) {
+      final token = await read(_kAccess);
+      final http.Response res;
+      try {
+        final req = http.Request('POST', Uri.parse('$kApiUrl$path'))
+          ..headers['authorization'] = 'Bearer $token'
+          ..headers['content-type'] = 'application/octet-stream'
+          ..bodyBytes = bytes;
+        res = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 90)));
+      } catch (_) {
+        throw const ApiException(0, 'network', 'Could not reach the server.');
+      }
+      if (res.statusCode == 401 && attempt == 0) {
+        await refresh();
+        continue;
+      }
+      if (res.statusCode >= 400) {
+        Object? data;
+        try {
+          data = jsonDecode(utf8.decode(res.bodyBytes));
+        } catch (_) {
+          data = null;
+        }
+        final map = data is Map ? data : const {};
+        throw ApiException(res.statusCode, map['code'] as String? ?? 'error', map['message'] as String? ?? '');
+      }
+      return;
+    }
+  }
+
   /// Refresh tokens work once, so parallel callers share one renewal.
   Future<void> refresh() => _refreshing ??= _renew().whenComplete(() => _refreshing = null);
 
@@ -197,8 +229,7 @@ class ApiAuthRepository implements AuthRepository {
   Future<void> signOut() async {
     final token = await _api.read(_kRefresh);
     await _api.clear();
-    // Clears what the app still keeps on the phone.
-    await MockAuthRepository().signOut();
+    await clearLocalCustomerData();
     if (token != null) {
       try {
         await _api.send('POST', '/v1/auth/logout', {'refreshToken': token});
@@ -211,10 +242,10 @@ class ApiAuthRepository implements AuthRepository {
   @override
   Future<void> signInWithGoogle() => throw UnsupportedError('Sign-in is by WhatsApp only.');
 
-  /// The server has no deletion endpoint yet, so this only removes what is on the phone.
+  /// Asks our team to erase the account (the server refuses while a pickup is open), then signs out.
   @override
   Future<void> deleteAccount() async {
-    await MockAuthRepository().deleteAccount();
+    await _api.call('POST', '/v1/customer/account/delete', const <String, Object>{});
     await signOut();
   }
 }

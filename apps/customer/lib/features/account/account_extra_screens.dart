@@ -9,11 +9,11 @@ import '../../core/i18n/strings.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/repositories.dart';
-import 'offers_screens.dart';
 
 /// Account completion screens: notification settings, help and support, delete account,
-/// privacy policy and terms. All mock: nothing here talks to a server.
+/// privacy policy and terms. Only the offers switch and account deletion talk to the server.
 
 // TODO(backend): replace with the real support contacts from CRM settings.
 const kSupportWhatsapp = '+91 96958 70960';
@@ -66,6 +66,14 @@ class NotifPrefsController extends Notifier<NotifPrefs> {
   }
 
   Future<void> set({bool? updates, bool? reminders, bool? offers}) async {
+    // Promotions on WhatsApp are the one switch the server enforces: it is the marketing consent.
+    if (offers != null && offers != state.offers) {
+      try {
+        await ref.read(apiSessionProvider).call('POST', '/v1/auth/consent', {'marketing': offers});
+      } catch (_) {
+        return;
+      }
+    }
     state = state.copyWith(
       updates: updates,
       reminders: reminders,
@@ -381,10 +389,14 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
 
   Future<void> _delete() async {
     setState(() => _busy = true);
-    await ref.read(customerProvider.notifier).deleteAccount();
-    ref.read(ordersProvider.notifier).clear();
-    ref.invalidate(addressesProvider);
-    ref.invalidate(savedCodesProvider);
+    try {
+      await ref.read(customerProvider.notifier).deleteAccount();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showToast(context, ref.t('errT'));
+      return;
+    }
     await ref.read(notifPrefsProvider.notifier).reset();
     if (!mounted) return;
     context.go('/login');

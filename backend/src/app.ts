@@ -12,6 +12,7 @@ import { system } from './handlers/system.js';
 import { registerPublic } from './public.js';
 import { registerAppAuth } from './appAuth.js';
 import { vendorApi } from './vendor/index.js';
+import { customerApi } from './customer/index.js';
 import { RAZORPAY_WEBHOOK_PATH, payments } from './payments.js';
 import { WEBHOOK_PATH, whatsappWebhook } from './whatsapp.js';
 import type { Handler } from './rpc.js';
@@ -26,7 +27,7 @@ export async function buildApp() {
   // The app routes (/v1/auth, /v1/vendor) use Bearer tokens, not cookies, so they are exempt.
   // A browser form on another site cannot set this header, and CORS only lets our admin origin send it.
   app.addHook('preHandler', async (req) => {
-    if (req.method === 'POST' && !['/v1/public/', '/v1/auth/', '/v1/vendor/', '/v1/pay/'].some((p) => req.url.startsWith(p)) && req.routeOptions.url !== WEBHOOK_PATH && req.routeOptions.url !== RAZORPAY_WEBHOOK_PATH && req.headers['x-requested-with'] !== 'scrapwale-admin') throw new HttpError(403, 'Request not allowed.', 'csrf');
+    if (req.method === 'POST' && !['/v1/public/', '/v1/auth/', '/v1/vendor/', '/v1/customer/', '/v1/pay/'].some((p) => req.url.startsWith(p)) && req.routeOptions.url !== WEBHOOK_PATH && req.routeOptions.url !== RAZORPAY_WEBHOOK_PATH && req.headers['x-requested-with'] !== 'scrapwale-admin') throw new HttpError(403, 'Request not allowed.', 'csrf');
   });
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ code: err.code, message: err.message });
@@ -41,6 +42,7 @@ export async function buildApp() {
   registerPublic(app);
   registerAppAuth(app);
   await app.register(vendorApi);
+  await app.register(customerApi);
   await app.register(payments);
   await app.register(whatsappWebhook);
   app.get('/health', async () => { await pool.query('select 1'); return { ok: true }; });

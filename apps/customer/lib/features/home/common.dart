@@ -25,7 +25,7 @@ String kycKey(KycStatus k) => switch (k) {
 /// completed success, cancelled danger).
 StatusChip orderPill(BuildContext context, WidgetRef ref, Order o) {
   final c = context.c;
-  if (o.slot != null && o.isActive) {
+  if (o.canReschedule) {
     return StatusChip(
       label: ref.t('st_sched'),
       icon: LucideIcons.calendar,
@@ -81,13 +81,13 @@ StatusChip orderPill(BuildContext context, WidgetRef ref, Order o) {
 
 /// "Paper, Iron" style list of scrap names.
 String itemsLabel(WidgetRef ref, Order o) =>
-    o.lines.map((l) => ref.t('n_${l.typeId}')).join(', ');
+    o.lines.map((l) => l.name).join(', ');
 
 String qtyLabel(WidgetRef ref, OrderLine l) {
   final n = l.qty == l.qty.roundToDouble()
       ? l.qty.toInt().toString()
       : l.qty.toStringAsFixed(1);
-  return ref.t(l.type.piece ? 'coPc' : 'coKg', {'n': n});
+  return ref.t('coKg', {'n': n});
 }
 
 String dateLabel(DateTime d) {

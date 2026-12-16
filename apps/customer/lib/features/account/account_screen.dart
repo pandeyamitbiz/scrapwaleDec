@@ -11,7 +11,7 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
 import 'account_extra_screens.dart';
-import 'offers_screens.dart';
+import 'ratings_screens.dart';
 
 /// `.row` with a 28 px tile, label + caption, trailing widget, bottom divider.
 class _Row extends StatelessWidget {
@@ -76,7 +76,7 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    startLoad('account', ms: 1200);
+    startLoad('account', load: ref.read(customerProvider.notifier).load);
   }
 
   Widget _profileRow(CustomerState cs, Profile p, String sub) {
@@ -290,17 +290,6 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
                   color: c.text,
                 ),
                 onTap: () => context.push('/addresses'),
-              ),
-              _Row(
-                icon: LucideIcons.star,
-                title: ref.t('acCp'),
-                sub: ref.t('acCpS', {'n': offersFor(ref, cs.active).length}),
-                trailing: Icon(
-                  LucideIcons.chevronRight,
-                  size: 20,
-                  color: c.text,
-                ),
-                onTap: () => context.push('/offers'),
               ),
               _Row(
                 icon: LucideIcons.star,
