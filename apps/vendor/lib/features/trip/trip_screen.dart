@@ -6,30 +6,30 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
-import '../../data/models.dart';
 import '../../data/vendor_data.dart';
 import 'dispute_widgets.dart';
 
 const maxPhotos = 4;
 const minPhotos = 2;
 
-String fmtQty(double d) => d == d.roundToDouble() ? d.toInt().toString() : d.toString();
-
 /// One line the vendor verifies: the scrap type found, its weight (or count) and price per unit.
 /// Starts from what the customer listed; the vendor can change the type, add or remove lines.
 class WeighRow {
-  const WeighRow({required this.id, required this.cat, required this.qty, required this.rate, this.origCat, this.est});
+  const WeighRow({required this.id, required this.cat, required this.qty, required this.rate, this.origCat, this.est, this.idx, this.server = false});
+  final int? idx; // the order item on the server
+  final bool server;
   final int id;
   final String cat, qty, rate;
   final String? origCat; // category the customer listed; null if the vendor added this line
   final double? est; // customer's estimate for that listed category
-  bool get perPiece => isPerPiece(cat);
+  bool get perPiece => !server && isPerPiece(cat);
   bool get changed => origCat != cat;
 
-  WeighRow copyWith({String? cat, String? qty, String? rate}) => WeighRow(id: id, cat: cat ?? this.cat, qty: qty ?? this.qty, rate: rate ?? this.rate, origCat: origCat, est: est);
+  WeighRow copyWith({String? cat, String? qty, String? rate}) => WeighRow(id: id, cat: cat ?? this.cat, qty: qty ?? this.qty, rate: rate ?? this.rate, origCat: origCat, est: est, idx: idx, server: server);
 }
 
 class TripState {
@@ -43,18 +43,21 @@ class TripState {
     this.prices = const {},
     this.photoPaths = const [],
     this.errs = const {},
+    this.problem,
   });
+  final Object? problem; // why the last action failed
   final Pickup? pickup;
   final bool loading, error, busy, weighing;
   final List<WeighRow> rows;
-  final Map<String, int> prices; // the vendor's own rate per category (from Rates)
-  /// Local file paths of the photos taken for this pickup (mock: not uploaded yet). A path can be
+  final Map<String, num> prices; // the rate each scrap type starts from
+  /// Local file paths of the photos taken for this pickup; they are uploaded with the weights. A path can be
   /// empty in tests, which shows a placeholder thumbnail.
   final List<String> photoPaths;
   int get photos => photoPaths.length;
   final Map<String, String> errs; // q_<rowId>, r_<rowId>, none, photos -> i18n key
 
-  TripState copyWith({Pickup? pickup, bool? loading, bool? error, bool? busy, bool? weighing, List<WeighRow>? rows, Map<String, int>? prices, List<String>? photoPaths, Map<String, String>? errs}) => TripState(
+  TripState copyWith({Pickup? pickup, bool? loading, bool? error, bool? busy, bool? weighing, List<WeighRow>? rows, Map<String, num>? prices, List<String>? photoPaths, Map<String, String>? errs, Object? problem}) => TripState(
+        problem: problem ?? this.problem,
         pickup: pickup ?? this.pickup,
         loading: loading ?? this.loading,
         error: error ?? this.error,
@@ -69,14 +72,14 @@ class TripState {
   /// Lines with a weight above zero, priced. This is what gets sent.
   List<WeighedLine> get weighed => [
         for (final r in rows)
-          if ((double.tryParse(r.qty) ?? 0) > 0) WeighedLine(cat: r.cat, perPiece: r.perPiece, qty: double.parse(r.qty), rate: int.tryParse(r.rate) ?? 0),
+          if ((double.tryParse(r.qty) ?? 0) > 0) WeighedLine(idx: r.idx, cat: r.cat, perPiece: r.perPiece, qty: double.parse(r.qty), rate: num.tryParse(r.rate) ?? 0),
       ];
 
   /// After sending, show what the repository holds; before, what is being typed.
   List<WeighedLine> get shown => (pickup?.weighed.isNotEmpty ?? false) ? pickup!.weighed : weighed;
 
-  int get total => weighed.fold(0, (a, l) => a + l.total);
-  int get shownTotal => shown.fold(0, (a, l) => a + l.total);
+  num get total => weighed.fold<num>(0, (a, l) => a + l.total);
+  num get shownTotal => shown.fold<num>(0, (a, l) => a + l.total);
 }
 
 class TripController extends Notifier<TripState> {
@@ -98,15 +101,17 @@ class TripController extends Notifier<TripState> {
         state = state.copyWith(loading: false, error: true);
         return;
       }
-      final prices = {for (final r in await ref.read(ratesRepoProvider).rates([...householdCats, ...industryCats])) r.cat: r.price};
+      // The server's pickup carries the rates of the order's area; the sample one has none.
+      final prices = p.rates.isNotEmpty ? p.rates : await ref.read(ratesRepoProvider).weighRates();
+      final server = ref.read(catalogProvider).server;
       state = state.copyWith(
         pickup: p,
         loading: false,
         prices: prices,
-        rows: [for (final l in p.lines) WeighRow(id: _next++, cat: l.cat, origCat: l.cat, est: l.est, qty: fmtQty(l.est), rate: '${prices[l.cat] ?? 0}')],
+        rows: [for (final l in p.lines) WeighRow(id: _next++, cat: l.cat, origCat: l.cat, est: l.est, idx: l.idx, server: server, qty: fmtQty(l.est), rate: fmtQty((l.rate ?? prices[l.cat] ?? 0).toDouble()))],
       );
-    } catch (_) {
-      state = state.copyWith(loading: false, error: true);
+    } catch (e) {
+      state = state.copyWith(loading: false, error: true, problem: e);
     }
   }
 
@@ -123,8 +128,8 @@ class TripController extends Notifier<TripState> {
       await job();
       await _refresh();
       return true;
-    } catch (_) {
-      if (ref.mounted) state = state.copyWith(busy: false);
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(busy: false, problem: e);
       return false;
     }
   }
@@ -154,8 +159,8 @@ class TripController extends Notifier<TripState> {
       await _repo.release(_id);
       if (ref.mounted) ref.invalidate(pickupsProvider);
       return true;
-    } catch (_) {
-      if (ref.mounted) state = state.copyWith(busy: false);
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(busy: false, problem: e);
       return false;
     }
   }
@@ -172,14 +177,19 @@ class TripController extends Notifier<TripState> {
   void editRate(int id, String v) => _row(id, (r) => r.copyWith(rate: v), ['r_$id']);
 
   /// Changing the scrap type re-prices the line from the vendor's own rate for that type.
-  void setCat(int id, String cat) => _row(id, (r) => r.copyWith(cat: cat, rate: '${state.prices[cat] ?? 0}'), ['q_$id', 'r_$id']);
+  void setCat(int id, String cat) => _row(id, (r) {
+        // Going back to the listed type keeps the rate the order was booked at.
+        final booked = cat == r.origCat ? state.pickup?.lines.where((l) => l.idx == r.idx).firstOrNull?.rate : null;
+        return r.copyWith(cat: cat, rate: fmtQty((booked ?? state.prices[cat] ?? 0).toDouble()));
+      }, ['q_$id', 'r_$id']);
 
   void addRow() {
     final used = state.rows.map((r) => r.cat).toSet();
-    final free = [...householdCats, ...industryCats].where((c) => !used.contains(c));
+    final catalog = ref.read(catalogProvider);
+    final free = catalog.itemKeys.where((c) => !used.contains(c));
     if (free.isEmpty) return;
     final cat = free.first;
-    state = state.copyWith(rows: [...state.rows, WeighRow(id: _next++, cat: cat, qty: '', rate: '${state.prices[cat] ?? 0}')]);
+    state = state.copyWith(rows: [...state.rows, WeighRow(id: _next++, cat: cat, qty: '', server: catalog.server, rate: fmtQty((state.prices[cat] ?? 0).toDouble()))]);
   }
 
   void removeRow(int id) {
@@ -211,7 +221,7 @@ class TripController extends Notifier<TripState> {
       }
       if (q > 0) {
         any = true;
-        final p = int.tryParse(r.rate.trim());
+        final p = num.tryParse(r.rate.trim());
         if (p == null || p <= 0) {
           e['r_${r.id}'] = 'rErrReq';
         } else if (p > 9999) {
@@ -228,7 +238,7 @@ class TripController extends Notifier<TripState> {
   Future<bool> send() async {
     if (validate().isNotEmpty) return false;
     final w = state.weighed;
-    final photos = state.photos;
+    final photos = state.photoPaths;
     final ok = await _guard(() => _repo.submitVerification(_id, w, photos));
     if (ok && ref.mounted) state = state.copyWith(weighing: false);
     return ok;
@@ -280,7 +290,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
         Padding(
           padding: const EdgeInsets.all(Sp.s4),
           child: Column(children: [
-            MessageBanner(kind: MsgKind.error, title: ref.t('trErrT'), body: ref.t('errB')),
+            MessageBanner(kind: MsgKind.error, title: ref.t('trErrT'), body: s.problem == null ? ref.t('errB') : ref.errText(s.problem!)),
             const SizedBox(height: Sp.s4),
             PrimaryButton(label: ref.t('retry'), onPressed: () => ctl.open(widget.pickupId)),
           ]),
@@ -299,7 +309,9 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   }
 
   void _fail() {
-    if (mounted) showToast(context, ref.t('trFail'));
+    if (!mounted) return;
+    final why = ref.read(tripProvider).problem;
+    showToast(context, why == null ? ref.t('trFail') : ref.errText(why));
   }
 
   Future<void> _confirmRelease() async {
@@ -368,7 +380,10 @@ class _StageView extends ConsumerWidget {
     final live = st == PickupStatus.accepted || st == PickupStatus.ontheway || st == PickupStatus.arrived;
     final total = rupees(s.shownTotal);
 
-    void fail() => showToast(context, ref.t('trFail'));
+    void fail() {
+      final why = ref.read(tripProvider).problem;
+      showToast(context, why == null ? ref.t('trFail') : ref.errText(why));
+    }
 
     final at = switch (st) {
       PickupStatus.accepted => 0,
@@ -432,7 +447,7 @@ class _StageView extends ConsumerWidget {
       Expanded(
         child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
           AnimatedSwitcher(duration: Motion.base, switchInCurve: Motion.curve, child: KeyedSubtree(key: ValueKey(st), child: hero)),
-          if (st == PickupStatus.ontheway) ...[const SizedBox(height: Sp.s3), _TrackingCard(name: first)],
+          if (st == PickupStatus.ontheway && !ref.watch(catalogProvider).server) ...[const SizedBox(height: Sp.s3), _TrackingCard(name: first)],
           if (st == PickupStatus.verifying || st == PickupStatus.disputed || st == PickupStatus.done) ...[const SizedBox(height: Sp.s3), const _TotalsCard()],
           if (pickup.dispute != null) ...[
             const SizedBox(height: Sp.s3),
@@ -451,7 +466,7 @@ class _StageView extends ConsumerWidget {
               },
             ),
           ],
-          if (kDebugMode && (st == PickupStatus.verifying || st == PickupStatus.disputed)) ...[
+          if (kDebugMode && !ref.watch(catalogProvider).server && (st == PickupStatus.verifying || st == PickupStatus.disputed)) ...[
             const SizedBox(height: Sp.s3),
             Text('DEBUG: stands in for the customer app / admin CRM', style: context.tt.bodySmall),
             TextBtn(label: st == PickupStatus.verifying ? 'Customer disputes' : 'Admin resolves', onPressed: () => st == PickupStatus.verifying ? ctl.debugDispute() : ctl.debugResolve()),
@@ -490,10 +505,10 @@ class _StageView extends ConsumerWidget {
         decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.border))),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ?btn,
-          if (st == PickupStatus.disputed) TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone)),
+          if (st == PickupStatus.disputed) TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup.phone.isEmpty ? kCustomerPhone : pickup.phone)),
           if (live)
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone)),
+              TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup.phone.isEmpty ? kCustomerPhone : pickup.phone)),
               TextBtn(label: ref.t('trRelease'), onPressed: s.busy ? () {} : onRelease),
             ]),
         ]),
@@ -586,7 +601,7 @@ class _TotalsCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: Sp.s1),
             child: Row(children: [
-              Expanded(child: Text('${ref.t('c_${l.cat}')} · ${fmtQty(l.qty)} ${ref.t(l.perPiece ? 'uPc' : 'uKg')} × ₹${l.rate}', style: context.tt.bodyMedium)),
+              Expanded(child: Text('${ref.catName(l.cat)} · ${fmtQty(l.qty)} ${ref.t(l.perPiece ? 'uPc' : 'uKg')} × ₹${l.rate}', style: context.tt.bodyMedium)),
               Text(rupees(l.total), style: context.tt.bodyMedium),
             ]),
           ),
@@ -611,7 +626,7 @@ class _VerifyView extends ConsumerWidget {
     final c = context.c;
     final s = ref.watch(tripProvider);
     final ctl = ref.read(tripProvider.notifier);
-    final canAdd = s.rows.length < householdCats.length + industryCats.length;
+    final canAdd = s.rows.length < ref.watch(catalogProvider).itemKeys.length;
 
     Future<void> done() async {
       if (ctl.validate().isNotEmpty) return;
@@ -623,7 +638,10 @@ class _VerifyView extends ConsumerWidget {
         actLabel: ref.t('trConfY'),
       );
       if (ok != true || !context.mounted) return;
-      if (!await ctl.send() && context.mounted) showToast(context, ref.t('trFail'));
+      if (!await ctl.send() && context.mounted) {
+        final why = ref.read(tripProvider).problem;
+        showToast(context, why == null ? ref.t('trFail') : ref.errText(why));
+      }
     }
 
     return Column(children: [
@@ -681,7 +699,7 @@ class _RowCard extends ConsumerWidget {
                 Text(ref.t(titleKey), style: ctx.tt.labelMedium),
                 const SizedBox(height: Sp.s2),
                 Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
-                  for (final k in list.where((k) => !taken.contains(k))) ChoiceChipX(label: ref.t('c_$k'), selected: k == row.cat, onTap: () => Navigator.pop(ctx, k)),
+                  for (final k in list.where((k) => !taken.contains(k))) ChoiceChipX(label: ref.catName(k), selected: k == row.cat, onTap: () => Navigator.pop(ctx, k)),
                 ]),
               ]);
           return SafeArea(
@@ -689,8 +707,7 @@ class _RowCard extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(Sp.s4, 0, Sp.s4, Sp.s4),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(ref.t('trPickType'), style: ctx.tt.titleMedium),
-                group('gH', householdCats),
-                group('gI', industryCats),
+                for (final g in ref.watch(catalogProvider).items) group(g.title, g.keys),
               ]),
             ),
           );
@@ -707,12 +724,12 @@ class _RowCard extends ConsumerWidget {
     final ctl = ref.read(tripProvider.notifier);
     final unit = ref.t(row.perPiece ? 'uPc' : 'uKg');
     final q = double.tryParse(row.qty) ?? 0;
-    final r = int.tryParse(row.rate) ?? 0;
+    final r = num.tryParse(row.rate) ?? 0;
 
     final hint = row.origCat == null
         ? ref.t('trAdded')
         : row.changed
-            ? ref.t('trWas', {'c': ref.t('c_${row.origCat}')})
+            ? ref.t('trWas', {'c': ref.catName(row.origCat!)})
             : ref.t('trEstQ', {'q': fmtQty(row.est ?? 0), 'u': unit});
 
     return AppCard(
@@ -727,7 +744,7 @@ class _RowCard extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: Sp.s3),
                 decoration: BoxDecoration(borderRadius: Rd.mdR, border: Border.all(color: c.borderStrong)),
                 child: Row(children: [
-                  Expanded(child: Text(ref.t('c_${row.cat}'), style: context.tt.labelLarge)),
+                  Expanded(child: Text(ref.catName(row.cat), style: context.tt.labelLarge)),
                   Text(ref.t('trChangeType'), style: context.tt.bodySmall!.copyWith(color: c.info)),
                   Icon(Icons.expand_more, color: c.info),
                 ]),
@@ -757,6 +774,7 @@ class _RowCard extends ConsumerWidget {
           const SizedBox(width: Sp.s3),
           Expanded(
             child: _NumField(
+              readOnly: row.server,
               label: ref.t('trRate', {'u': unit}),
               value: row.rate,
               prefix: '₹ ',
@@ -765,11 +783,12 @@ class _RowCard extends ConsumerWidget {
             ),
           ),
         ]),
-        if (row.changed) Padding(padding: const EdgeInsets.only(top: Sp.s2), child: Text(ref.t('trRecalc'), style: context.tt.bodySmall!.copyWith(color: c.primary))),
+        if (row.server) Padding(padding: const EdgeInsets.only(top: Sp.s2), child: Text(ref.ta(r > 0 ? 'fixedRate' : 'noRate'), style: context.tt.bodySmall))
+        else if (row.changed) Padding(padding: const EdgeInsets.only(top: Sp.s2), child: Text(ref.t('trRecalc'), style: context.tt.bodySmall!.copyWith(color: c.primary))),
         const SizedBox(height: Sp.s3),
         Row(children: [
           Expanded(child: Text(ref.t('trLine'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted))),
-          Text(rupees((q * r).round()), style: context.tt.labelLarge),
+          Text(rupees((q * r * 100).round() / 100), style: context.tt.labelLarge),
         ]),
       ]),
     );
@@ -777,7 +796,8 @@ class _RowCard extends ConsumerWidget {
 }
 
 class _NumField extends ConsumerStatefulWidget {
-  const _NumField({required this.label, required this.value, required this.onChanged, this.prefix, this.decimal = false, this.error});
+  const _NumField({required this.label, required this.value, required this.onChanged, this.prefix, this.decimal = false, this.error, this.readOnly = false});
+  final bool readOnly;
   final String label, value;
   final String? prefix, error;
   final bool decimal;
@@ -812,6 +832,7 @@ class _NumFieldState extends ConsumerState<_NumField> {
       const SizedBox(height: Sp.s1),
       TextField(
         controller: _c,
+        readOnly: widget.readOnly,
         keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
         inputFormatters: widget.decimal ? [FilteringTextInputFormatter.allow(RegExp(r'^\d{0,4}(\.\d?)?$'))] : [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
         onChanged: widget.onChanged,

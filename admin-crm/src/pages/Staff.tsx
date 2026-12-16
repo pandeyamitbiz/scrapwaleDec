@@ -15,6 +15,9 @@ export function StaffPage() {
   const [toggling, setToggling] = useState<StaffMember | null>(null);
   const [resetting, setResetting] = useState<StaffMember | null>(null);
 
+  const [pwFor, setPwFor] = useState<StaffMember | null>(null);
+  const [temp, setTemp] = useState<{ name: string; password: string } | null>(null);
+
   if (staffQ.error) return <ErrorBox error={staffQ.error} retry={() => staffQ.refetch()} />;
   if (staffQ.isLoading || !staffQ.data || !rolesQ.data) return <Skeleton n={6} />;
   const roles = rolesQ.data;
@@ -45,6 +48,7 @@ export function StaffPage() {
                     <span className="row" style={{ justifyContent: 'flex-end' }}>
                       <button className="btn sm" onClick={() => setEditing(s)}>Edit</button>
                       <button className="btn sm" onClick={() => setResetting(s)}>Reset authenticator</button>
+                      <button className="btn sm" disabled={you} title={you ? 'Use "Change my password" at the top' : undefined} onClick={() => setPwFor(s)}>Reset password</button>
                       <button className={`btn sm ${s.active ? 'danger' : ''}`} disabled={s.active && (you || isLastSuper(s))}
                         title={s.active && you ? 'You cannot disable your own account' : s.active && isLastSuper(s) ? 'The last Super Admin cannot be disabled' : undefined}
                         onClick={() => setToggling(s)}>{s.active ? 'Disable' : 'Enable'}</button>
@@ -66,6 +70,14 @@ export function StaffPage() {
       {resetting && <ConfirmDialog title={`Reset authenticator for ${resetting.name}?`} confirmLabel="Reset authenticator"
         body="They set up a new authenticator app the next time they sign in."
         onConfirm={async () => { await repo.staff.resetAuthenticator(resetting.email); await refresh(); }} onClose={() => setResetting(null)} />}
+      {pwFor && <ConfirmDialog title={`Reset password for ${pwFor.name}?`} confirmLabel="Reset password"
+        body="They are signed out now. You get a one-time password to give them."
+        onConfirm={async () => { const r = await repo.staff.resetPassword(pwFor.email); setTemp({ name: pwFor.name, password: r.tempPassword }); await refresh(); }} onClose={() => setPwFor(null)} />}
+      {temp && <Modal title="Password reset" onClose={() => setTemp(null)}>
+        <div className="small">Give {temp.name} this one-time password. It is shown only now. Ask them to change it after signing in.</div>
+        <div className="mono card" style={{ padding: 12, userSelect: 'all' }}>{temp.password}</div>
+        <div className="actions"><button className="btn primary" onClick={() => setTemp(null)}>Done</button></div>
+      </Modal>}
     </>
   );
 }
@@ -76,11 +88,19 @@ function StaffForm({ member, roleNames, lockRole, onClose, onDone }: { member: S
   const [role, setRole] = useState(member?.role ?? roleNames.find((r) => r !== 'Super Admin') ?? roleNames[0] ?? '');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [temp, setTemp] = useState('');
   async function go() {
     setBusy(true); setErr('');
-    try { await repo.staff.save({ email, name, role }); await onDone(); onClose(); }
+    try { const r = await repo.staff.save({ email, name, role }); await onDone(); if (r.tempPassword) setTemp(r.tempPassword); else onClose(); }
     catch (e) { setErr((e as Error).message); setBusy(false); }
   }
+  if (temp) return (
+    <Modal title="Staff added" onClose={onClose}>
+      <div className="small">Give {name} this one-time password. It is shown only now. They set up their authenticator app at first sign-in.</div>
+      <div className="mono card" style={{ padding: 12, userSelect: 'all' }}>{temp}</div>
+      <div className="actions"><button className="btn primary" onClick={onClose}>Done</button></div>
+    </Modal>
+  );
   return (
     <Modal title={member ? `Edit ${member.name}` : 'Add staff'} onClose={onClose}>
       <div className="field"><label htmlFor="se">Work email</label>

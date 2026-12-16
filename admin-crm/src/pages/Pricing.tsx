@@ -25,6 +25,13 @@ export function PriceMatrixPage() {
   if (!cats.data || !prices.data || !zones.data || !quotes.data) return <Skeleton n={8} />;
   const P = prices.data, Q = quotes.data;
   const zone = zones.data.find((z) => z.id === zoneId) ?? zones.data[0];
+  // A fresh install has no zones yet, and everything below needs one.
+  if (!zone) return (
+    <>
+      <PageHead title="Price matrix" sub="Our price per kg for each zone and scrap item." />
+      <div className="empty">No zones yet. Add a <Link to="/cities">city</Link>, then a zone under <Link to="/pincodes">Pincodes and zones</Link>, and set prices here.</div>
+    </>
+  );
   const missingCount = missingPrices(cats.data, zones.data, P).reduce((a, r) => a + r.missing.length, 0);
   const refresh = async (text: string) => { setMsg({ ok: true, text }); await qc.invalidateQueries({ queryKey: ['prices'] }); await qc.invalidateQueries({ queryKey: ['priceHistory'] }); };
 

@@ -17,6 +17,7 @@ class OtpCheck {
 const householdCats = ['paper', 'card', 'plastic', 'iron', 'alu', 'copper', 'ewaste', 'glass', 'battery'];
 const industryCats = ['imetal', 'pack', 'parts', 'iplastic'];
 
+final _upiRe = RegExp(r'^[\w.\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$');
 final _gstRe = RegExp(r'^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$');
 
 /// Everything the vendor enters during onboarding.
@@ -35,13 +36,15 @@ class ShopDraft {
     this.lng = 0,
     this.cats = const {},
     this.fixes = const {},
+    this.servicePins = const {},
+    this.vendorType = 'Individual',
+    this.upi = '',
+    this.docs = const {},
+    this.sentDocs = const {},
   });
 
   final Serve? serve;
   final String shop, owner, contact, biz, gst, addr;
-
-  /// 6-digit pincode from the picked map location (drives zone matching).
-  final String pincode;
 
   /// Optional local path of the shop-front photo (mock: not uploaded yet).
   final String shopPhoto;
@@ -50,6 +53,16 @@ class ShopDraft {
 
   /// Fields the reviewer flagged (loc, shop, gst, cats). Cleared once edited.
   final Set<String> fixes;
+
+  /// Shop pincode (from the map or a chip; drives matching), Individual or Business, and UPI ID for support.
+  final String pincode, vendorType, upi;
+  final Set<String> servicePins;
+
+  /// Document kind -> photo on this phone, not uploaded yet.
+  final Map<String, String> docs;
+
+  /// Kinds the server already has.
+  final Set<String> sentDocs;
 
   bool get needsBiz => serve != null && serve != Serve.household;
   bool get hasLocation => addr.isNotEmpty && RegExp(r'^\d{6}$').hasMatch(pincode);
@@ -68,6 +81,11 @@ class ShopDraft {
     double? lng,
     Set<String>? cats,
     Set<String>? fixes,
+    Set<String>? servicePins,
+    String? vendorType,
+    String? upi,
+    Map<String, String>? docs,
+    Set<String>? sentDocs,
   }) =>
       ShopDraft(
         serve: serve ?? this.serve,
@@ -83,6 +101,11 @@ class ShopDraft {
         lng: lng ?? this.lng,
         cats: cats ?? this.cats,
         fixes: fixes ?? this.fixes,
+        servicePins: servicePins ?? this.servicePins,
+        vendorType: vendorType ?? this.vendorType,
+        upi: upi ?? this.upi,
+        docs: docs ?? this.docs,
+        sentDocs: sentDocs ?? this.sentDocs,
       );
 
   /// Returns a map of field -> i18n error key. Empty means valid.
@@ -98,6 +121,34 @@ class ShopDraft {
     if (!hasLocation) e['loc'] = 'locE';
     return e;
   }
+
+  /// The same rules the server applies to a sign-up.
+  Map<String, String> validateServer() {
+    final e = validateShop()..remove('contact'); // the server uses the sign-in number
+    final household = serve == Serve.household;
+    final business = !household || vendorType == 'Business';
+    if (business && biz.trim().isEmpty) e['biz'] = 'bizE';
+    if (household && gst.isEmpty) e.remove('gst');
+    if (household && gst.isNotEmpty && !_gstRe.hasMatch(gst)) e['gst'] = 'gstE';
+    if (!hasLocation) e['loc'] = 'addrE';
+    if (pincode.isEmpty) e['pin'] = 'pinE';
+    if (servicePins.isEmpty) e['pins'] = 'pinsE';
+    if (!_upiRe.hasMatch(upi.trim())) e['upi'] = 'upiE';
+    return e;
+  }
+
+  /// Photos asked for, by kind.
+  List<String> get requiredDocs => [
+        'selfie',
+        'id_proof',
+        'shop_photo',
+        if (serve != Serve.household || vendorType == 'Business') ...['pan', 'business_proof', if (serve != Serve.household) 'gst_cert'],
+      ];
+
+  List<String> get missingDocs => [
+        for (final k in requiredDocs)
+          if (!docs.containsKey(k) && !sentDocs.contains(k)) k,
+      ];
 
   Map<String, String> validateCats() => cats.isEmpty ? {'cats': 'catE'} : {};
 }

@@ -4,3 +4,4 @@ One file per feature: `docs/features/<feature-slug>.md` (10–20 lines). Written
 
 | Feature | Status | Note |
 |---|---|---|
+| Vendor app on real APIs | Built, not deployed; DB tests not run | [vendor-api.md](vendor-api.md) |

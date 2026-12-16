@@ -269,7 +269,7 @@ class _Detail extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s3),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             main,
-            TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone)),
+            TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, p.phone.isEmpty ? kCustomerPhone : p.phone)),
           ]),
         ),
     ]);

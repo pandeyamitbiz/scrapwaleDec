@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api_repositories.dart';
+import 'auth_api.dart';
 import 'models.dart';
 
 /// Repository interfaces. Screens talk to these through providers, never to a backend directly.
@@ -36,6 +38,13 @@ abstract class VendorRepository {
   /// Account deletion request (BACKEND_SPEC section 6). Backend later: a deletion_requests row
   /// plus the scheduled job that removes or anonymises the data.
   Future<void> requestDeletion();
+
+  /// Saves what the shop buys.
+  Future<void> setCategories(List<String> cats);
+
+  /// After a rejection: what the team asked to fix, and the form as last sent. Empty and null for the sample data.
+  Future<List<String>> rejectionNotes();
+  Future<ShopDraft?> sentDraft();
 }
 
 const _kSession = 'ts_vendor_session';
@@ -157,10 +166,19 @@ class MockVendorRepository implements VendorRepository {
 
   @override
   Future<void> requestDeletion() async => Future<void>.delayed(const Duration(milliseconds: 900));
+
+  @override
+  Future<void> setCategories(List<String> cats) async {}
+
+  @override
+  Future<List<String>> rejectionNotes() async => const [];
+
+  @override
+  Future<ShopDraft?> sentDraft() async => null;
 }
 
-final authRepoProvider = Provider<AuthRepository>((_) => MockAuthRepository());
-final vendorRepoProvider = Provider<VendorRepository>((_) => MockVendorRepository());
+final authRepoProvider = Provider<AuthRepository>((ref) => ApiAuthRepository(ref));
+final vendorRepoProvider = Provider<VendorRepository>((ref) => ApiVendorRepository(ref));
 
 /// Onboarding draft shared across wizard screens.
 class DraftController extends Notifier<ShopDraft> {

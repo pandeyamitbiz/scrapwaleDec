@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
+import '../../data/vendor_data.dart';
 
 class PendingScreen extends ConsumerStatefulWidget {
   const PendingScreen({super.key});
@@ -33,8 +35,8 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
         default:
           showToast(context, ref.t('still'));
       }
-    } catch (_) {
-      if (mounted) showToast(context, ref.t('errT'));
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -67,7 +69,7 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
               Expanded(child: Text(ref.t(e.$2), style: context.tt.bodyMedium)),
             ]),
           ),
-        if (kDebugMode) ...[
+        if (kDebugMode && ref.read(vendorRepoProvider) is MockVendorRepository) ...[
           const SizedBox(height: Sp.s8),
           Text('DEBUG: simulate review result', style: context.tt.bodySmall),
           Row(children: [
@@ -90,6 +92,8 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
   }
 }
 
+final _rejectionProvider = FutureProvider.autoDispose<List<String>>((ref) => ref.read(vendorRepoProvider).rejectionNotes());
+
 class RejectedScreen extends ConsumerWidget {
   const RejectedScreen({super.key});
   @override
@@ -98,7 +102,9 @@ class RejectedScreen extends ConsumerWidget {
     final d = ref.watch(draftProvider);
     // After an app restart the draft is empty: show the same reasons and prefill the form.
     final biz = d.serve == null || d.needsBiz;
-    final reasons = ['r1', 'r2', if (biz) 'r3'];
+    final notes = ref.watch(_rejectionProvider).value ?? const [];
+    // The server says why; the sample reasons are only for the mock.
+    final reasons = ref.watch(catalogProvider).server ? notes : [for (final r in ['r1', 'r2', if (biz) 'r3']) ref.t(r)];
     return FlowScaffold(
       topPad: Sp.s10,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -108,16 +114,26 @@ class RejectedScreen extends ConsumerWidget {
         const SizedBox(height: Sp.s2),
         Text(ref.t('rjB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
         const SizedBox(height: Sp.s6),
-        for (final r in reasons) Padding(padding: const EdgeInsets.only(bottom: Sp.s2), child: MessageBanner(kind: MsgKind.error, body: ref.t(r))),
+        for (final r in reasons) Padding(padding: const EdgeInsets.only(bottom: Sp.s2), child: MessageBanner(kind: MsgKind.error, body: r)),
       ]),
       footer: Column(mainAxisSize: MainAxisSize.min, children: [
         PrimaryButton(
           label: ref.t('fixGo'),
-          onPressed: () {
+          onPressed: () async {
             final n = ref.read(draftProvider.notifier);
-            if (ref.read(draftProvider).serve == null) n.prefill();
-            n.update((s) => s.copyWith(fixes: {'loc', 'shop', if (s.needsBiz) 'gst'}));
-            context.go('/review');
+            if (ref.read(catalogProvider).server) {
+              try {
+                final sent = await ref.read(vendorRepoProvider).sentDraft();
+                if (sent != null) n.update((_) => sent.copyWith(fixes: {'resubmit'}));
+              } catch (e) {
+                if (context.mounted) showToast(context, ref.errText(e));
+                return;
+              }
+            } else {
+              if (ref.read(draftProvider).serve == null) n.prefill();
+              n.update((s) => s.copyWith(fixes: {'loc', 'shop', if (s.needsBiz) 'gst'}));
+            }
+            if (context.mounted) context.go('/review');
           },
         ),
         TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),

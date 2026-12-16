@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
+import '../../data/vendor_data.dart';
 
 export 'map_screen.dart';
 
@@ -91,6 +93,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   late final _contact = TextEditingController(text: _d0.contact);
   late final _biz = TextEditingController(text: _d0.biz);
   late final _gst = TextEditingController(text: _d0.gst);
+  late final _addr = TextEditingController(text: _d0.addr);
+  late final _upi = TextEditingController(text: _d0.upi);
   Map<String, String> _e = {};
 
   @override
@@ -102,7 +106,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
 
   @override
   void dispose() {
-    for (final c in [_shop, _owner, _contact, _biz, _gst]) {
+    for (final c in [_shop, _owner, _contact, _biz, _gst, _addr, _upi]) {
       c.dispose();
     }
     super.dispose();
@@ -114,27 +118,34 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         contact: _contact.text,
         biz: _biz.text,
         gst: _gst.text,
+        upi: _upi.text,
+        addr: ref.read(catalogProvider).server ? _addr.text : null,
+        vendorType: s.serve == Serve.household ? s.vendorType : 'Business',
       ));
 
   void _next() {
     _sync();
-    final errs = ref.read(draftProvider).validateShop();
+    final d = ref.read(draftProvider);
+    final errs = ref.read(catalogProvider).server ? d.validateServer() : d.validateShop();
     setState(() => _e = errs);
     if (errs.isNotEmpty) return;
     widget.editing ? context.pop() : context.push('/categories');
   }
 
-  String? _err(String k) => _e[k] == null ? null : ref.t(_e[k]!);
+  String? _err(String k) => _e[k] == null ? null : ref.ta(_e[k]!);
 
   @override
   Widget build(BuildContext context) {
     final d = ref.watch(draftProvider);
     final c = context.c;
-    final biz = d.needsBiz;
+    final catalog = ref.watch(catalogProvider);
+    final server = catalog.server;
+    final biz = d.needsBiz || (server && d.vendorType == 'Business');
+    final steps = server ? 4 : 3;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
-      trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 1, 'm': 3}), style: context.tt.bodySmall)),
-      progress: widget.editing ? null : 1 / 3,
+      trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 1, 'm': steps}), style: context.tt.bodySmall)),
+      progress: widget.editing ? null : 1 / steps,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('w1t'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
@@ -143,6 +154,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         LabeledField(label: ref.t('shop'), controller: _shop, hint: ref.t('shopPh'), error: _err('shop')),
         const SizedBox(height: Sp.s4),
         LabeledField(label: ref.t('owner'), controller: _owner, help: ref.t('ownerH'), error: _err('owner')),
+        // The server uses the number you signed in with, so it is not asked again.
+        if (!server) ...[
         const SizedBox(height: Sp.s4),
         LabeledField(
           label: ref.t('contact'),
@@ -154,8 +167,19 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           help: ref.t('contactH'),
           error: _err('contact'),
         ),
+        ],
+        if (server && d.serve == Serve.household) ...[
+          const SizedBox(height: Sp.s4),
+          Text(ref.ta('typeL'), style: context.tt.labelMedium),
+          const SizedBox(height: Sp.s2),
+          Wrap(spacing: Sp.s2, children: [
+            for (final t in const [('Individual', 'indiv'), ('Business', 'bizType')])
+              ChoiceChipX(label: ref.ta(t.$2), selected: d.vendorType == t.$1, onTap: () => ref.read(draftProvider.notifier).update((s) => s.copyWith(vendorType: t.$1))),
+          ]),
+        ],
         const SizedBox(height: Sp.s4),
-        _ShopPhoto(
+        // With the server, the shop photo is taken on the documents step.
+        if (!server) _ShopPhoto(
           path: d.shopPhoto,
           onPick: () async {
             final p = await captureImage(context, ref);
@@ -181,6 +205,43 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             ],
           ),
         ],
+        if (server)
+          _Section(title: ref.t('loc'), children: [
+            const SizedBox(height: Sp.s2),
+            LabeledField(label: ref.ta('addrL'), controller: _addr, hint: ref.ta('addrPh'), error: _err('loc')),
+            const SizedBox(height: Sp.s4),
+            Text(ref.ta('pinL'), style: context.tt.labelMedium),
+            const SizedBox(height: Sp.s2),
+            Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
+              for (final p in catalog.pincodes)
+                ChoiceChipX(
+                  label: '${p.pincode} ${p.area}',
+                  selected: d.pincode == p.pincode,
+                  // The shop's own pincode is served unless unticked below.
+                  onTap: () => ref.read(draftProvider.notifier).update((s) => s.copyWith(pincode: p.pincode, servicePins: {...s.servicePins, p.pincode})),
+                ),
+            ]),
+            if (_e['pin'] != null) FieldMsg(ref.ta(_e['pin']!)),
+            const SizedBox(height: Sp.s4),
+            Text(ref.ta('pinsL'), style: context.tt.labelMedium),
+            const SizedBox(height: Sp.s2),
+            Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
+              for (final p in catalog.pincodes)
+                ChoiceChipX(
+                  label: '${p.pincode} ${p.area}',
+                  selected: d.servicePins.contains(p.pincode),
+                  onTap: () => ref.read(draftProvider.notifier).update((s) {
+                    final n = {...s.servicePins};
+                    n.contains(p.pincode) ? n.remove(p.pincode) : n.add(p.pincode);
+                    return s.copyWith(servicePins: n);
+                  }),
+                ),
+            ]),
+            if (_e['pins'] != null) FieldMsg(ref.ta(_e['pins']!)),
+            const SizedBox(height: Sp.s4),
+            LabeledField(label: ref.ta('upiL'), controller: _upi, hint: 'name@bank', help: ref.ta('upiH'), error: _err('upi')),
+          ])
+        else
         _Section(title: ref.t('loc'), children: [
           const SizedBox(height: Sp.s2),
           if (d.hasLocation)
@@ -264,7 +325,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
         Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
           for (final k in keys)
             ChoiceChipX(
-              label: ref.t('c_$k'),
+              label: ref.catName(k),
               selected: sel.contains(k),
               onTap: () {
                 setState(() => _err = false);
@@ -285,16 +346,23 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
     final d = ref.watch(draftProvider);
     final c = context.c;
     final s = d.serve;
+    final catalog = ref.watch(catalogProvider);
+    final server = catalog.server;
+    final steps = server ? 4 : 3;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
-      trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 2, 'm': 3}), style: context.tt.bodySmall)),
-      progress: widget.editing ? null : 2 / 3,
+      trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 2, 'm': steps}), style: context.tt.bodySmall)),
+      progress: widget.editing ? null : 2 / steps,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('w2t'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
         Text(ref.t('w2b'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
-        if (s != Serve.industry) _group('gH', householdCats, d.cats),
-        if (s != Serve.household) _group('gI', industryCats, d.cats),
+        if (server)
+          for (final g in catalog.categories) _group(g.title, g.keys, d.cats)
+        else ...[
+          if (s != Serve.industry) _group('gH', householdCats, d.cats),
+          if (s != Serve.household) _group('gI', industryCats, d.cats),
+        ],
         Padding(padding: const EdgeInsets.only(top: Sp.s4), child: Text(ref.t('sel', {'n': d.cats.length}), style: context.tt.bodySmall)),
         if (_err) FieldMsg(ref.t('catE')),
       ]),
@@ -305,7 +373,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             setState(() => _err = true);
             return;
           }
-          widget.editing ? context.pop() : context.push('/review');
+          widget.editing ? context.pop() : context.push(server ? '/documents' : '/review');
         },
       ),
     );
@@ -332,7 +400,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           Row(children: [
             Expanded(
               child: Wrap(spacing: Sp.s2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                Text(ref.t(titleKey), style: context.tt.titleMedium),
+                Text(ref.ta(titleKey), style: context.tt.titleMedium),
                 if (fix)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: Sp.s2, vertical: 2),
@@ -363,8 +431,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
   Future<void> _submit() async {
     final d = ref.read(draftProvider);
-    if (d.validateShop().isNotEmpty || d.validateCats().isNotEmpty) {
-      showToast(context, ref.t('catE'));
+    final server = ref.read(catalogProvider).server;
+    final errs = {...server ? d.validateServer() : d.validateShop(), ...d.validateCats()};
+    if (errs.isNotEmpty) {
+      showToast(context, ref.ta(errs.values.first));
+      return;
+    }
+    if (server && d.missingDocs.isNotEmpty) {
+      showToast(context, ref.ta('docMissing'));
       return;
     }
     setState(() => _loading = true);
@@ -372,8 +446,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       await ref.read(vendorRepoProvider).submitKyc(d);
       HapticFeedback.mediumImpact();
       if (mounted) context.go('/pending');
-    } catch (_) {
-      if (mounted) showToast(context, ref.t('errT'));
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -384,9 +458,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final d = ref.watch(draftProvider);
     final c = context.c;
     final f = d.fixes;
+    final server = ref.watch(catalogProvider).server;
+    final steps = server ? 4 : 3;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
-      trailing: Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 3, 'm': 3}), style: context.tt.bodySmall)),
+      trailing: Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': steps, 'm': steps}), style: context.tt.bodySmall)),
       progress: 1,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('w5t'), style: context.tt.titleLarge),
@@ -396,17 +472,77 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           (ref.t('shop'), d.shop),
           (ref.t('owner'), d.owner),
           (ref.t('contact'), '+91 ${d.contact}'),
-          (ref.t('addr'), d.addr),
+          (ref.t('addr'), server ? '${d.addr} ${d.pincode}' : d.addr),
+          if (server) (ref.ta('pinsL'), d.servicePins.join(', ')),
+          if (server) (ref.ta('upiL'), d.upi),
         ], onEdit: () => context.push('/shop', extra: true), fix: f.contains('loc') || f.contains('shop')),
-        if (d.needsBiz) _sec('bizSec', [(ref.t('biz'), d.biz), (ref.t('gst'), d.gst)], onEdit: () => context.push('/shop', extra: true), fix: f.contains('gst')),
+        if (d.needsBiz || (server && d.vendorType == 'Business')) _sec('bizSec', [(ref.t('biz'), d.biz), (ref.t('gst'), d.gst)], onEdit: () => context.push('/shop', extra: true), fix: f.contains('gst')),
         _sec('sCats', [
           (ref.t('serveL'), serveLabel(ref, d.serve)),
-          (ref.t('sCats'), d.cats.map((k) => ref.t('c_$k')).join(', ')),
+          (ref.t('sCats'), d.cats.map(ref.catName).join(', ')),
         ], onEdit: () => context.push('/categories', extra: true), fix: f.contains('cats')),
+        if (server)
+          _sec('sDocs', [(ref.ta('sDocs'), ref.ta('docN', {'n': d.requiredDocs.length - d.missingDocs.length}))], onEdit: () => context.push('/documents', extra: true)),
         const SizedBox(height: Sp.s4),
         MessageBanner(kind: MsgKind.info, body: ref.t('reviewTime')),
       ]),
       footer: PrimaryButton(label: ref.t(f.isNotEmpty ? 'resubmit' : 'submit'), loading: _loading, onPressed: _submit),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- Documents (server sign-up)
+
+class DocumentsScreen extends ConsumerStatefulWidget {
+  const DocumentsScreen({super.key, this.editing = false});
+  final bool editing;
+  @override
+  ConsumerState<DocumentsScreen> createState() => _DocumentsScreenState();
+}
+
+class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
+  bool _err = false;
+
+  Future<void> _pick(String kind) async {
+    final path = await captureImage(context, ref);
+    if (path == null) return;
+    ref.read(draftProvider.notifier).update((s) => s.copyWith(docs: {...s.docs, kind: path}));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = ref.watch(draftProvider);
+    final c = context.c;
+    return FlowScaffold(
+      leading: BackBtn(onTap: () => context.pop()),
+      trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 3, 'm': 4}), style: context.tt.bodySmall)),
+      progress: widget.editing ? null : 3 / 4,
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(ref.ta('docT'), style: context.tt.titleLarge),
+        const SizedBox(height: Sp.s2),
+        Text(ref.ta('docB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+        for (final k in d.requiredDocs) ...[
+          const SizedBox(height: Sp.s4),
+          Text(ref.ta('doc_$k'), style: context.tt.labelMedium),
+          if (!d.docs.containsKey(k) && d.sentDocs.contains(k)) Text(ref.ta('docSent'), style: context.tt.bodySmall!.copyWith(color: c.textMuted)),
+          const SizedBox(height: Sp.s2),
+          Row(children: [
+            if (d.docs[k] != null) ...[CaptureThumb(path: d.docs[k]!), const SizedBox(width: Sp.s3)],
+            Expanded(child: SecondaryButton(label: ref.ta(d.docs.containsKey(k) || d.sentDocs.contains(k) ? 'docRepl' : 'docAdd'), icon: Icons.add_a_photo_outlined, onPressed: () => _pick(k))),
+          ]),
+        ],
+        if (_err && d.missingDocs.isNotEmpty) FieldMsg(ref.ta('docMissing')),
+      ]),
+      footer: PrimaryButton(
+        label: ref.t(widget.editing ? 'cont' : 'next'),
+        onPressed: () {
+          if (d.missingDocs.isNotEmpty) {
+            setState(() => _err = true);
+            return;
+          }
+          widget.editing ? context.pop() : context.push('/review');
+        },
+      ),
     );
   }
 }

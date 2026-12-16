@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'auth_api.dart';
 import 'models.dart';
 
 /// Repository interfaces. Screens talk to these through providers, never to a backend directly.
@@ -81,7 +82,7 @@ class MockAuthRepository implements AuthRepository {
   }
 }
 
-final authRepoProvider = Provider<AuthRepository>((_) => MockAuthRepository());
+final authRepoProvider = Provider<AuthRepository>((ref) => ApiAuthRepository(ref));
 
 /// What we know about the signed-in customer. Household and Industry are separate profiles
 /// that can both exist; `active` decides which one orders, addresses and rates are scoped to.

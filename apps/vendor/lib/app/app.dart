@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 
 import '../core/i18n/strings.dart';
 import '../core/theme/app_theme.dart';
+import '../data/api_repositories.dart';
+import '../data/repositories.dart';
 import '../features/account/account_pages.dart';
 import '../features/account/help_screens.dart';
 import '../features/account/legal_screens.dart';
@@ -15,6 +17,7 @@ import '../features/onboarding/onboarding_screens.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/status/status_screens.dart';
 import '../features/trip/trip_screen.dart';
+import 'session.dart';
 
 CustomTransitionPage<void> _page(GoRouterState s, Widget child) => CustomTransitionPage<void>(
       key: s.pageKey,
@@ -44,6 +47,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/shop', (s) => ShopScreen(editing: s.extra == true)),
       r('/map', (_) => const MapScreen()),
       r('/categories', (s) => CategoriesScreen(editing: s.extra == true)),
+      r('/documents', (s) => DocumentsScreen(editing: s.extra == true)),
       r('/review', (_) => const ReviewScreen()),
       r('/pending', (_) => const PendingScreen()),
       r('/rejected', (_) => const RejectedScreen()),
@@ -71,6 +75,16 @@ class VendorApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final lang = ref.watch(langProvider);
     final hindi = lang == 'hi';
+    // The server refused our sign-in and it could not be renewed: back to the login screen.
+    ref.listen(sessionExpiredProvider, (_, expired) async {
+      if (!expired) return;
+      ref.read(sessionExpiredProvider.notifier).set(false);
+      try {
+        await ref.read(authRepoProvider).signOut();
+      } catch (_) {} // offline: still leave the signed-in screens
+      clearSession(ref);
+      ref.read(routerProvider).go('/login');
+    });
     return MaterialApp.router(
       title: 'Vendor TS',
       debugShowCheckedModeBanner: false,

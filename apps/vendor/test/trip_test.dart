@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vendor_ts/data/vendor_data.dart';
 import 'package:vendor_ts/features/trip/trip_screen.dart';
+import 'mocks.dart';
 
 void main() {
   late ProviderContainer c;
@@ -9,7 +10,7 @@ void main() {
   TripState s() => c.read(tripProvider);
 
   setUp(() {
-    c = ProviderContainer();
+    c = ProviderContainer(overrides: mockRepos);
     c.listen(tripProvider, (_, _) {});
     ctl = c.read(tripProvider.notifier);
   });

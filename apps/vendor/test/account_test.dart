@@ -5,13 +5,14 @@ import 'package:vendor_ts/core/i18n/strings.dart';
 import 'package:vendor_ts/data/account_data.dart';
 import 'package:vendor_ts/data/models.dart';
 import 'package:vendor_ts/data/repositories.dart';
+import 'mocks.dart';
 
 void main() {
   late ProviderContainer c;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    c = ProviderContainer();
+    c = ProviderContainer(overrides: mockRepos);
   });
   tearDown(() => c.dispose());
 
@@ -97,7 +98,7 @@ void main() {
   });
 
   test('deleting an account resolves and the sign-out clears the session', () async {
-    final auth = c.read(authRepoProvider);
+    final AuthRepository auth = MockAuthRepository(); // the offline mock, no server
     await auth.sendOtp('9876543210');
     await auth.verifyOtp('9876543210', '123456');
     expect(await auth.hasSession(), isTrue);

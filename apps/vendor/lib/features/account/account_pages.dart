@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/account_data.dart';
@@ -11,6 +13,7 @@ import '../../data/models.dart';
 import '../../data/vendor_data.dart';
 import '../home/home_screen.dart';
 import '../trip/trip_screen.dart' show confirmSheet;
+import 'plan_lines.dart';
 
 /// Shared bottom sheet shell (5.6 Bottom sheet).
 Future<T?> showInfoSheet<T>(BuildContext context, Widget Function(BuildContext) builder) {
@@ -43,16 +46,59 @@ class ManagePlanScreen extends ConsumerStatefulWidget {
 }
 
 class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
-  String _plan = 'm';
-  bool _busy = false, _failed = false;
+  String? _plan; // the one tapped; the first option until then
+  bool _busy = false, _redeeming = false;
+  Object? _failed;
+  final _code = TextEditingController();
+  late final AppLifecycleListener _resume;
 
-  Future<void> _pay() async {
+  @override
+  void initState() {
+    super.initState();
+    // Back from the payment page in the browser: ask the server what the plan is now.
+    _resume = AppLifecycleListener(onResume: () {
+      ref.invalidate(accountProvider);
+      ref.invalidate(paymentsProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _resume.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _redeem() async {
+    final code = _code.text.trim();
+    if (code.isEmpty) return;
+    setState(() => _redeeming = true);
+    try {
+      final ends = await ref.read(billingRepoProvider).redeem(code);
+      if (!mounted) return;
+      _code.clear();
+      ref.invalidate(accountProvider);
+      showToast(context, ref.ta('couponOk', {'d': fmtDate(ref.read(langProvider), ends)}));
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
+    } finally {
+      if (mounted) setState(() => _redeeming = false);
+    }
+  }
+
+  Future<void> _pay(String planId) async {
     setState(() {
       _busy = true;
-      _failed = false;
+      _failed = null;
     });
     try {
-      final ok = await ref.read(billingRepoProvider).pay(_plan);
+      final billing = ref.read(billingRepoProvider);
+      final page = await billing.checkoutPage(planId);
+      if (page != null) {
+        if (!await launchUrl(page, mode: LaunchMode.externalApplication) && mounted) setState(() => _failed = false);
+        return;
+      }
+      final ok = await billing.pay(planId);
       if (!mounted) return;
       if (ok) {
         HapticFeedback.mediumImpact();
@@ -60,10 +106,10 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
         ref.invalidate(paymentsProvider);
         showToast(context, ref.t('mpPaid'));
       } else {
-        setState(() => _failed = true);
+        setState(() => _failed = false);
       }
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+    } catch (e) {
+      if (mounted) setState(() => _failed = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -89,7 +135,7 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
               const SizedBox(height: Sp.s3),
               line('mpInvNo', p.invoiceNo),
               line('mpDate', fmtDate(lang, p.date)),
-              line('mpPlan', ref.t(p.planId == 'm' ? 'mo' : 'yr')),
+              line('mpPlan', p.planName ?? ref.t(p.planId == 'm' ? 'mo' : 'yr')),
               line('mpAmt', rupees(p.amount)),
               const SizedBox(height: Sp.s4),
               PrimaryButton(
@@ -114,18 +160,22 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
     final lang = ref.watch(langProvider);
     final acct = ref.watch(accountProvider);
     final pays = ref.watch(paymentsProvider);
-    final amt = plans.firstWhere((p) => p.id == _plan).amount;
+    final server = ref.watch(catalogProvider).server;
+    final online = ref.watch(onlinePaymentsProvider).value ?? false;
+    final options = ref.watch(planOptionsProvider).value ?? const <PlanOption>[];
+    final chosen = options.where((p) => p.id == _plan).firstOrNull ?? options.firstOrNull;
 
     final current = acct.when(
       loading: () => const Skeleton(height: Sp.s16 * 2),
       error: (_, _) => _errorBlock(ref, 'aErrT', () => ref.invalidate(accountProvider)),
       data: (a) {
-        final (name, note) = switch (a.sub) {
+        final (sampleName, sampleNote) = switch (a.sub) {
           SubStatus.trial => (ref.t('aPlanTrial'), ref.t('aPlanTrialR')),
           SubStatus.active => (ref.t('aPlanM'), ref.t('aPlanR')),
           _ => (ref.t('aPlanEnd'), ref.t('aPlanEndR')),
         };
         final ended = a.sub == SubStatus.expired || a.sub == SubStatus.grace;
+        final (name, note) = planLines(ref, a, sampleName, sampleNote);
         return AppCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(ref.t('aPlanT'), style: context.tt.bodySmall),
@@ -157,7 +207,7 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
                           const SizedBox(width: Sp.s3),
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(ref.t(p.planId == 'm' ? 'mo' : 'yr'), style: context.tt.labelMedium),
+                              Text(p.planName ?? ref.t(p.planId == 'm' ? 'mo' : 'yr'), style: context.tt.labelMedium),
                               Text('${fmtDate(lang, p.date)} · ${p.invoiceNo}', style: context.tt.bodySmall),
                             ]),
                           ),
@@ -178,24 +228,33 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
         const SizedBox(height: Sp.s4),
         current,
         _heading(context, ref.t('mpChoose')),
-        for (final p in plans) ...[
+        for (final p in options) ...[
           OptionTile(
-            selected: _plan == p.id,
+            selected: chosen?.id == p.id,
             onTap: () => setState(() => _plan = p.id),
-            title: ref.t(p.id == 'm' ? 'mo' : 'yr'),
-            subtitle: ref.t(p.id == 'm' ? 'moS' : 'yrS'),
+            title: p.name ?? ref.t(p.yearly ? 'yr' : 'mo'),
+            subtitle: p.name == null ? ref.t(p.yearly ? 'yrS' : 'moS') : ref.ta(p.yearly ? 'yearly' : 'monthly'),
             trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text(rupees(p.amount), style: context.tt.displayMedium),
-              if (p.id == 'y') Text(ref.t('save'), style: context.tt.bodySmall!.copyWith(color: c.success)),
+              if (p.name == null && p.yearly) Text(ref.t('save'), style: context.tt.bodySmall!.copyWith(color: c.success)),
             ]),
           ),
           const SizedBox(height: Sp.s3),
         ],
-        if (_failed) MessageBanner(kind: MsgKind.error, title: ref.t('payFT'), body: ref.t('payFB')) else MessageBanner(kind: MsgKind.info, body: ref.t('payInfo')),
+        if (_failed != null)
+          MessageBanner(kind: MsgKind.error, title: ref.t('payFT'), body: _failed == false ? ref.t('payFB') : ref.errText(_failed!))
+        else
+          MessageBanner(kind: MsgKind.info, body: !server ? ref.t('payInfo') : ref.ta(online ? 'payWeb' : 'payNa')),
+        if (server) ...[
+          const SizedBox(height: Sp.s4),
+          LabeledField(label: ref.ta('couponL'), controller: _code, hint: ref.ta('couponPh'), capitalize: true),
+          const SizedBox(height: Sp.s2),
+          SecondaryButton(label: ref.ta('couponGo'), onPressed: _redeeming ? null : _redeem),
+        ],
         _heading(context, ref.t('mpHist')),
         history(),
       ]),
-      footer: PrimaryButton(label: ref.t('pay', {'a': rupees(amt).substring(1)}), loading: _busy, onPressed: _pay),
+      footer: !online || chosen == null ? null : PrimaryButton(label: ref.t('pay', {'a': rupees(chosen.amount).substring(1)}), loading: _busy, onPressed: () => _pay(chosen.id)),
     );
   }
 }
@@ -274,10 +333,10 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
       ref.read(homeProvider.notifier).setNames(cur.shop.trim(), cur.owner.trim());
       showToast(context, ref.t(recheck ? 'sdRecheck' : 'sdSaved'));
       context.pop();
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
-        showToast(context, ref.t('errT'));
+        showToast(context, ref.errText(e));
       }
     }
   }

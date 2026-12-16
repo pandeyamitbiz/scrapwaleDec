@@ -1,0 +1,181 @@
+import { audit, notFound } from '../db.js';
+import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
+import { loadOrders, iso } from '../views.js';
+import { hashPassword, newToken } from '../security.js';
+import type { AuditEntry, Lead, NotificationTemplate, Permission, Role } from '../../../admin-crm/src/data/types.js';
+
+const ALL_PERMS: Permission[] = ['orders.view', 'orders.dispatch', 'orders.disputes', 'ratings.moderate', 'vendors.view', 'vendors.kyc', 'customers.view', 'catalog.edit', 'pricing.edit',
+  'templates.edit', 'plans.edit', 'coupons.manage', 'payments.view', 'payments.refund', 'leads.view', 'deletions.manage', 'audit.view', 'health.view', 'settings.edit', 'roles.edit'];
+
+const activeSupers = async (ctx: Ctx) => (await ctx.db.query(`select s.email from staff s join roles r on r.id = s.role_id where r.locked and s.active`)).rows.map((r) => r.email as string);
+const tplFrom = (r: any): NotificationTemplate => ({ id: r.id, event: r.event, audience: r.audience, channel: r.channel, variables: r.variables, titleEn: r.title_en, bodyEn: r.body_en, titleHi: r.title_hi, bodyHi: r.body_hi, active: r.active, updatedAt: iso(r.updated_at)!, updatedBy: r.updated_by });
+const auditFilters = (p: any) => {
+  const where: string[] = [], params: unknown[] = []; const f = p.filters ?? {};
+  if (f.actor) { params.push(f.actor); where.push(`actor = $${params.length}`); }
+  if (f.action) { params.push(f.action); where.push(`action = $${params.length}`); }
+  if (f.from) { params.push(f.from); where.push(`at >= ($${params.length} || 'T00:00:00+05:30')::timestamptz`); }
+  if (f.to) { params.push(f.to); where.push(`at <= ($${params.length} || 'T23:59:59.999+05:30')::timestamptz`); }
+  return { where, params };
+};
+const istStamp = (d: Date) => new Date(+d + 330 * 60000).toISOString().slice(0, 19).replace('T', ' ');
+
+export const system: Record<string, Handler> = {
+  'dashboard': h(['orders.view', 'vendors.view'], async (ctx) => {
+    const q = async (sql: string) => Number((await ctx.db.query(sql)).rows[0].n);
+    const day = `o.created_at > now() - interval '24 hours'`;
+    const today = {
+      orders: await q(`select count(*) n from orders o where ${day}`), completed: await q(`select count(*) n from orders o where ${day} and status = 'Completed'`),
+      searching: await q(`select count(*) n from orders o where ${day} and status = 'Searching'`), noVendor: await q(`select count(*) n from orders o where ${day} and status = 'NoVendorFound'`),
+    };
+    const week = (await ctx.db.query(
+      `select to_char(d, 'Dy') as day, coalesce(count(o.id),0)::int as orders, coalesce(count(o.id) filter (where o.status = 'Completed'),0)::int as completed
+         from generate_series((now() at time zone 'Asia/Kolkata')::date - 6, (now() at time zone 'Asia/Kolkata')::date, interval '1 day') d
+         left join orders o on (o.created_at at time zone 'Asia/Kolkata')::date = d::date group by d order by d`)).rows;
+    const recent = (await ctx.db.query('select id from orders order by created_at desc, id desc limit 6')).rows.map((r) => r.id);
+    return {
+      today, kycPending: await q(`select count(*) n from vendors where kyc = 'Pending'`), disputes: await q(`select count(*) n from orders where status = 'Disputed'`),
+      needsAdmin: await q(`select count(*) n from orders where needs_admin and status in ('Searching','NoVendorFound','Scheduled')`),
+      ratingReports: await q(`select count(*) n from ratings where report_by is not null and status = 'Visible'`),
+      onlineVendors: await q(`select count(*) n from vendors where online`), expiringSubs: await q(`select count(*) n from vendors where sub in ('Grace','Expired')`),
+      weekOrders: week, recent: await loadOrders(ctx.db, recent, false).then((o) => recent.map((id) => o.find((x) => x.id === id)!)),
+    };
+  }),
+  'health': h('health.view', async (ctx) => {
+    const jobs = (await ctx.db.query(`select type, count(*) filter (where status='queued')::int queued, count(*) filter (where status='failed')::int failed, count(*) filter (where status='dead')::int dead from jobs group by type order by type`)).rows;
+    const stuck = (await ctx.db.query(
+      `select id, status, (extract(epoch from now() - created_at)/60)::int as minutes from orders where status in ('Searching','NoVendorFound') and created_at < now() - interval '15 minutes' order by created_at limit 8`)).rows;
+    const expiredOffers = Number((await ctx.db.query(`select count(*) n from order_assignments where status='Offered' and expires_at < now() - interval '2 minutes'`)).rows[0].n);
+    return {
+      listenerAlive: true, queueDepth: jobs.reduce((a, j) => a + j.queued, 0) + expiredOffers, deadJobs: jobs.reduce((a, j) => a + j.dead, 0),
+      failedPushes24h: 0, failedPayments24h: Number((await ctx.db.query(`select count(*) n from payments where status='Failed' and at > now() - interval '24 hours'`)).rows[0].n),
+      stuckOrders: stuck, jobs,
+    };
+  }),
+  'settings.get': h('settings.edit', async (ctx) => Object.fromEntries((await ctx.db.query('select * from settings')).rows.map((r) => [r.key, r.value]))),
+  'settings.save': h('settings.edit', async (ctx, s: Record<string, string>) => {
+    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'offer_timeout_s', 'shortlist_size', 'max_split_vendors']) need(/^\d+$/.test(s[k] ?? ''), `${k.replaceAll('_', ' ')} must be a whole number.`);
+    need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
+    need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
+    for (const [k, v] of Object.entries(s)) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
+    await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
+  }),
+  'templates.list': h('templates.edit', async (ctx) => (await ctx.db.query('select * from notification_templates order by audience, event')).rows.map(tplFrom)),
+  'templates.save': h('templates.edit', async (ctx, t: NotificationTemplate) => {
+    const cur = (await ctx.db.query('select * from notification_templates where id = $1', [t.id])).rows[0]; if (!cur) throw notFound(t.id);
+    for (const [lang, title, body] of [['English', t.titleEn, t.bodyEn], ['Hindi', t.titleHi, t.bodyHi]] as const) {
+      need(title?.trim() && body?.trim(), `${lang} title and message are both needed.`);
+      const bad = [...(title + ' ' + body).matchAll(/\{(\w+)\}/g)].map((x) => x[1]).filter((v) => !cur.variables.includes(v));
+      need(!bad.length, `${lang} text uses {${bad[0]}}, which this message does not have. Allowed: ${cur.variables.map((v: string) => `{${v}}`).join(', ') || 'none'}.`);
+      if (cur.variables.includes('code')) need(body.includes('{code}'), `${lang} message must include {code}.`);
+    }
+    await ctx.db.query('update notification_templates set title_en=$2, body_en=$3, title_hi=$4, body_hi=$5, active=$6, updated_at=now(), updated_by=$7 where id=$1',
+      [t.id, t.titleEn.trim(), t.bodyEn.trim(), t.titleHi.trim(), t.bodyHi.trim(), t.active, ctx.actor]);
+    await audit(ctx.db, ctx.actor, 'Template edited', `${cur.event} (${cur.channel})`);
+  }),
+
+  'roles.list': h('roles.edit', async (ctx): Promise<Role[]> => {
+    const rs = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as members from roles r order by r.locked desc, r.name')).rows;
+    const ps = (await ctx.db.query('select * from role_permissions')).rows;
+    return rs.map((r) => ({ id: r.id, name: r.name, locked: r.locked, members: r.members, permissions: r.locked ? [...ALL_PERMS] : ps.filter((p) => p.role_id === r.id).map((p) => p.permission) }));
+  }),
+  'roles.save': h('roles.edit', async (ctx, r: Role) => {
+    const cur = (await ctx.db.query('select * from roles where id = $1', [r.id])).rows[0];
+    need(!cur?.locked, 'Super Admin always has every permission and cannot be changed.');
+    const name = r.name?.trim(); need(name, 'Give the role a name.');
+    need(!(await ctx.db.query('select 1 from roles where id <> $1 and lower(name) = lower($2)', [r.id, name])).rowCount, 'A role with this name exists.');
+    need((r.permissions ?? []).every((p) => ALL_PERMS.includes(p)), 'Unknown permission.');
+    if (cur) await ctx.db.query('update roles set name = $2 where id = $1', [r.id, name]); else await ctx.db.query('insert into roles (id, name) values ($1,$2)', [r.id, name]);
+    await ctx.db.query('delete from role_permissions where role_id = $1', [r.id]);
+    for (const p of r.permissions) await ctx.db.query('insert into role_permissions (role_id, permission) values ($1,$2)', [r.id, p]);
+    await audit(ctx.db, ctx.actor, cur ? 'Role changed' : 'Role added', `${name}: ${r.permissions.length} permissions`);
+  }),
+  'roles.remove': h('roles.edit', async (ctx, id: string) => {
+    const r = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as n from roles r where id = $1', [id])).rows[0]; if (!r) throw notFound(id);
+    need(!r.locked, 'Super Admin cannot be deleted.');
+    need(r.n === 0, `${r.n} staff still have this role. Move them to another role first.`);
+    await ctx.db.query('delete from roles where id = $1', [id]);
+    await audit(ctx.db, ctx.actor, 'Role deleted', r.name);
+  }),
+  'staff.list': h('roles.edit', async (ctx) => (await ctx.db.query('select s.*, r.name as role from staff s join roles r on r.id = s.role_id order by s.added_at, s.email')).rows.map((s) => ({
+    email: s.email, name: s.name, role: s.role, active: s.active, addedAt: iso(s.added_at)!, authenticatorResetAt: iso(s.authenticator_reset_at) }))),
+  /** New staff get a one-time password, shown once. They set up their authenticator app at first sign-in. */
+  'staff.save': h('roles.edit', async (ctx, s: { email: string; name: string; role: string }): Promise<{ tempPassword?: string }> => {
+    const mail = (s.email ?? '').trim().toLowerCase(), nm = (s.name ?? '').trim();
+    need(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail), 'Enter a valid work email.'); need(nm, "Enter the staff member's name.");
+    const role = (await ctx.db.query('select * from roles where name = $1', [s.role])).rows[0]; need(role, 'Pick a role from the list.');
+    const cur = (await ctx.db.query('select s.*, r.name as role, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [mail])).rows[0];
+    if (!cur) {
+      const pw = newToken().slice(0, 12);
+      await ctx.db.query('insert into staff (email, name, role_id, password_hash) values ($1,$2,$3,$4)', [mail, nm, role.id, await hashPassword(pw)]);
+      await audit(ctx.db, ctx.actor, 'Staff added', `${mail} as ${role.name}`);
+      return { tempPassword: pw };
+    }
+    if (cur.role !== role.name) {
+      need(mail !== ctx.actor, 'You cannot change your own role. Ask another Super Admin.');
+      const sup = await activeSupers(ctx);
+      need(!(cur.locked && cur.active && sup.length <= 1), 'This is the last Super Admin. Make another person a Super Admin first.');
+    }
+    const diff = [cur.role !== role.name && `role ${cur.role} to ${role.name}`, cur.name !== nm && `name ${cur.name} to ${nm}`].filter(Boolean);
+    await ctx.db.query('update staff set name = $2, role_id = $3 where email = $1', [mail, nm, role.id]);
+    await audit(ctx.db, ctx.actor, 'Staff edited', `${mail}: ${diff.length ? diff.join(', ') : 'no change'}`);
+    return {};
+  }),
+  'staff.setActive': h('roles.edit', async (ctx, email: string, active: boolean) => {
+    const cur = (await ctx.db.query('select s.*, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0]; if (!cur) throw notFound(email);
+    if (!active) {
+      need(cur.email !== ctx.actor, 'You cannot disable your own account.');
+      need(!(cur.locked && cur.active && (await activeSupers(ctx)).length <= 1), 'This is the last Super Admin. Make another person a Super Admin first.');
+    }
+    await ctx.db.query('update staff set active = $2 where email = $1', [email, active]);
+    if (!active) await ctx.db.query('delete from sessions where email = $1', [email]);
+    await audit(ctx.db, ctx.actor, active ? 'Staff enabled' : 'Staff disabled', cur.email);
+  }),
+  /** For someone who forgot their password. Shown once. The authenticator stays as it is. */
+  'staff.resetPassword': h('roles.edit', async (ctx, email: string): Promise<{ tempPassword: string }> => {
+    const cur = (await ctx.db.query('select s.email, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0]; if (!cur) throw notFound(email);
+    need(cur.email !== ctx.actor, 'Use "Change my password" for your own account.');
+    if (cur.locked) need((await ctx.db.query('select 1 from staff s join roles r on r.id = s.role_id where email = $1 and r.locked', [ctx.actor])).rowCount, 'Only a Super Admin can reset a Super Admin password.');
+    const pw = newToken().slice(0, 12);
+    await ctx.db.query('update staff set password_hash = $2, failed_logins = 0, locked_until = null where email = $1', [cur.email, await hashPassword(pw)]);
+    await ctx.db.query('delete from sessions where email = $1', [cur.email]);
+    await audit(ctx.db, ctx.actor, 'Password reset', cur.email);
+    return { tempPassword: pw };
+  }),
+  'staff.resetAuthenticator': h('roles.edit', async (ctx, email: string) => {
+    const cur = (await ctx.db.query('select email from staff where email = $1', [email])).rows[0]; if (!cur) throw notFound(email);
+    await ctx.db.query('update staff set totp_secret = null, authenticator_reset_at = now() where email = $1', [email]);
+    await ctx.db.query('delete from sessions where email = $1', [email]);
+    await audit(ctx.db, ctx.actor, 'Authenticator reset', `${cur.email}. They set up a new one at next sign-in.`);
+  }),
+
+  'leads.list': h('leads.view', (ctx, p) => paged(ctx, { select: '*', from: 'leads', search: ['name', 'phone', 'message'], filters: { kind: 'kind', status: 'status', city: 'city' },
+    sorts: { at: 'at' }, defaultSort: 'at desc, id', map: (rows): Lead[] => rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, phone: r.phone, city: r.city, message: r.message, at: iso(r.at)!, status: r.status })) }, p)),
+  'leads.setStatus': h('leads.view', async (ctx, id: string, s: string) => {
+    need(['New', 'Contacted', 'Closed'].includes(s), 'Unknown status.');
+    need((await ctx.db.query('update leads set status = $2 where id = $1', [id, s])).rowCount, `Not found: ${id}`);
+  }),
+  'deletions.list': h('deletions.manage', (ctx, p) => paged(ctx, { select: '*', from: 'deletions', search: ['who', 'phone'], filters: { status: 'status', app: 'app' },
+    sorts: { requestedAt: 'requested_at' }, defaultSort: 'requested_at desc, id', map: (rows) => rows.map((r) => ({ id: r.id, who: r.who, phone: r.phone, app: r.app, requestedAt: iso(r.requested_at)!, verified: r.verified, status: r.status })) }, p)),
+  'deletions.advance': h('deletions.manage', async (ctx, id: string) => {
+    const d = (await ctx.db.query('select * from deletions where id = $1 for update', [id])).rows[0]; if (!d) throw notFound(id);
+    need(d.verified, 'The phone is not verified yet. Do not delete.');
+    need(d.status !== 'Done', 'This request is already done.');
+    const next = d.status === 'Requested' ? 'In progress' : 'Done';
+    await ctx.db.query('update deletions set status = $2 where id = $1', [id, next]);
+    await audit(ctx.db, ctx.actor, 'Deletion ' + next.toLowerCase(), id);
+  }),
+  'audit.list': h('audit.view', (ctx, p) => { const f = auditFilters(p); return paged(ctx, { select: '*', from: 'audit_log', where: f.where, params: f.params, search: ['actor', 'action', 'target'],
+    sorts: { at: 'at', actor: 'actor', action: 'action' }, defaultSort: 'at desc, id desc', map: (rows): AuditEntry[] => rows.map((r) => ({ id: r.id, at: iso(r.at)!, actor: r.actor, action: r.action, target: r.target })) }, p); }),
+  'audit.options': h('audit.view', async (ctx) => ({
+    actors: (await ctx.db.query('select distinct actor from audit_log order by 1')).rows.map((r) => r.actor), actions: (await ctx.db.query('select distinct action from audit_log order by 1')).rows.map((r) => r.action) })),
+  'audit.exportCsv': h('audit.view', async (ctx, p) => {
+    const f = auditFilters(p); const params = [...f.params]; const where = [...f.where];
+    if (p.q?.trim()) { params.push(`%${p.q.trim().replace(/[\\%_]/g, (m: string) => `\\${m}`)}%`); where.push(`(actor ilike $${params.length} or action ilike $${params.length} or target ilike $${params.length})`); }
+    const rows = (await ctx.db.query(`select * from audit_log ${where.length ? 'where ' + where.join(' and ') : ''} order by at desc, id desc`, params)).rows;
+    const cell = (v: string) => { const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v; return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; }; // stops spreadsheets running a cell as a formula
+    const csv = ['When (IST),Who,Action,Details', ...rows.map((a) => [istStamp(new Date(a.at)), a.actor, a.action, a.target].map(cell).join(','))].join('\r\n');
+    await audit(ctx.db, ctx.actor, 'Audit log exported', `${rows.length} rows${p.filters?.from || p.filters?.to ? `, ${p.filters?.from || 'start'} to ${p.filters?.to || 'now'}` : ''}`);
+    return { fileName: `audit-log-${new Date().toISOString().slice(0, 10)}.csv`, csv, rows: rows.length };
+  }),
+};
+export { ALL_PERMS };

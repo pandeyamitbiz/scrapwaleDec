@@ -1,0 +1,217 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { bad, HttpError, pool, tx, type Db } from '../db.js';
+import { addEvent, matchOrder, respondOffer } from '../matching.js';
+import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
+
+const PHOTOS_NEEDED = 2;
+const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
+
+/** The caller's own assignment with its order, locked. Anyone else's id reads as not found. */
+async function own(db: Db, req: FastifyRequest, lock = true) {
+  const v = await requireVendor(db, req);
+  const id = Number((req.params as any).id);
+  if (!Number.isSafeInteger(id)) throw notFound();
+  // Assignment first, then order: the order respondOffer locks them in, so the offer sweep cannot deadlock with us.
+  const a = (await db.query(`select * from order_assignments where id = $1 and vendor_id = $2${lock ? ' for update' : ''}`, [id, v.id])).rows[0];
+  if (!a) throw notFound();
+  const o = (await db.query(`select * from orders where id = $1${lock ? ' for update' : ''}`, [a.order_id])).rows[0];
+  const t = (await db.query('select * from vendor_trips where assignment_id = $1', [id])).rows[0];
+  return { v, a, o, t };
+}
+
+function stageOf(a: any, o: any, t: any): string {
+  if (a.status === 'Cancelled' || o.status === 'Cancelled') return 'cancelled';
+  if (o.status === 'Completed') return 'done';
+  if (o.status === 'Disputed' && t && ['verifying', 'done'].includes(t.stage)) return 'disputed';
+  return t?.stage ?? 'accepted';
+}
+
+/** Pickup as the vendor sees it: only their own items. The customer's number is shown while the job is open. */
+async function view(db: Db, a: any, o: any, t: any) {
+  const items = (await db.query(
+    `select oi.idx, oi.subtype_id, oi.category, oi.subtype, oi.est_kg, oi.actual_kg, oi.rate_paise, s.category_id
+       from order_items oi left join subtypes s on s.id = oi.subtype_id where oi.order_id = $1 and oi.assignment_id = $2 order by oi.idx`, [o.id, a.id])).rows;
+  const stage = stageOf(a, o, t);
+  const live = !['done', 'cancelled'].includes(stage);
+  const weighed = items.some((i) => i.actual_kg !== null);
+  const total = stage === 'done' || stage === 'disputed' || stage === 'verifying'
+    ? items.reduce((s, i) => s + Math.round((i.actual_kg ?? 0) * i.rate_paise), 0) : null;
+  // What a line the vendor adds or changes at the door will be priced at: the order's zone, not the shop's.
+  const rates = live ? (await db.query('select subtype_id, paise from prices where zone_id = $1 and segment = $2', [o.zone_id, o.segment])).rows : [];
+  return {
+    ratesPaise: Object.fromEntries(rates.map((r) => [r.subtype_id, r.paise])),
+    id: String(a.id), orderId: o.id, stage, customer: o.customer, phone: live ? o.phone : null,
+    area: o.area, pincode: o.pincode, lat: live ? o.lat : null, lng: live ? o.lng : null,
+    slot: o.slot, createdAt: new Date(o.created_at).toISOString(),
+    estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0), totalPaise: total,
+    items: items.map((i) => ({ idx: i.idx, subtypeId: i.subtype_id, categoryId: i.category_id, category: i.category, subtype: i.subtype, estKg: i.est_kg, actualKg: weighed ? i.actual_kg : null, ratePaise: i.rate_paise })),
+    dispute: o.status === 'Disputed' || o.resolution ? { reason: o.dispute_reason ?? '', reply: t?.reply ?? null, decision: o.resolution?.note ?? null } : null,
+  };
+}
+
+/**
+ * Moves the order along with its vendors' progress. While items still have no vendor the order stays open
+ * so matching and the admin can keep filling it.
+ */
+async function syncOrder(db: Db, orderId: string) {
+  const o = (await db.query('select status from orders where id = $1', [orderId])).rows[0];
+  if (!['Assigned', 'Enroute', 'Arrived', 'Verifying'].includes(o.status)) return;
+  const rows = (await db.query(
+    `select coalesce(t.stage, 'accepted') as stage, t.total_paise from order_assignments a left join vendor_trips t on t.assignment_id = a.id where a.order_id = $1 and a.status = 'Accepted'`, [orderId])).rows;
+  const has = (s: string) => rows.some((r) => r.stage === s);
+  const status = rows.length && rows.every((r) => r.stage === 'done') ? 'Completed'
+    : has('verifying') ? 'Verifying' : has('arrived') ? 'Arrived' : has('ontheway') || has('done') ? 'Enroute' : 'Assigned';
+  const total = status === 'Completed' ? rows.reduce((s, r) => s + (r.total_paise ?? 0), 0) : null;
+  await db.query('update orders set status = $2, total_paise = coalesce($3, total_paise) where id = $1', [orderId, status, total]);
+}
+
+async function setStage(db: Db, assignmentId: number, stage: string, totalPaise: number | null = null) {
+  await db.query(
+    `insert into vendor_trips (assignment_id, stage, total_paise) values ($1,$2,$3)
+     on conflict (assignment_id) do update set stage = excluded.stage, total_paise = coalesce(excluded.total_paise, vendor_trips.total_paise), updated_at = now()`,
+    [assignmentId, stage, totalPaise]);
+}
+
+export function tripRoutes(app: FastifyInstance) {
+  /** Open offers. Name and address stay hidden until the vendor accepts. */
+  app.get('/v1/vendor/offers', async (req) => {
+    const v = await requireVendor(pool, req);
+    const rows = (await pool.query(
+      `select a.id, a.order_id, a.distance_km, extract(epoch from a.expires_at - now()) as left, o.area, o.pincode, o.segment, o.slot
+         from order_assignments a join orders o on o.id = a.order_id
+        where a.vendor_id = $1 and a.status = 'Offered' and a.expires_at > now() order by a.expires_at`, [v.id])).rows;
+    const offers = [];
+    for (const r of rows) {
+      const items = (await pool.query('select category, subtype, est_kg, rate_paise from order_items where order_id = $1 and assignment_id = $2 order by idx', [r.order_id, r.id])).rows;
+      offers.push({
+        id: String(r.id), area: r.area, pincode: r.pincode, segment: r.segment, slot: r.slot, distanceKm: r.distance_km, secondsLeft: Math.floor(Number(r.left)),
+        estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0),
+        items: items.map((i) => ({ category: i.category, subtype: i.subtype, estKg: i.est_kg })),
+      });
+    }
+    return { offers };
+  });
+
+  const answer = (accept: boolean) => async (req: FastifyRequest) => tx(async (db) => {
+    await sweepSubscriptions(db);
+    const { v, a, o } = await own(db, req, false); // respondOffer takes the locks
+    if (accept) requireCanReceive(v);
+    if (a.status !== 'Offered' || (a.expires_at && new Date(a.expires_at) < new Date())) throw new HttpError(409, 'This offer is no longer open.', 'offer_closed');
+    await respondOffer(db as any, a.id, accept, `vendor ${v.id}`);
+    if (accept) await setStage(db, a.id, 'accepted');
+    return accept ? { pickup: await view(db, { ...a, status: 'Accepted' }, o, { stage: 'accepted' }) } : {};
+  });
+  app.post('/v1/vendor/offers/:id/accept', answer(true));
+  app.post('/v1/vendor/offers/:id/decline', answer(false));
+
+  app.get('/v1/vendor/pickups', async (req) => {
+    const v = await requireVendor(pool, req);
+    // A cancelled order shows only if this vendor had taken it (it then has a trip row).
+    const rows = (await pool.query(
+      `select a.id from order_assignments a left join vendor_trips t on t.assignment_id = a.id
+        where a.vendor_id = $1 and (a.status = 'Accepted' or (a.status = 'Cancelled' and t.assignment_id is not null))
+        order by coalesce(a.decided_at, a.offered_at) desc limit 100`, [v.id])).rows;
+    const pickups = [];
+    for (const r of rows) {
+      const a = (await pool.query('select * from order_assignments where id = $1', [r.id])).rows[0];
+      const o = (await pool.query('select * from orders where id = $1', [a.order_id])).rows[0];
+      const t = (await pool.query('select * from vendor_trips where assignment_id = $1', [r.id])).rows[0];
+      pickups.push(await view(pool, a, o, t));
+    }
+    return { pickups };
+  });
+
+  app.get('/v1/vendor/pickups/:id', async (req) => {
+    const { a, o, t } = await own(pool, req, false);
+    if (a.status !== 'Accepted' && !(a.status === 'Cancelled' && t)) throw notFound();
+    return view(pool, a, o, t);
+  });
+
+  /** Runs a step on an accepted pickup and returns the pickup as it now is. */
+  const step = (path: string, from: string[], run: (db: Db, req: FastifyRequest, ctx: { v: any; a: any; o: any; t: any }) => Promise<void>) =>
+    app.post(`/v1/vendor/pickups/:id/${path}`, async (req) => tx(async (db) => {
+      const ctx = await own(db, req);
+      if (ctx.a.status !== 'Accepted') throw new HttpError(409, 'This pickup is no longer yours.', 'gone');
+      if (!from.includes(stageOf(ctx.a, ctx.o, ctx.t))) throw new HttpError(409, 'This pickup has already moved on. Pull to refresh.', 'wrong_stage');
+      await run(db, req, ctx);
+      const o = (await db.query('select * from orders where id = $1', [ctx.o.id])).rows[0];
+      const a = (await db.query('select * from order_assignments where id = $1', [ctx.a.id])).rows[0];
+      const t = (await db.query('select * from vendor_trips where assignment_id = $1', [ctx.a.id])).rows[0];
+      return view(db, a, o, t);
+    }));
+
+  step('start', ['accepted'], async (db, _req, { v, a, o }) => {
+    await setStage(db, a.id, 'ontheway');
+    await addEvent(db, o.id, `${v.shop} is on the way`, `vendor ${v.id}`);
+    await syncOrder(db, o.id);
+  });
+  step('arrive', ['ontheway'], async (db, _req, { v, a, o }) => {
+    await setStage(db, a.id, 'arrived');
+    await addEvent(db, o.id, `${v.shop} reached the pickup`, `vendor ${v.id}`);
+    await syncOrder(db, o.id);
+  });
+
+  /** Weights and types found at the door. Rates are always ours (the order's zone), never what the app sends. */
+  step('verify', ['arrived'], async (db, req, { v, a, o }) => {
+    const lines = body(req).lines;
+    if (!Array.isArray(lines) || !lines.length || lines.length > 30) throw bad('Add the weight of at least one item.');
+    const photos = (await db.query('select count(*)::int as n from vendor_uploads where assignment_id = $1', [a.id])).rows[0].n;
+    if (photos < PHOTOS_NEEDED) throw bad(`Add at least ${PHOTOS_NEEDED} photos of the scrap.`);
+    const mine = (await db.query('select * from order_items where order_id = $1 and assignment_id = $2', [o.id, a.id])).rows;
+    let next = (await db.query('select coalesce(max(idx), -1) + 1 as n from order_items where order_id = $1', [o.id])).rows[0].n as number;
+    const seen = new Set<number>();
+    let total = 0;
+    for (const l of lines) {
+      const qty = Math.round(Number(l?.kg) * 100) / 100;
+      if (!(qty > 0) || qty > 100000) throw bad('Every weight must be more than 0.');
+      const s = (await db.query('select s.id, s.name, c.name as cname from subtypes s join categories c on c.id = s.category_id where s.id = $1', [String(l.subtypeId)])).rows[0];
+      if (!s) throw bad('That scrap type is not in our list.');
+      const item = l.idx === undefined || l.idx === null ? undefined : mine.find((m) => m.idx === Number(l.idx));
+      if (l.idx !== undefined && l.idx !== null && (!item || seen.has(item.idx))) throw bad('That item is not on this pickup.');
+      let rate = item && item.subtype_id === s.id ? item.rate_paise : 0;
+      if (!rate) rate = (await db.query('select paise from prices where subtype_id = $1 and zone_id = $2 and segment = $3', [s.id, o.zone_id, o.segment])).rows[0]?.paise ?? 0;
+      if (!rate) throw bad(`There is no price for ${s.name} in this area. Please contact support.`);
+      total += Math.round(qty * rate);
+      if (item) {
+        seen.add(item.idx);
+        await db.query('update order_items set category=$3, subtype=$4, subtype_id=$5, actual_kg=$6, rate_paise=$7 where order_id=$1 and idx=$2', [o.id, item.idx, s.cname, s.name, s.id, qty, rate]);
+      } else {
+        await db.query('insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, actual_kg, rate_paise, assignment_id) values ($1,$2,$3,$4,$5,0,$6,$7,$8)',
+          [o.id, next++, s.cname, s.name, s.id, qty, rate, a.id]);
+      }
+    }
+    // Listed items the vendor left out were not there.
+    for (const m of mine) if (!seen.has(m.idx)) await db.query('update order_items set actual_kg = 0 where order_id = $1 and idx = $2', [o.id, m.idx]);
+    await setStage(db, a.id, 'verifying', total);
+    await addEvent(db, o.id, `${v.shop} weighed the scrap`, `vendor ${v.id}`, `₹${total / 100}`);
+    await syncOrder(db, o.id);
+  });
+
+  /** The vendor paid the customer directly (cash or UPI). Scrapwale takes no part in that money. */
+  step('paid', ['verifying'], async (db, _req, { v, a, o }) => {
+    await setStage(db, a.id, 'done');
+    await db.query('update vendors set completed = completed + 1 where id = $1', [v.id]);
+    await addEvent(db, o.id, `${v.shop} paid the customer`, `vendor ${v.id}`);
+    await syncOrder(db, o.id);
+  });
+
+  step('dispute-reply', ['disputed'], async (db, req, { v, a, o }) => {
+    const reply = text(body(req).reply, 600);
+    if (!reply) throw bad('Write your reply.');
+    await db.query('update vendor_trips set reply = $2, updated_at = now() where assignment_id = $1', [a.id, reply]);
+    await addEvent(db, o.id, 'Vendor replied to the dispute', `vendor ${v.id}`, reply);
+  });
+
+  /** The vendor gives the job back. It goes to the next vendor and is never offered to this one again. */
+  app.post('/v1/vendor/pickups/:id/release', async (req) => tx(async (db) => {
+    const { v, a, o, t } = await own(db, req);
+    if (a.status !== 'Accepted' || !['accepted', 'ontheway', 'arrived'].includes(stageOf(a, o, t))) throw new HttpError(409, 'This pickup can no longer be given back.', 'wrong_stage');
+    await db.query(`update order_assignments set status = 'Declined', decided_at = now() where id = $1`, [a.id]);
+    await db.query('update order_items set assignment_id = null where assignment_id = $1', [a.id]);
+    await db.query('delete from vendor_trips where assignment_id = $1', [a.id]);
+    await addEvent(db, o.id, `${v.shop} gave this pickup back`, `vendor ${v.id}`, text(body(req).reason, 200) || undefined);
+    await db.query(`update orders set status = 'Searching' where id = $1 and status in ('Assigned','Enroute','Arrived','Verifying','Searching','NoVendorFound')`, [o.id]);
+    await matchOrder(db, o.id);
+    return {};
+  }));
+}

@@ -16,8 +16,8 @@ import 'offers_screens.dart';
 /// privacy policy and terms. All mock: nothing here talks to a server.
 
 // TODO(backend): replace with the real support contacts from CRM settings.
-const kSupportWhatsapp = '+91 90000 00000';
-const kSupportPhone = '+91 90000 00000';
+const kSupportWhatsapp = '+91 96958 70960';
+const kSupportPhone = '+91 96958 70960';
 const kSupportEmail = 'support@thescrapwale.com';
 
 /// Sub-screen bar: back + title (same as the account sub-screens).

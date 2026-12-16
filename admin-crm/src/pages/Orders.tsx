@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import type { CorrectedLine, DisputeOutcome, Order } from '../data/types';
+import type { CorrectedLine, DisputeOutcome, EligibleVendor, Order, OrderAssignment, PickupPhoto } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, ConfirmDialog, ErrorBox, Modal, OrderBadge, PageHead, Skeleton } from '../components/ui';
@@ -41,6 +41,9 @@ export function OrderDetailPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [dlg, setDlg] = useState<'dispatch' | 'cancel' | 'dispute' | 'rates' | null>(null);
+  const [removing, setRemoving] = useState<OrderAssignment | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [rmsg, setRmsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { data: o, error, isLoading, refetch } = useQuery({ queryKey: ['order', id], queryFn: () => repo.orders.get(id) });
   const done = async () => { await qc.invalidateQueries(); };
 
@@ -54,14 +57,17 @@ export function OrderDetailPage() {
       <PageHead title={`Order ${o.id}`} sub={`${o.segment} · ${o.area}, ${o.city} · slot: ${o.slot}`}
         actions={<>
           {o.handledBy === 'Admin' && needsVendor && can('orders.dispatch') && <button className="btn" onClick={() => setDlg('rates')}>{o.estimatePaise ? 'Change rates' : 'Set rates'}</button>}
+          {needsVendor && can('orders.dispatch') && <button className="btn" disabled={busy} onClick={async () => { setBusy(true); setRmsg(null); try { const r = await repo.orders.rematch(o.id); await done(); setRmsg({ ok: true, text: `Matching ran again: ${r.offered} offer(s) sent${r.unassigned.length ? `, ${r.unassigned.length} item(s) still have no vendor` : ''}.` }); } catch (e) { setRmsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); } }}>Run matching again</button>}
           {needsVendor && can('orders.dispatch') && <button className="btn primary" onClick={() => setDlg('dispatch')}>Send to a vendor</button>}
           {o.status === 'Disputed' && can('orders.disputes') && <button className="btn primary" onClick={() => setDlg('dispute')}>Resolve review</button>}
           {!closed && can('orders.dispatch') && <button className="btn danger" onClick={() => setDlg('cancel')}>Cancel order</button>}
         </>} />
       <p className="small"><Link to="/orders">← All orders</Link></p>
 
-      {o.handledBy === 'Admin' && needsVendor && <div className="banner err" style={{ marginBottom: 16 }}>This pickup is outside every zone, so it was accepted but not sent to vendors. Choose a vendor by hand, agree the rate with the customer, or cancel it. {o.zoneWhy}</div>}
-      {o.status === 'NoVendorFound' && <div className="banner err" style={{ marginBottom: 16 }}>No vendor accepted after the last search radius. Send it to a vendor by hand or cancel it.</div>}
+      {o.handledBy === 'Admin' && needsVendor && <div className="banner err" style={{ marginBottom: 16 }}>This pickup has no zone price (its pincode is not in a zone, or an item has no price), so it was accepted but not sent to vendors. Choose a vendor by hand, agree the rate with the customer, or cancel it. {o.zoneWhy}</div>}
+      {rmsg && <div className={`banner ${rmsg.ok ? 'info' : 'err'}`} role="status" style={{ marginBottom: 16 }}>{rmsg.text}</div>}
+      {o.status === 'NoVendorFound' && o.handledBy !== 'Admin' && <div className="banner err" style={{ marginBottom: 16 }}>No active vendor serving pincode {o.pincode ?? '(none)'} could take this. Send it to a vendor by hand, run matching again after a vendor comes online, or cancel it.</div>}
+      {o.needsAdmin && o.status === 'Searching' && o.handledBy !== 'Admin' && <div className="banner err" style={{ marginBottom: 16 }}>Some items have no vendor yet: {o.items.map((it, i) => ({ it, i })).filter(({ i }) => !o.assignments.some((a) => ['Offered', 'Accepted'].includes(a.status) && a.itemIdx.includes(i))).map(({ it }) => it.subtype).join(', ')}. Send them to a vendor by hand.</div>}
       {o.status === 'Disputed' && <div className="banner err" style={{ marginBottom: 16 }}>Customer says: “{o.disputeReason}” Weights are locked until you decide.</div>}
 
       <div className="grid g2">
@@ -71,7 +77,7 @@ export function OrderDetailPage() {
             <dl className="kv">
               <dt>Status</dt><dd><OrderBadge s={o.status} /></dd>
               <dt>Customer</dt><dd>{o.customer} <span className="muted">· {o.phone}</span></dd>
-              <dt>Vendor</dt><dd>{o.vendorId ? <Link to={`/vendors/${o.vendorId}`}>{o.vendor}</Link> : <span className="muted">Not assigned</span>}</dd>
+              <dt>Vendor</dt><dd>{o.vendorId ? <Link to={`/vendors/${o.vendorId}`}>{o.vendor}</Link> : <span className="muted">Not assigned</span>}{o.assignments.filter((a) => a.status === 'Accepted').length > 1 && <span className="hint"> split pickup</span>}</dd>
               <dt>Placed</dt><dd>{when(o.createdAt)}</dd>
               <dt>Estimate</dt><dd>{rupees(o.estimatePaise)}</dd>
               <dt>Final total</dt><dd>{rupees(o.totalPaise)} <span className="hint">paid by the vendor to the customer</span></dd>
@@ -89,7 +95,7 @@ export function OrderDetailPage() {
             <dl className="kv">
               <dt>Zone</dt><dd>{o.zoneName ?? <span className="muted">None</span>}</dd>
               <dt>Rule used</dt><dd>{o.zoneWhy}</dd>
-              <dt>Pickup pin</dt><dd className="mono">{o.lat.toFixed(4)}, {o.lng.toFixed(4)}</dd>
+              <dt>Pincode</dt><dd>{o.pincode ?? <span className="muted">None</span>} <span className="muted mono small">{o.lat.toFixed(4)}, {o.lng.toFixed(4)}</span></dd>
               {o.zoneId && <><dt>Price quoted</dt><dd>{when(o.priceQuotedAt)} <span className="hint">{Math.round((+new Date(o.createdAt) - +new Date(o.priceQuotedAt)) / 60000)} min before the order was placed</span></dd></>}
               {o.hubNote && <><dt>Scheduled pickup</dt><dd>{o.hubNote}</dd></>}
             </dl>
@@ -98,11 +104,12 @@ export function OrderDetailPage() {
           <div className="card">
             <h2>Scrap</h2>
             <table>
-              <thead><tr><th>Item</th><th className="right">Est. kg</th><th className="right">Actual kg</th><th className="right">Rate / kg</th><th className="right">Line</th></tr></thead>
+              <thead><tr><th>Item</th><th>Vendor</th><th className="right">Est. kg</th><th className="right">Actual kg</th><th className="right">Rate / kg</th><th className="right">Line</th></tr></thead>
               <tbody>
                 {o.items.map((it, i) => (
                   <tr key={i}>
                     <td>{it.subtype}<div className="muted small">{it.category}</div></td>
+                    <td className="small">{(() => { const a = o.assignments.find((x) => x.id === it.assignmentId); return a ? <>{a.vendor} <span className={`badge ${a.status === 'Accepted' ? 'good' : 'warn'}`}>{a.status}</span></> : <span className="muted">none yet</span>; })()}</td>
                     <td className="right">{it.estKg}</td><td className="right">{it.actualKg ?? '-'}</td>
                     <td className="right">{it.ratePaise ? rupees(it.ratePaise) : <span className="muted">no zone price</span>}</td><td className="right">{it.ratePaise ? rupees((it.actualKg ?? it.estKg) * it.ratePaise) : '-'}</td>
                   </tr>
@@ -111,6 +118,23 @@ export function OrderDetailPage() {
             </table>
           </div>
         </div>
+        <div className="stack">
+        <div className="card">
+          <h2>Vendors on this order</h2>
+          {o.assignments.length === 0 ? <div className="muted small">No vendor has been offered this order yet.</div> : (
+            <ul className="timeline">
+              {o.assignments.map((a) => (
+                <li key={a.id}>
+                  <div><Link to={`/vendors/${a.vendorId}`}>{a.vendor}</Link> <span className={`badge ${a.status === 'Accepted' ? 'good' : a.status === 'Offered' ? 'warn' : 'mute'}`}>{a.status}</span> <span className="muted small">{a.source === 'Admin' ? 'sent by admin' : 'matching'}</span></div>
+                  <div className="muted small">Items {a.itemIdx.length ? a.itemIdx.map((i) => o.items[i]?.subtype).join(', ') : 'none now'}{a.distanceKm !== undefined && ` · ${a.distanceKm} km from pickup`}{a.status === 'Offered' && a.expiresAt && ` · answer by ${when(a.expiresAt)}`}</div>
+                  {['Offered', 'Accepted'].includes(a.status) && ['Searching', 'NoVendorFound', 'Scheduled', 'Assigned'].includes(o.status) && can('orders.dispatch') &&
+                    <button className="btn sm" onClick={() => setRemoving(a)}>Remove vendor</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <PickupPhotos orderId={o.id} />
         <div className="card">
           <h2>Timeline</h2>
           <ul className="timeline">
@@ -123,8 +147,11 @@ export function OrderDetailPage() {
             ))}
           </ul>
         </div>
+        </div>
       </div>
 
+      {removing && <ConfirmDialog title={`Remove ${removing.vendor} from this order?`} danger confirmLabel="Remove vendor" reasonLabel="Reason (kept in the order timeline)" reasonRequired
+        body="Their items go back to the pool. Run matching again or send them to another vendor." onConfirm={async (r) => { await repo.orders.unassign(removing.id, r); await done(); }} onClose={() => setRemoving(null)} />}
       {dlg === 'dispatch' && <DispatchDialog order={o} onDone={done} onClose={() => setDlg(null)} />}
       {dlg === 'rates' && <RatesDialog order={o} onDone={done} onClose={() => setDlg(null)} />}
       {dlg === 'cancel' && (
@@ -133,6 +160,34 @@ export function OrderDetailPage() {
       )}
       {dlg === 'dispute' && <DisputeDialog order={o} onDone={done} onClose={() => setDlg(null)} />}
     </>
+  );
+}
+
+/** Thumbnails of what the vendor photographed; a click shows one large. */
+function PickupPhotos({ orderId }: { orderId: string }) {
+  const [big, setBig] = useState<{ url: string; vendor: string } | null>(null);
+  const { data, error, refetch } = useQuery({ queryKey: ['photos', orderId], queryFn: () => repo.orders.photos(orderId) });
+  return (
+    <div className="card">
+      <h2>Pickup photos</h2>
+      {error ? <ErrorBox error={error} retry={() => refetch()} />
+        : !data ? <Skeleton n={2} />
+        : data.length === 0 ? <div className="muted small">No photos yet. The vendor adds them when weighing the scrap.</div>
+        : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{data.map((p) => <Thumb key={p.id} orderId={orderId} photo={p} onOpen={setBig} />)}</div>}
+      {big && <Modal title={`Photo from ${big.vendor}`} onClose={() => setBig(null)}><img src={big.url} alt={`Scrap photographed by ${big.vendor}`} style={{ maxWidth: '100%', maxHeight: '70vh' }} /></Modal>}
+    </div>
+  );
+}
+
+function Thumb({ orderId, photo, onOpen }: { orderId: string; photo: PickupPhoto; onOpen(p: { url: string; vendor: string }): void }) {
+  const { data, error } = useQuery({ queryKey: ['photo', orderId, photo.id], queryFn: () => repo.orders.openPhoto(orderId, photo.id), staleTime: Infinity });
+  const label = `${photo.vendor}, ${when(photo.uploadedAt)}`;
+  if (error) return <span className="muted small">A photo could not be loaded.</span>;
+  if (!data) return <span className="muted small">Loading…</span>;
+  return (
+    <button type="button" title={label} onClick={() => onOpen({ url: data.url, vendor: photo.vendor })} style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>
+      <img src={data.url} alt={`Open photo: ${label}`} style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 8, display: 'block' }} />
+    </button>
   );
 }
 
@@ -164,27 +219,38 @@ function RatesDialog({ order, onDone, onClose }: { order: Order; onDone(): Promi
 function DispatchDialog({ order, onDone, onClose }: { order: Order; onDone(): Promise<void>; onClose(): void }) {
   const { data, error } = useQuery({ queryKey: ['eligible', order.id], queryFn: () => repo.orders.eligibleVendors(order.id) });
   const [pick, setPick] = useState('');
+  const [items, setItems] = useState<number[]>([]);
   const picked = data?.find((v) => v.id === pick);
-  const m = useMutation({ mutationFn: () => repo.orders.dispatch(order.id, pick), onSuccess: async () => { await onDone(); onClose(); } });
+  const choose = (v: EligibleVendor) => { setPick(v.id); setItems(v.coversIdx); };
+  const m = useMutation({ mutationFn: () => repo.orders.assign(order.id, pick, items), onSuccess: async () => { await onDone(); onClose(); } });
+  const open = order.items.map((_, i) => i).filter((i) => !order.assignments.some((a) => a.status === 'Accepted' && a.itemIdx.includes(i)));
   return (
     <Modal title="Send to a vendor" onClose={onClose}>
-      <div className="hint">Only approved vendors with an active subscription (trial counts), in {order.city}, serving {order.segment}, whose service radius covers the pickup pin are listed. Nearest first.</div>
-      {error ? <ErrorBox error={error} /> : !data ? <Skeleton n={3} /> : data.length === 0 ? <div className="banner info">No eligible vendor for this pickup in {order.city}. No approved vendor's service radius covers the pin. Widen a vendor's service area or call a vendor.</div> : (
+      <div className="hint">Listed: approved, not suspended, plan can take orders (trial and grace count), accepts {order.segment}, {order.zoneId ? `serves pincode ${order.pincode}` : `is in ${order.city} (this pickup is outside every zone, so any pincode will do)`}, and buys at least one item still waiting. Nearest shop first. If nobody buys everything, send some items to one vendor, then the rest to another.</div>
+      {error ? <ErrorBox error={error} /> : !data ? <Skeleton n={3} /> : data.length === 0 ? <div className="banner info">No eligible vendor serves this pincode for these items. Add the pincode to a vendor on their page, or call a vendor.</div> : (
         <div className="stack" style={{ maxHeight: 280, overflow: 'auto', gap: 4 }} role="radiogroup" aria-label="Vendors">
           {data.map((v) => (
             <label key={v.id} className="row card" style={{ padding: 8, cursor: 'pointer', borderColor: pick === v.id ? 'var(--color-primary)' : undefined }}>
-              <input type="radio" name="v" checked={pick === v.id} onChange={() => setPick(v.id)} />
-              <span className="grow">{v.shop}<div className="muted small">{v.owner} · ★ {v.rating} · {v.distanceKm.toFixed(1)} km away · serves {v.radiusKm} km</div></span>
+              <input type="radio" name="v" checked={pick === v.id} onChange={() => choose(v)} />
+              <span className="grow">{v.shop}<div className="muted small">{v.owner} · ★ {v.rating} · {v.distanceKm.toFixed(1)} km away · {v.coversAll ? 'buys all items' : `buys ${v.coversIdx.length} of ${open.length} items`}</div></span>
               <span className={`badge ${v.online ? 'good' : 'mute'}`}>{v.online ? 'Online' : 'Offline'}</span>
             </label>
           ))}
         </div>
       )}
-      {picked && !picked.online && <div className="banner info" role="status">{picked.shop} is offline, so it may not see this order right away. You can still send it, then call them.</div>}
+      {picked && (
+        <div className="field"><label>Items to send to {picked.shop}</label>
+          {open.map((i) => (
+            <label key={i} className="row small"><input type="checkbox" disabled={!picked.coversIdx.includes(i)} checked={items.includes(i)}
+              onChange={(e) => setItems(e.target.checked ? [...items, i].sort() : items.filter((x) => x !== i))} /> {order.items[i].subtype} ({order.items[i].estKg} kg){!picked.coversIdx.includes(i) && <span className="muted"> not bought by this vendor</span>}</label>
+          ))}
+        </div>
+      )}
+      {picked && !picked.online && <div className="banner info" role="status">{picked.shop} is offline, so they may not see this order right away. You can still send it, then call them.</div>}
       {m.error && <div className="banner err" role="alert">{(m.error as Error).message}</div>}
       <div className="actions">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={!pick || m.isPending} onClick={() => m.mutate()}>{m.isPending ? 'Sending...' : 'Send order'}</button>
+        <button className="btn primary" disabled={!pick || !items.length || m.isPending} onClick={() => m.mutate()}>{m.isPending ? 'Sending...' : 'Send order'}</button>
       </div>
     </Modal>
   );
