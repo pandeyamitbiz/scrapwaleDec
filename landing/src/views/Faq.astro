@@ -1,0 +1,11 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+const { lang } = Astro.props as { lang: Lang };
+const c = copy[lang].faq;
+const ld = JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: c.items.map((i) => ({ '@type': 'Question', name: i.q, acceptedAnswer: { '@type': 'Answer', text: i.a } })) });
+---
+<section class="page-head"><div class="container narrow"><h1>{c.h1}</h1></div></section>
+<section class="section"><div class="container narrow">
+  <div class="faq">{c.items.map((i) => <details><summary>{i.q}</summary><p>{i.a}</p></details>)}</div>
+</div></section>
+<script type="application/ld+json" set:html={ld}></script>

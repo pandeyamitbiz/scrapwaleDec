@@ -39,3 +39,7 @@ id_*
 
 # Uploaded vendor documents
 backend/uploads/
+
+# Key files and release archives
+*.env
+*.tgz

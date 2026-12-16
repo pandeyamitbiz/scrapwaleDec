@@ -1,0 +1,29 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { href } from '../i18n/routes';
+import Logo from './Logo.astro';
+const { lang, slug, altHref } = Astro.props as { lang: Lang; slug: string; altHref: string };
+const c = copy[lang];
+const links = [
+  { s: 'how-it-works', t: c.nav.how }, { s: 'vendors', t: c.nav.vendors }, { s: 'faq', t: c.nav.faq }, { s: 'contact', t: c.nav.contact },
+];
+---
+<header class="site-header">
+  <div class="container bar">
+    <a class="brand" href={href(lang)} aria-label="Scrapwale"><Logo /></a>
+    <nav class="nav-desktop" aria-label="Main">
+      {links.map((l) => <a href={href(lang, l.s)} aria-current={slug === l.s ? 'page' : undefined}>{l.t}</a>)}
+    </nav>
+    <div class="bar-actions">
+      <a class="lang" href={altHref} hreflang={lang === 'en' ? 'hi' : 'en'} lang={lang === 'en' ? 'hi' : 'en'} aria-label={c.nav.langLabel}>{c.nav.lang}</a>
+      <a class="btn btn-primary btn-sm hide-sm" href={href(lang, 'vendors/apply')}>{c.nav.joinVendor}</a>
+      <details class="menu">
+        <summary aria-label={c.nav.menu}><span class="burger" aria-hidden="true"></span></summary>
+        <nav class="menu-panel" aria-label="Menu">
+          {links.map((l) => <a href={href(lang, l.s)}>{l.t}</a>)}
+          <a class="btn btn-primary" href={href(lang, 'vendors/apply')}>{c.nav.joinVendor}</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>

@@ -1,0 +1,35 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { href } from '../i18n/routes';
+import Logo from './Logo.astro';
+const { lang } = Astro.props as { lang: Lang };
+const c = copy[lang].footer;
+const year = new Date().getFullYear();
+---
+<footer class="site-footer">
+  <div class="container footer-grid">
+    <div>
+      <Logo dark />
+      <p class="footer-tag">{c.tag}</p>
+      <p class="footer-note">{c.note}</p>
+    </div>
+    <nav aria-label={c.cols.company}>
+      <h2>{c.cols.company}</h2>
+      <a href={href(lang, 'about')}>{c.about}</a>
+      <a href={href(lang, 'how-it-works')}>{c.how}</a>
+      <a href={href(lang, 'vendors')}>{c.vendors}</a>
+    </nav>
+    <nav aria-label={c.cols.help}>
+      <h2>{c.cols.help}</h2>
+      <a href={href(lang, 'faq')}>{c.faq}</a>
+      <a href={href(lang, 'contact')}>{c.contact}</a>
+      <a href={href(lang, 'delete-account')}>{c.del}</a>
+    </nav>
+    <nav aria-label={c.cols.legal}>
+      <h2>{c.cols.legal}</h2>
+      <a href={href(lang, 'privacy')}>{c.privacy}</a>
+      <a href={href(lang, 'terms')}>{c.terms}</a>
+    </nav>
+  </div>
+  <div class="container footer-base">© {year} {c.rights}</div>
+</footer>

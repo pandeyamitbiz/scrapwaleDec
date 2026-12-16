@@ -1,0 +1,11 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { env } from '../i18n/routes';
+const { lang, kind = 'customer' } = Astro.props as { lang: Lang; kind?: 'customer' | 'vendor' };
+const c = copy[lang];
+const url = kind === 'vendor' ? env.vendorApp : env.customerApp;
+const label = kind === 'vendor' ? c.vendors.appBtn : c.cta.getApp;
+---
+{url
+  ? <a class="btn btn-primary" href={url} rel="noopener">{label}</a>
+  : <span class="btn btn-disabled" aria-disabled="true">{c.cta.appSoon}</span>}

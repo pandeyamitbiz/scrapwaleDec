@@ -1,0 +1,7 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+const { lang } = Astro.props as { lang: Lang };
+const c = copy[lang].about;
+---
+<section class="page-head"><div class="container narrow"><h1>{c.h1}</h1></div></section>
+<section class="section"><div class="container narrow prose"><p>{c.p1}</p><p>{c.p2}</p><p class="hint">{c.legal}</p></div></section>

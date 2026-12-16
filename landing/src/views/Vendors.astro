@@ -1,0 +1,22 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { href } from '../i18n/routes';
+import AppButton from '../components/AppButton.astro';
+const { lang } = Astro.props as { lang: Lang };
+const c = copy[lang].vendors;
+---
+<section class="page-head"><div class="container narrow">
+  <h1>{c.h1}</h1><p class="lead">{c.lead}</p>
+  <div class="actions"><a class="btn btn-primary" href={href(lang, 'vendors/apply')}>{c.apply}</a><AppButton lang={lang} kind="vendor" /></div>
+</div></section>
+<section class="section"><div class="container">
+  <ul class="trust">{c.bullets.map((b) => <li class="card"><h3>{b.t}</h3><p>{b.d}</p></li>)}</ul>
+</div></section>
+<section class="section section-tint"><div class="container narrow">
+  <h2 class="section-title">{c.howTitle}</h2>
+  <ol class="timeline">{c.how.map((s, i) => <li><h3>{i + 1}. {s.t}</h3><p>{s.d}</p></li>)}</ol>
+</div></section>
+<section class="section"><div class="container narrow">
+  <div class="note"><h2>{c.noteTitle}</h2><ul class="plain">{c.notes.map((n) => <li>{n}</li>)}</ul></div>
+  <div class="actions"><a class="btn btn-primary" href={href(lang, 'vendors/apply')}>{c.apply}</a></div>
+</div></section>

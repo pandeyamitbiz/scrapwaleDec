@@ -1,0 +1,48 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { env, href } from '../i18n/routes';
+const { lang } = Astro.props as { lang: Lang };
+const p = copy[lang].pin;
+const msgs = JSON.stringify({ invalid: p.invalid, served: p.served, soon: p.soon, none: p.none, error: p.error, checking: p.checking, button: p.button });
+---
+<form class="pin-card" id="pin-form" data-api={env.api} data-msgs={msgs} novalidate>
+  <label for="pin-input" class="pin-label">{p.label}</label>
+  <p class="pin-hint">{p.hint}</p>
+  <div class="pin-row">
+    <input id="pin-input" name="pincode" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="6" pattern="[0-9]{6}" placeholder={p.placeholder} aria-describedby="pin-result" />
+    <button class="btn btn-primary" type="submit" id="pin-btn">{p.button}</button>
+  </div>
+  <p id="pin-result" class="pin-result" role="status" aria-live="polite"></p>
+  <p class="pin-vendor">{p.vendorQ} <a href={href(lang, 'vendors/apply')}>{p.vendorLink}</a></p>
+</form>
+
+<script>
+  const form = document.getElementById('pin-form') as HTMLFormElement | null;
+  if (form) {
+    const msgs = JSON.parse(form.dataset.msgs || '{}');
+    const api = (form.dataset.api || '').replace(/\/$/, '');
+    const input = form.querySelector('input') as HTMLInputElement;
+    const btn = document.getElementById('pin-btn') as HTMLButtonElement;
+    const out = document.getElementById('pin-result') as HTMLElement;
+    const show = (text: string, kind: string) => { out.textContent = text; out.dataset.kind = kind; };
+    const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
+    input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 6); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pin = input.value.trim();
+      if (!/^[1-9][0-9]{5}$/.test(pin)) { show(msgs.invalid, 'warn'); input.focus(); return; }
+      btn.disabled = true; const label = btn.textContent; btn.textContent = msgs.checking; show('', '');
+      try {
+        const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 8000);
+        const res = await fetch(`${api}/v1/public/pincode/${pin}`, { signal: ctrl.signal, headers: { accept: 'application/json' } });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error(String(res.status));
+        const d = await res.json();
+        if (d.status === 'served') show(fill(msgs.served, { area: d.area, city: d.city }), 'ok');
+        else if (d.status === 'coming_soon') show(fill(msgs.soon, { area: d.area, city: d.city }), 'info');
+        else show(msgs.none, 'warn');
+      } catch { show(msgs.error, 'warn'); }
+      finally { btn.disabled = false; btn.textContent = label; }
+    });
+  }
+</script>

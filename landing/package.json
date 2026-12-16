@@ -1,0 +1,16 @@
+{
+  "name": "scrapwale-landing",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "sync-tokens": "node scripts/sync-tokens.mjs",
+    "dev": "node scripts/sync-tokens.mjs && astro dev",
+    "build": "node scripts/sync-tokens.mjs && astro build",
+    "preview": "astro preview",
+    "check": "node scripts/sync-tokens.mjs && astro check"
+  },
+  "dependencies": {
+    "astro": "^5.0.0"
+  }
+}

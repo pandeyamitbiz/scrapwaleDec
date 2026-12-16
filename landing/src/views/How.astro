@@ -1,0 +1,14 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import AppButton from '../components/AppButton.astro';
+const { lang } = Astro.props as { lang: Lang };
+const c = copy[lang].how;
+---
+<section class="page-head"><div class="container narrow"><h1>{c.h1}</h1><p class="lead">{c.lead}</p></div></section>
+<section class="section"><div class="container narrow">
+  <ol class="timeline">{c.steps.map((s) => <li><h2>{s.t}</h2><p>{s.d}</p></li>)}</ol>
+  <div class="note"><h2>{c.priceTitle}</h2><p>{c.priceBody}</p></div>
+  <h2 class="section-title">{c.twoTitle}</h2>
+  <ul class="plain"><li>{c.home}</li><li>{c.biz}</li></ul>
+  <div class="actions"><AppButton lang={lang} /></div>
+</div></section>

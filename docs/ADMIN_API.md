@@ -1,5 +1,8 @@
 # Admin API contract (draft v1, 2026-11-13)
 
+> **Update 2026-12-15:** the CRM now talks to `backend/` through one call per action, `POST /v1/admin/rpc/<namespace.method>` (see `backend/README.md`), not the per-URL table below. The rules in this file still apply. Zones are now price groups of **pincodes** (no circles, radius or priority); the vendor service area is a list of pincodes; added `orders.assign/unassign/rematch`, `pincodes.*`, `coupons.*`, `vendors.priceList/setServicePincodes`.
+
+
 Written from `admin-crm/src/data/repo.ts`, the interface the CRM already uses. The backend builds to this; a later `httpRepo` replaces `mockRepo` with no page changes. Paths are a proposal for review, not yet agreed. It extends `docs/BACKEND_SPEC.md` §3.2 (Admin row).
 
 ## Rules for every endpoint

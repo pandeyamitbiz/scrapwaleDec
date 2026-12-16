@@ -1,0 +1,74 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { href } from '../i18n/routes';
+import PincodeCheck from '../components/PincodeCheck.astro';
+import AppButton from '../components/AppButton.astro';
+const { lang } = Astro.props as { lang: Lang };
+const c = copy[lang].home;
+const cta = copy[lang].cta;
+---
+<section class="hero">
+  <div class="container hero-grid">
+    <div>
+      <p class="kicker">{c.heroKicker}</p>
+      <h1>{c.heroTitle}</h1>
+      <p class="hero-sub">{c.heroSub}</p>
+      <div class="hero-actions">
+        <AppButton lang={lang} />
+        <a class="btn btn-ghost-light" href={href(lang, 'how-it-works')}>{cta.learn}</a>
+      </div>
+    </div>
+    <PincodeCheck lang={lang} />
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <h2 class="section-title">{c.stepsTitle}</h2>
+    <ol class="steps">
+      {c.steps.map((s, i) => <li class="card"><span class="num" aria-hidden="true">{i + 1}</span><h3>{s.t}</h3><p>{s.d}</p></li>)}
+    </ol>
+  </div>
+</section>
+
+<section class="section section-tint">
+  <div class="container free">
+    <div>
+      <h2 class="section-title">{c.freeTitle}</h2>
+      <p class="lead">{c.freeBody}</p>
+    </div>
+    <div class="free-chip" aria-hidden="true"><span>₹0</span></div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <h2 class="section-title">{c.forTitle}</h2>
+    <div class="two">
+      <div class="card"><h3>{c.household.t}</h3><p>{c.household.d}</p></div>
+      <div class="card"><h3>{c.business.t}</h3><p>{c.business.d}</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-tint">
+  <div class="container">
+    <h2 class="section-title">{c.trustTitle}</h2>
+    <ul class="trust">
+      {c.trust.map((t) => <li class="card"><h3>{t.t}</h3><p>{t.d}</p></li>)}
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container vendor-strip">
+    <div>
+      <h2>{c.vendorTitle}</h2>
+      <p>{c.vendorBody}</p>
+    </div>
+    <div class="vendor-actions">
+      <a class="btn btn-light" href={href(lang, 'vendors/apply')}>{c.vendorBtn}</a>
+      <a class="link-light" href={href(lang, 'vendors')}>{c.vendorMore}</a>
+    </div>
+  </div>
+</section>

@@ -1,8 +1,8 @@
-/* Vendor app (Vendor TS) first-open flow. Extends flow-base.js (splash, onboarding, language, sign-in, WhatsApp code). */
+/* Vendor app (Vendor Scrapwale) first-open flow. Extends flow-base.js (splash, onboarding, language, sign-in, WhatsApp code). */
 AFTER_AUTH='serve';
 const VS={
 en:{
- wt:'Welcome to Vendor TS', wb:'Sign in to get pickup requests from customers near your shop.',
+ wt:'Welcome to Vendor Scrapwale', wb:'Sign in to get pickup requests from customers near your shop.',
  p1:'Pickup requests near your shop', p2:'You set your own buying rates', p3:'No commission on any pickup',
  o1t:'Pickup requests near your shop', o1b:'Customers nearby ask for a pickup. Accept the ones that suit you.',
  vm1a:'New pickup request', vm1b:'Est. ₹420', vm1c:'1.2 km away · Paper, Iron', vm1d:'Offer ends in 0:45',
@@ -44,7 +44,7 @@ en:{
  offT:'Location is off', offB:'Search or drag the pin instead.', noT:'No places found', noB:'Try a nearby landmark or drag the pin.', ll:'Lat {a}, Long {b}'
 },
 hi:{
- wt:'Vendor TS में आपका स्वागत है', wb:'अपनी दुकान के पास के ग्राहकों से पिकअप रिक्वेस्ट पाने के लिए साइन इन करें।',
+ wt:'Vendor Scrapwale में आपका स्वागत है', wb:'अपनी दुकान के पास के ग्राहकों से पिकअप रिक्वेस्ट पाने के लिए साइन इन करें।',
  p1:'आपकी दुकान के पास पिकअप रिक्वेस्ट', p2:'खरीद के रेट आप खुद तय करें', p3:'किसी भी पिकअप पर कमीशन नहीं',
  o1t:'आपकी दुकान के पास पिकअप रिक्वेस्ट', o1b:'आस-पास के ग्राहक पिकअप माँगते हैं। जो आपको ठीक लगे, उसे स्वीकार करें।',
  vm1a:'नया पिकअप रिक्वेस्ट', vm1b:'अनुमानित ₹420', vm1c:'1.2 किमी दूर · कागज़, लोहा', vm1d:'ऑफ़र 0:45 में खत्म',
@@ -287,7 +287,7 @@ document.addEventListener('click',e=>{
 
 /* ================= revision 2 (vendor spec: onboarding, auth, wizard) ================= */
 Object.assign(S.en,{
- wt:'Welcome to Vendor TS', wb:'Enter your mobile number to sign in or create your account.',
+ wt:'Welcome to Vendor Scrapwale', wb:'Enter your mobile number to sign in or create your account.',
  o1t:'Get nearby pickup leads instantly', o1b:'Customers around your shop ask for pickups. Accept the ones that suit you.',
  o2t:'Set your own prices', o2b:'Choose what you pay for each scrap type. Customers see it before they book.',
  o3t:"Grow your shop's reach", o3b:'More customers near you find your shop and book pickups with you.', vm3a:'Customers within 5 km',
@@ -298,7 +298,7 @@ Object.assign(S.en,{
  sessionOn:'Signed in. Onboarding and sign-in are skipped. Home is the next flow.', obLabel:'Onboarding'
 });
 Object.assign(S.hi,{
- wt:'Vendor TS में आपका स्वागत है', wb:'साइन इन करने या अकाउंट बनाने के लिए अपना मोबाइल नंबर डालें।',
+ wt:'Vendor Scrapwale में आपका स्वागत है', wb:'साइन इन करने या अकाउंट बनाने के लिए अपना मोबाइल नंबर डालें।',
  o1t:'पास की पिकअप रिक्वेस्ट तुरंत पाएँ', o1b:'आपकी दुकान के आस-पास के ग्राहक पिकअप माँगते हैं। जो ठीक लगे, उसे स्वीकार करें।',
  o2t:'अपने रेट खुद तय करें', o2b:'हर कबाड़ के लिए आप जो दाम देते हैं, वह चुनें। बुक करने से पहले ग्राहक उसे देखते हैं।',
  o3t:'अपनी दुकान की पहुँच बढ़ाएँ', o3b:'आपके पास के और ग्राहक आपकी दुकान ढूँढते हैं और आपके साथ पिकअप बुक करते हैं।', vm3a:'5 किमी में ग्राहक',

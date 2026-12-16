@@ -15,3 +15,7 @@ Three-sided doorstep scrap marketplace (customer, vendor, admin). India, English
 
 ## Feature notes
 - Handover notes live in `docs/features/` (index: `docs/features/README.md`). Read only the note for the feature you're working on.
+
+## Admin backend (admin-crm talks to it)
+- `cd backend && npm run dev` / `npm test` (needs PostgreSQL; see `backend/README.md`). Seed demo data: `npm run seed`.
+- Zones are **pincode** price groups; matching rules live in `backend/src/matching.ts`.

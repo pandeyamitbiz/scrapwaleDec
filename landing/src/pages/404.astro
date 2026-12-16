@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro';
+import { copy } from '../i18n/copy';
+const c = copy.en.notFound;
+---
+<Base lang="en" slug="" title={c.title} description={c.body} noindex>
+  <section class="page-head"><div class="container narrow">
+    <h1>{c.title}</h1><p class="lead">{c.body}</p>
+    <div class="actions"><a class="btn btn-primary" href="/">{c.home}</a></div>
+  </div></section>
+</Base>

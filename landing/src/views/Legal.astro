@@ -1,0 +1,21 @@
+---
+import { copy, type Lang } from '../i18n/copy';
+import { env, fill } from '../i18n/routes';
+const { lang, kind } = Astro.props as { lang: Lang; kind: 'privacy' | 'terms' | 'del' };
+const c = copy[lang].legal;
+const page = c[kind];
+---
+<section class="page-head"><div class="container narrow"><h1>{page.h1}</h1></div></section>
+<section class="section"><div class="container narrow prose">
+  <p class="draft">{c.draft}</p>
+  {kind === 'del' ? (
+    <>
+      <h2>{c.del.stepsTitle}</h2>
+      <ol>{c.del.steps.map((s) => <li>{s}</li>)}</ol>
+      <p set:html={fill(c.del.noApp, { email: `<a href="mailto:${env.email}">${env.email}</a>` })} />
+      <p>{c.del.keep}</p>
+    </>
+  ) : (
+    (page as { sections: { h: string; p: string }[] }).sections.map((s) => <><h2>{s.h}</h2><p>{s.p}</p></>)
+  )}
+</div></section>

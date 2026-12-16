@@ -86,7 +86,7 @@ class VendorApp extends ConsumerWidget {
       ref.read(routerProvider).go('/login');
     });
     return MaterialApp.router(
-      title: 'Vendor TS',
+      title: 'Vendor',
       debugShowCheckedModeBanner: false,
       routerConfig: ref.watch(routerProvider),
       locale: Locale(lang),

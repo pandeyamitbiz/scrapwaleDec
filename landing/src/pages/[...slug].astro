@@ -1,0 +1,34 @@
+---
+import Base from '../layouts/Base.astro';
+import Home from '../views/Home.astro';
+import How from '../views/How.astro';
+import Vendors from '../views/Vendors.astro';
+import Apply from '../views/Apply.astro';
+import Faq from '../views/Faq.astro';
+import Contact from '../views/Contact.astro';
+import About from '../views/About.astro';
+import Legal from '../views/Legal.astro';
+import { langs, type Lang } from '../i18n/copy';
+import { slugs, meta, type Slug } from '../i18n/routes';
+
+export function getStaticPaths() {
+  return langs.flatMap((lang) => slugs.map((slug) => {
+    const path = [lang === 'hi' ? 'hi' : '', slug].filter(Boolean).join('/');
+    return { params: { slug: path || undefined }, props: { lang, slug } };
+  }));
+}
+const { lang, slug } = Astro.props as { lang: Lang; slug: Slug };
+const m = meta(lang, slug);
+---
+<Base lang={lang} slug={slug} title={m.title} description={m.description}>
+  {slug === '' && <Home lang={lang} />}
+  {slug === 'how-it-works' && <How lang={lang} />}
+  {slug === 'vendors' && <Vendors lang={lang} />}
+  {slug === 'vendors/apply' && <Apply lang={lang} />}
+  {slug === 'faq' && <Faq lang={lang} />}
+  {slug === 'contact' && <Contact lang={lang} />}
+  {slug === 'about' && <About lang={lang} />}
+  {slug === 'privacy' && <Legal lang={lang} kind="privacy" />}
+  {slug === 'terms' && <Legal lang={lang} kind="terms" />}
+  {slug === 'delete-account' && <Legal lang={lang} kind="del" />}
+</Base>

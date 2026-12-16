@@ -4,4 +4,7 @@ One file per feature: `docs/features/<feature-slug>.md` (10–20 lines). Written
 
 | Feature | Status | Note |
 |---|---|---|
-| Vendor app on real APIs | Built, not deployed; DB tests not run | [vendor-api.md](vendor-api.md) |
+| Vendor app on real APIs | Backend live; apps not rebuilt; DB tests not run | [vendor-api.md](vendor-api.md) |
+| Customer app assets | Done, splash tested on a phone | [customer-app-assets.md](customer-app-assets.md) |
+| Landing dark-theme contrast | Live | [landing-dark-contrast.md](landing-dark-contrast.md) |
+- [WhatsApp Cloud API](whatsapp-cloud-api.md): webhook and template sender; deployed, templates submitted
