@@ -495,15 +495,18 @@ class ApiBillingRepository implements BillingRepository {
   @override
   Future<List<PlanOption>> options() async => [
         for (final p in _list((await _api.get('meta'))['plans']))
-          PlanOption(p['id'] as String, _rupees(p['pricePaise']), name: p['name'] as String, yearly: '${p['period']}'.toLowerCase().startsWith('year')),
+          PlanOption(p['id'] as String, _rupees(p['pricePaise']), name: p['name'] as String, yearly: p['period'] == 'Annual'),
       ];
 
-  /// The server answers "not available yet" until online payment is connected.
+  /// Money is paid on the web page, never inside the app.
   @override
-  Future<bool> pay(String planId) async {
-    await _api.post('subscription/checkout', {'planId': planId});
-    return true;
-  }
+  Future<bool> pay(String planId) async => false;
+
+  @override
+  Future<Uri?> checkoutPage(String planId) async => Uri.parse((await _api.post('subscription/checkout', {'planId': planId}))['url'] as String);
+
+  @override
+  Future<bool> onlinePayments() async => (await _api.get('subscription'))['paymentsAvailable'] == true;
 
   @override
   Future<DateTime> redeem(String code) async {

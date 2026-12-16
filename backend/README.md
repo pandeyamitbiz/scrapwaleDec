@@ -38,7 +38,7 @@ Migrations also create the default roles and settings. No demo data is loaded.
 Not built yet (needs other pieces): the customer app calling `createOrder`, Razorpay (refunds only mark the payment refunded), push and WhatsApp sending.
 
 ## Vendor app API (src/vendor/)
-`/v1/vendor/*`, signed in with the app session from `appAuth.ts`. Migration `010_vendor_api.sql`. Uploaded documents and pickup photos are written to `UPLOAD_DIR` (default `./uploads`). Online payment is not connected yet.
+`/v1/vendor/*`, signed in with the app session from `appAuth.ts`. Migration `010_vendor_api.sql`. Uploaded documents and pickup photos are written to `UPLOAD_DIR` (default `./uploads`). Vendor plans are paid on a web page (`/v1/pay/:token`, `src/payments.ts`) with Razorpay. Set `RAZORPAY_{TEST,LIVE}_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}` and `RAZORPAY_MODE` (default `test`) with `deploy/server/70-razorpay-env.sh`; without keys checkout answers 503. Test-mode payments extend real plans and get no invoice number. CRM refunds only mark the row.
 
 ## Deploy
 See `../deploy/`: `Caddyfile` (landing on the main domain, CRM on `admin.`, API on `api.`) and `scrapwale-api.service`. Build the CRM with `VITE_API_URL=https://api.<domain> npm run build` and copy `dist/` to `/var/www/admin-crm`. Create the database roles from `docs/BACKEND_SPEC.md` §2.1 and give the API role only SELECT and INSERT on `audit_log`.

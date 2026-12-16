@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
@@ -49,9 +50,21 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
   bool _busy = false, _redeeming = false;
   Object? _failed;
   final _code = TextEditingController();
+  late final AppLifecycleListener _resume;
+
+  @override
+  void initState() {
+    super.initState();
+    // Back from the payment page in the browser: ask the server what the plan is now.
+    _resume = AppLifecycleListener(onResume: () {
+      ref.invalidate(accountProvider);
+      ref.invalidate(paymentsProvider);
+    });
+  }
 
   @override
   void dispose() {
+    _resume.dispose();
     _code.dispose();
     super.dispose();
   }
@@ -79,7 +92,13 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
       _failed = null;
     });
     try {
-      final ok = await ref.read(billingRepoProvider).pay(planId);
+      final billing = ref.read(billingRepoProvider);
+      final page = await billing.checkoutPage(planId);
+      if (page != null) {
+        if (!await launchUrl(page, mode: LaunchMode.externalApplication) && mounted) setState(() => _failed = false);
+        return;
+      }
+      final ok = await billing.pay(planId);
       if (!mounted) return;
       if (ok) {
         HapticFeedback.mediumImpact();
@@ -142,6 +161,7 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
     final acct = ref.watch(accountProvider);
     final pays = ref.watch(paymentsProvider);
     final server = ref.watch(catalogProvider).server;
+    final online = ref.watch(onlinePaymentsProvider).value ?? false;
     final options = ref.watch(planOptionsProvider).value ?? const <PlanOption>[];
     final chosen = options.where((p) => p.id == _plan).firstOrNull ?? options.firstOrNull;
 
@@ -224,7 +244,7 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
         if (_failed != null)
           MessageBanner(kind: MsgKind.error, title: ref.t('payFT'), body: _failed == false ? ref.t('payFB') : ref.errText(_failed!))
         else
-          MessageBanner(kind: MsgKind.info, body: server ? ref.ta('payNa') : ref.t('payInfo')),
+          MessageBanner(kind: MsgKind.info, body: !server ? ref.t('payInfo') : ref.ta(online ? 'payWeb' : 'payNa')),
         if (server) ...[
           const SizedBox(height: Sp.s4),
           LabeledField(label: ref.ta('couponL'), controller: _code, hint: ref.ta('couponPh'), capitalize: true),
@@ -234,7 +254,7 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
         _heading(context, ref.t('mpHist')),
         history(),
       ]),
-      footer: server || chosen == null ? null : PrimaryButton(label: ref.t('pay', {'a': rupees(chosen.amount).substring(1)}), loading: _busy, onPressed: () => _pay(chosen.id)),
+      footer: !online || chosen == null ? null : PrimaryButton(label: ref.t('pay', {'a': rupees(chosen.amount).substring(1)}), loading: _busy, onPressed: () => _pay(chosen.id)),
     );
   }
 }

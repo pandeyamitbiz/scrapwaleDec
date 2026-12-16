@@ -1,5 +1,6 @@
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
+import { dataUrl } from '../vendor/files.js';
 import { loadOrders, loadVendors, iso } from '../views.js';
 import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, refreshOrder } from '../matching.js';
 import type { CorrectedLine, DisputeOutcome, EligibleVendor } from '../../../admin-crm/src/data/types.js';
@@ -20,6 +21,18 @@ export const orders: Record<string, Handler> = {
     map: (rows) => loadOrders(ctx.db, rows.map((r) => r.id), false),
   }, p)),
   'orders.get': h('orders.view', (ctx, id) => getOrder(ctx.db, id)),
+  /** Photos vendors took of the scrap while weighing it. */
+  'orders.photos': h('orders.view', async (ctx, id: string) => (await ctx.db.query(
+    `select u.id, u.uploaded_at, v.shop from vendor_uploads u join order_assignments a on a.id = u.assignment_id join vendors v on v.id = a.vendor_id
+      where a.order_id = $1 and u.kind = 'pickup_photo' order by u.uploaded_at`, [id])).rows.map((r) => ({ id: r.id, vendor: r.shop, uploadedAt: new Date(r.uploaded_at).toISOString() }))),
+  'orders.openPhoto': h('orders.view', async (ctx, orderId: string, photoId: string) => {
+    // Only this order's pickup photos: the same table holds identity documents, which need vendors.kyc.
+    const r = (await ctx.db.query(
+      `select u.path, u.mime from vendor_uploads u join order_assignments a on a.id = u.assignment_id
+        where u.id = $1 and a.order_id = $2 and u.kind = 'pickup_photo'`, [photoId, orderId])).rows[0];
+    if (!r) throw notFound(photoId);
+    return { url: await dataUrl(r.path, r.mime), mime: r.mime };
+  }),
 
   /** Vendors who may take part or all of this order, nearest first. Admins see offline vendors too. */
   'orders.eligibleVendors': h('orders.dispatch', async (ctx, id: string): Promise<EligibleVendor[]> => {

@@ -7,24 +7,32 @@ export type KycStatus = 'Pending' | 'Approved' | 'Rejected';
 export type SubState = 'Trial' | 'Active' | 'Grace' | 'Expired' | 'Free';
 
 export interface OrderEvent { id: number; type: string; actor: string; at: string; note?: string }
-export interface OrderItem { category: string; subtype: string; estKg: number; actualKg?: number; ratePaise: number }
+export interface OrderItem { category: string; subtype: string; subtypeId?: string; estKg: number; actualKg?: number; ratePaise: number; assignmentId?: number }
+export type AssignmentStatus = 'Offered' | 'Accepted' | 'Declined' | 'Expired' | 'Cancelled';
+/** One vendor's share of an order. A split order has several; each carries its own items and status. */
+export interface OrderAssignment { id: number; vendorId: string; vendor: string; status: AssignmentStatus; source: 'Auto' | 'Admin'; rank: number; distanceKm?: number; offeredAt: string; expiresAt?: string; decidedAt?: string; itemIdx: number[] }
 export interface Order {
   id: string; customer: string; customerId: string; phone: string; segment: Segment;
   city: string; area: string; status: OrderStatus; vendorId?: string; vendor?: string;
   createdAt: string; slot: string; estimatePaise: number; totalPaise?: number;
   items: OrderItem[]; events: OrderEvent[]; disputeReason?: string;
   /** Pickup pin and the price zone it was given. Rates above are a snapshot of this zone's price at booking. */
-  lat: number; lng: number; zoneId?: string; zoneName?: string; zoneWhy: string;
+  lat: number; lng: number; pincode?: string; zoneId?: string; zoneName?: string; zoneWhy: string;
+  assignments: OrderAssignment[];
+  /** True when an admin has to act: no zone, no vendor found, or some items nobody has taken. */
+  needsAdmin: boolean;
   handledBy: 'Auto' | 'Admin'; priceQuotedAt: string; hubNote?: string;
   /** Set when an admin closes a disputed order. The lines above then hold the corrected weights and rates. */
   resolution?: DisputeResolution;
 }
+/** A photo the vendor took of the scrap while weighing it. */
+export interface PickupPhoto { id: string; vendor: string; uploadedAt: string }
 export type DisputeOutcome = 'Accept vendor weights' | 'Accept customer claim' | 'Set corrected weights';
 export interface DisputeResolution { outcome: DisputeOutcome; note: string; by: string; at: string; totalBeforePaise?: number; totalPaise: number }
 /** One corrected order line: actual kg and rate per kg (paise), in the same order as `Order.items`. */
 export interface CorrectedLine { actualKg: number; ratePaise: number }
-/** A vendor who may take an order, with straight-line distance from the pickup pin. */
-export type EligibleVendor = Vendor & { distanceKm: number };
+/** A vendor who may take an order, with straight-line distance from the pickup pin, and which order items they cover. */
+export type EligibleVendor = Vendor & { distanceKm: number; coversIdx: number[]; coversAll: boolean };
 /** A file the vendor uploaded for KYC. The file itself is private; the CRM asks for a short-lived link each time. */
 export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string; review?: DocReview }
 /** The reviewer's verdict on one KYC file. `ok: false` means the vendor must upload a new photo; `note` says why. */
@@ -47,7 +55,7 @@ export interface Vendor {
   id: string; shop: string; owner: string; phone: string; city: string; gstin?: string;
   kyc: KycStatus; kycReason?: string; suspended?: Suspension; online: boolean; sub: SubState; planName: string;
   planEnds?: string; rating: number; completed: number; cancelRate: number;
-  categories: string[]; segments: Segment[]; radiusKm: number; joinedAt: string;
+  categories: string[]; segments: Segment[]; servicePincodes: string[]; joinedAt: string;
   /** Hub (shop) location */ lat: number; lng: number;
 }
 /** When the oldest KYC file was uploaded. For a Pending vendor this is how long they have been waiting. */
@@ -59,12 +67,22 @@ export interface Customer {
 export interface Subtype { id: string; name: string; active?: boolean }
 export interface Category { id: string; name: string; subtypes: Subtype[]; active?: boolean }
 export interface City { id: string; name: string; active: boolean }
-/** A circle inside a city: centre plus radius. Prices are set per zone. Lower priority number wins an exact tie. */
-export interface Zone { id: string; city: string; name: string; lat: number; lng: number; radiusKm: number; priority: number; active: boolean }
+/** A price group inside a city. Every pincode belongs to exactly one zone; prices are set per zone. */
+export interface Zone { id: string; city: string; name: string; active: boolean; pincodeCount?: number }
+/** The unit of service area: a 6-digit Indian pincode with a centre point (used for distance). */
+export interface Pincode { pincode: string; city: string; area: string; lat: number; lng: number; zoneId: string; active: boolean }
 export interface ZoneResolution {
-  zone?: Zone; why: string; inside: { zone: Zone; km: number }[]; holdMin: number;
-  hubs: { vendor: Vendor; km: number }[];
+  pincode?: Pincode; zone?: Zone; why: string; holdMin: number;
+  /** Vendors who serve this pincode and could take an order now, nearest first. */
+  vendors: { vendor: Vendor; km: number }[];
 }
+export interface Coupon {
+  id: string; code: string; kind: 'vendor_subscription'; freeDays: number; maxUses: number; used: number;
+  validFrom: string; validTo?: string; active: boolean; note: string; createdBy: string; createdAt: string;
+}
+export interface CouponRedemption { id: number; couponCode: string; vendorId: string; vendor: string; at: string; by: string; endsBefore?: string; endsAfter: string }
+/** One row of a vendor's own price list, with what we pay-out price is in the vendor's first service pincode zone. */
+export interface VendorPriceRow { subtypeId: string; category: string; subtype: string; vendorPaise?: number; ourPaise?: number }
 export type TemplateChannel = 'Push' | 'WhatsApp' | 'SMS';
 export interface NotificationTemplate {
   id: string; event: string; audience: 'Customer' | 'Vendor'; channel: TemplateChannel;
@@ -113,7 +131,7 @@ export interface Page<T> { rows: T[]; total: number }
 export type Permission =
   | 'orders.view' | 'orders.dispatch' | 'orders.disputes' | 'ratings.moderate'
   | 'vendors.view' | 'vendors.kyc' | 'customers.view'
-  | 'catalog.edit' | 'pricing.edit' | 'templates.edit' | 'plans.edit' | 'payments.view' | 'payments.refund'
+  | 'catalog.edit' | 'pricing.edit' | 'templates.edit' | 'plans.edit' | 'coupons.manage' | 'payments.view' | 'payments.refund'
   | 'leads.view' | 'deletions.manage' | 'audit.view' | 'health.view' | 'settings.edit' | 'roles.edit';
 
 export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label: string }[] }[] = [
@@ -126,7 +144,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
   { group: 'Catalog', items: [
     { key: 'catalog.edit', label: 'Edit scrap catalog and cities' }, { key: 'pricing.edit', label: 'Edit prices' }] },
   { group: 'Money', items: [
-    { key: 'plans.edit', label: 'Edit fee plans' }, { key: 'payments.view', label: 'See payments' },
+    { key: 'plans.edit', label: 'Edit fee plans' }, { key: 'coupons.manage', label: 'Vendor coupons (free subscription time)' }, { key: 'payments.view', label: 'See payments' },
     { key: 'payments.refund', label: 'Refund payments' }] },
   { group: 'Inbox and system', items: [
     { key: 'leads.view', label: 'Website leads' }, { key: 'deletions.manage', label: 'Deletion requests' },

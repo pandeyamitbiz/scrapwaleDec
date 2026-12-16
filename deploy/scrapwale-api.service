@@ -6,6 +6,10 @@ After=network.target postgresql.service
 User=scrapwale
 WorkingDirectory=/opt/scrapwale/backend
 EnvironmentFile=/etc/scrapwale/api.env
+# Uploaded documents and pickup photos. ProtectSystem=strict leaves only this writable.
+StateDirectory=scrapwale
+StateDirectoryMode=0750
+Environment=UPLOAD_DIR=/var/lib/scrapwale/uploads
 ExecStart=/usr/bin/node --import tsx src/server.ts
 Restart=always
 NoNewPrivileges=true

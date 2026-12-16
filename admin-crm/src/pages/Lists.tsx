@@ -42,7 +42,7 @@ export function PaymentsPage() {
     { key: 'vendor', header: 'Vendor', render: (p) => p.vendor },
     { key: 'plan', header: 'Plan', render: (p) => p.plan },
     { key: 'amountPaise', header: 'Amount', sortable: true, className: 'right', render: (p) => <>{rupees(p.amountPaise)}<div className="muted small">GST {rupees(p.gstPaise)}</div></> },
-    { key: 'status', header: 'Status', render: (p) => <Badge tone={p.status === 'Captured' ? 'good' : p.status === 'Failed' ? 'bad' : 'mute'}>{p.status}</Badge> },
+    { key: 'status', header: 'Status', render: (p) => <><Badge tone={p.status === 'Captured' ? 'good' : p.status === 'Failed' ? 'bad' : 'mute'}>{p.status}</Badge>{p.method.includes('(test)') && <> <Badge tone="warn">Test</Badge></>}</> },
     { key: 'invoice', header: 'Invoice', render: (p) => p.invoice
       ? <button className="btn sm ghost mono" aria-label={`View invoice ${p.invoice}`} onClick={() => setInvoice(p.id)}>{p.invoice}</button> : <span className="muted">-</span> },
     { key: 'at', header: 'Date', sortable: true, render: (p) => <span className="muted small">{when(p.at)}</span> },

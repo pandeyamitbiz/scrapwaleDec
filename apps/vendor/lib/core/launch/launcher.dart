@@ -13,7 +13,7 @@ import '../widgets/widgets.dart';
 // TODO(backend): customer number comes from the order, support number from platform_settings.
 // Placeholders until then.
 const kCustomerPhone = '+91 90000 00001';
-const kVendorSupportWhatsapp = '+91 90000 00000';
+const kVendorSupportWhatsapp = '+91 96958 70960';
 
 String _digits(String s) => s.replaceAll(RegExp(r'[^0-9]'), '');
 

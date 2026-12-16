@@ -7,5 +7,6 @@ Status: built, not deployed. Backend DB tests written but not run (no Postgres o
 - Weighing uses our zone rate, never the vendor's list or a rate sent by the phone. Lapsed plans cannot go online or accept, but can finish.
 - Uploads go to `UPLOAD_DIR` (default `./uploads`); it must be writable on the VPS.
 - Deploy: run migration 010, check `UPLOAD_DIR` against the systemd sandbox, ask before deploying.
-- Not built: online payment (checkout returns payments_unavailable; coupons work), push (app polls while online), GPS/map sign-up (pincode picked from our list), CRM view of pickup photos, support replies.
+- Plan payments: Razorpay web checkout (`src/payments.ts`, `src/razorpay.ts`, migration 011), mode from `RAZORPAY_MODE` (default test). Keys go on the server with `deploy/server/70-razorpay-env.sh`. Test payments extend real plans.
+- Not built: push (app polls while online), GPS/map sign-up (pincode picked from our list), CRM view of pickup photos, support replies.
 - `+91 90000 00000` support number in `core/launch/launcher.dart` is a placeholder.

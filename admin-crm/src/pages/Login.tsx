@@ -10,13 +10,14 @@ export function Login() {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'password' | 'totp'>('password');
+  const [enroll, setEnroll] = useState<{ secret: string; otpauth: string } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (step === 'password') { await repo.login(email, password); setStep('totp'); }
+      if (step === 'password') { const r = await repo.login(email, password); setEnroll(r.enroll ?? null); setStep('totp'); }
       else { signIn(await repo.verifyTotp(email, code)); nav('/', { replace: true }); }
     } catch (x) { setErr((x as Error).message); }
     finally { setBusy(false); }
@@ -34,16 +35,14 @@ export function Login() {
               <input id="p" className="input" type="password" autoComplete="current-password" value={password} onChange={(x) => setPassword(x.target.value)} required /></div>
           </>
         ) : (
-          <div className="field"><label htmlFor="c">6-digit code from your authenticator app</label>
+          <div className="field">
+            {enroll && <div className="banner info small" style={{ marginBottom: 8 }}>First sign-in: add this account to an authenticator app (Google Authenticator, Authy), using this key, then type the 6-digit code it shows.
+              <div className="mono" style={{ wordBreak: 'break-all', marginTop: 6, userSelect: 'all' }}>{enroll.secret}</div></div>}
+            <label htmlFor="c">6-digit code from your authenticator app</label>
             <input id="c" className="input" inputMode="numeric" maxLength={6} autoComplete="one-time-code" value={code} onChange={(x) => setCode(x.target.value)} required autoFocus /></div>
         )}
         {err && <div className="banner err" role="alert">{err}</div>}
         <button className="btn primary" disabled={busy}>{busy ? 'Checking...' : step === 'password' ? 'Continue' : 'Sign in'}</button>
-        {import.meta.env.DEV && (
-          <div className="banner info small">
-            Dev mock mode only (not in the built app). Try admin@scrapwale.test, ops@, kyc@ or finance@scrapwale.test. Password admin123, code 123456.
-          </div>
-        )}
       </form>
     </div>
   );

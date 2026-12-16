@@ -4,6 +4,8 @@ import { setting } from '../matching.js';
 import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { MAX_FILE_BYTES, saveFile } from './files.js';
+import { startCheckout } from '../payments.js';
+import { activeKeys } from '../razorpay.js';
 
 export const DOC_KINDS = ['selfie', 'id_proof', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
 /** plans/whatsapp-auth-vendor-approval.md section 3. */
@@ -248,15 +250,13 @@ export function profileRoutes(app: FastifyInstance) {
     const pays = (await pool.query('select id, plan, amount_paise, gst_paise, status, invoice, at from payments where vendor_id = $1 order by at desc limit 50', [v.id])).rows;
     return {
       state: v.sub, planName: v.plan_name, endsAt: v.plan_ends ? new Date(v.plan_ends).toISOString() : null,
-      trialDays: await setting(pool, 'trial_days', 30), paymentsAvailable: false,
-      payments: pays.map((p) => ({ id: p.id, plan: p.plan, amountPaise: p.amount_paise + p.gst_paise, status: p.status, invoice: p.invoice, at: new Date(p.at).toISOString() })),
+      trialDays: await setting(pool, 'trial_days', 30), paymentsAvailable: !!activeKeys(), testMode: activeKeys()?.mode === 'test',
+      payments: pays.map((p) => ({ id: p.id, plan: p.plan, amountPaise: p.amount_paise, status: p.status, invoice: p.invoice, at: new Date(p.at).toISOString() })),
     };
   });
 
-  /** Online payment is not connected yet. Never pretend a payment went through. */
-  app.post('/v1/vendor/subscription/checkout', async () => {
-    throw new HttpError(503, 'Online payment is not available yet. Use a coupon code or contact support.', 'payments_unavailable');
-  });
+  /** Returns the web page to pay on. The plan only changes once Razorpay confirms the money. */
+  app.post('/v1/vendor/subscription/checkout', async (req) => startCheckout(await requireVendor(pool, req), text(body(req).planId, 40)));
 
   app.post('/v1/vendor/subscription/coupon', async (req) => tx(async (db) => {
     const v = await requireVendor(db, req);

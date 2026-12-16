@@ -95,6 +95,12 @@ abstract class BillingRepository {
   /// Backend later: `subscription-checkout`, then `payment-webhook` extends the plan and issues the invoice.
   Future<bool> pay(String planId);
 
+  /// The web page to pay on, or null when `pay` charges here (sample data).
+  Future<Uri?> checkoutPage(String planId);
+
+  /// False while the server has no payment keys.
+  Future<bool> onlinePayments();
+
   Future<List<PlanOption>> options();
 
   /// Free plan days from a coupon code. Returns the new end date.
@@ -124,6 +130,12 @@ class MockBillingRepository implements BillingRepository {
   Future<DateTime> redeem(String code) async => DateTime.now().add(const Duration(days: 30));
 
   @override
+  Future<Uri?> checkoutPage(String planId) async => null;
+
+  @override
+  Future<bool> onlinePayments() async => true;
+
+  @override
   Future<bool> pay(String planId) async {
     final ok = await _vendor.pay(planId);
     if (!ok) return false;
@@ -138,6 +150,7 @@ class MockBillingRepository implements BillingRepository {
 }
 
 final billingRepoProvider = Provider<BillingRepository>((ref) => ApiBillingRepository(ref));
+final onlinePaymentsProvider = FutureProvider.autoDispose<bool>((ref) => ref.watch(billingRepoProvider).onlinePayments());
 final planOptionsProvider = FutureProvider.autoDispose<List<PlanOption>>((ref) => ref.watch(billingRepoProvider).options());
 final paymentsProvider = FutureProvider.autoDispose<List<PaymentRecord>>((ref) => ref.watch(billingRepoProvider).history());
 

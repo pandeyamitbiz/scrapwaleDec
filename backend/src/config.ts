@@ -24,6 +24,14 @@ export const config = {
     reviewOtp: env.APP_REVIEW_OTP ?? '',
     dailyCap: Number(env.OTP_DAILY_CAP ?? 500),
   },
+  /** Where this API is reached from outside; the checkout page link is built on it. */
+  publicUrl: env.API_PUBLIC_URL ?? (env.NODE_ENV === 'production' ? 'https://api.scrapwale.tech' : `http://localhost:${env.PORT ?? 8787}`),
+  /** Vendor plan payments. Keys come only from the server env file; "test" unless set to "live". */
+  razorpay: {
+    mode: (env.RAZORPAY_MODE === 'live' ? 'live' : 'test') as 'test' | 'live',
+    test: { keyId: env.RAZORPAY_TEST_KEY_ID ?? '', keySecret: env.RAZORPAY_TEST_KEY_SECRET ?? '', webhookSecret: env.RAZORPAY_TEST_WEBHOOK_SECRET ?? '' },
+    live: { keyId: env.RAZORPAY_LIVE_KEY_ID ?? '', keySecret: env.RAZORPAY_LIVE_KEY_SECRET ?? '', webhookSecret: env.RAZORPAY_LIVE_WEBHOOK_SECRET ?? '' },
+  },
   /** Secrets come only from the server env file. With them unset the webhook rejects everything and sends fail. */
   whatsapp: {
     token: env.WHATSAPP_TOKEN ?? '',

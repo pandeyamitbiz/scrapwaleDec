@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { ChangePassword } from './components/ChangePassword';
 import { useAuth } from './auth';
 import { repo } from './data/repo';
 import type { Permission } from './data/types';
@@ -12,7 +13,8 @@ import { AuditPage, CustomersPage, DeletionsPage, LeadsPage, PaymentsPage } from
 import { FeePlansPage, PriceMatrixPage } from './pages/Pricing';
 import { SubscriptionsPage } from './pages/Subscriptions';
 import { CatalogPage, CitiesPage } from './pages/Catalog';
-import { ZonesPage } from './pages/Zones';
+import { PincodesPage } from './pages/Pincodes';
+import { CouponsPage } from './pages/Coupons';
 import { RolesPage } from './pages/Roles';
 import { StaffPage } from './pages/Staff';
 import { RatingsPage } from './pages/Ratings';
@@ -26,11 +28,12 @@ const NAV: NavItem[] = [
   { to: '/ratings', label: 'Ratings', perm: 'ratings.moderate', group: 'Operations', badge: 'reports' },
   { to: '/customers', label: 'Customers', perm: 'customers.view', group: 'Operations' },
   { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog' },
-  { to: '/zones', label: 'Zones', perm: 'pricing.edit', group: 'Catalog' },
+  { to: '/pincodes', label: 'Pincodes and zones', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Catalog' },
   { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
   { to: '/subscriptions', label: 'Vendor subscriptions', perm: 'plans.edit', group: 'Money' },
+  { to: '/coupons', label: 'Vendor coupons', perm: 'coupons.manage', group: 'Money' },
   { to: '/payments', label: 'Payments', perm: 'payments.view', group: 'Money' },
   { to: '/templates', label: 'Notification templates', perm: 'templates.edit', group: 'Inbox' },
   { to: '/leads', label: 'Website leads', perm: 'leads.view', group: 'Inbox' },
@@ -57,6 +60,7 @@ function Shell({ children }: { children: ReactNode }) {
   const { data } = useQuery({ queryKey: ['dashboard'], queryFn: () => repo.dashboard(), enabled: can('orders.view') || can('vendors.view') });
   const badge = (b?: NavItem['badge']) => (b === 'kyc' ? data?.kycPending : b === 'reports' ? data?.ratingReports : b === 'disputes' ? (data?.disputes ?? 0) + (data?.needsAdmin ?? 0) : 0);
   let last = '';
+  const [pw, setPw] = useState(false);
   return (
     <div className="shell">
       <aside className="side">
@@ -77,11 +81,13 @@ function Shell({ children }: { children: ReactNode }) {
       </aside>
       <div className="main">
         <header className="top">
-          <span className="muted small">admin.thescrapwale.com · mock data</span>
+          <span className="muted small">admin.thescrapwale.com</span>
           <span className="row small">{staff?.name} <span className="muted">({staff?.role})</span>
+            <button className="btn sm" onClick={() => setPw(true)}>Change my password</button>
             <button className="btn sm" onClick={() => void signOut()}>Sign out</button></span>
         </header>
         <main className="content">{children}</main>
+        {pw && <ChangePassword onClose={() => setPw(false)} />}
       </div>
     </div>
   );
@@ -109,7 +115,8 @@ export function App() {
               <Route path="templates" element={<Guard perm="templates.edit"><TemplatesPage /></Guard>} />
               <Route path="staff" element={<Guard perm="roles.edit"><StaffPage /></Guard>} />
               <Route path="roles" element={<Guard perm="roles.edit"><RolesPage /></Guard>} />
-              <Route path="zones" element={<Guard perm="pricing.edit"><ZonesPage /></Guard>} />
+              <Route path="pincodes" element={<Guard perm="pricing.edit"><PincodesPage /></Guard>} />
+              <Route path="coupons" element={<Guard perm="coupons.manage"><CouponsPage /></Guard>} />
               <Route path="prices" element={<Guard perm="pricing.edit"><PriceMatrixPage /></Guard>} />
               <Route path="plans" element={<Guard perm="plans.edit"><FeePlansPage /></Guard>} />
               <Route path="subscriptions" element={<Guard perm="plans.edit"><SubscriptionsPage /></Guard>} />
