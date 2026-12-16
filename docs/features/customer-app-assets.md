@@ -8,4 +8,4 @@ Status: splash, notification icon and Play Store art done (2026-12-16).
 - Screenshots were captured from a web build at 360x640, scale 3. They show mock data; retake once the backend is live.
 - Notification icon `@drawable/ic_stat_scrapwale` and `@color/notification_color` are not referenced yet. Add them to the manifest when FCM is added, and keep them from resource shrinking.
 - No in-app illustrations: screens must match the prototype.
-- Verified: debug APK builds. Splash not yet seen on a device.
+- Verified: debug APK builds. Splash seen on a TECNO BG6 (Android 13, dark mode).
