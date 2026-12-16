@@ -27,6 +27,11 @@ describe('whatsapp webhook', () => {
     expect((await post('sha256=' + createHmac('sha256', 'x').update(payload).digest('hex'))).statusCode).toBe(401);
     expect((await post()).statusCode).toBe(401);
   });
+  it('leaves the admin CSRF check and JSON parsing in place', async () => {
+    const call = (headers: Record<string, string>) => app.inject({ method: 'POST', url: '/v1/admin/rpc/nope', payload: '{"args":[]}', headers: { 'content-type': 'application/json', ...headers } });
+    expect((await call({})).statusCode).toBe(403);
+    expect((await call({ 'x-requested-with': 'scrapwale-admin' })).statusCode).toBe(404);
+  });
   it('rejects everything when the secrets are not set', async () => {
     Object.assign(config.whatsapp, { appSecret: '', verifyToken: '' });
     expect((await verify('')).statusCode).toBe(403);

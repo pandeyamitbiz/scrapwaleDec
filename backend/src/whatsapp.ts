@@ -72,7 +72,7 @@ async function sendTemplate(phone: string, name: string, lang: Lang, components:
   const res = await fetch(`https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: waPhone(phone), type: 'template', template: { name, language: { code: languages[lang] }, components } }),
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: waPhone(phone), type: 'template', template: { name, language: { code: languages[lang] }, ...(components.length ? { components } : {}) } }),
     signal: AbortSignal.timeout(10_000),
   });
   const data: any = await res.json().catch(() => ({}));
@@ -93,4 +93,4 @@ export type UtilityTemplate = 'vendor_docs_received' | 'vendor_approved' | 'vend
 
 /** params fill {{1}}, {{2}}, ... in the approved template body, in order. */
 export const sendUtility = (phone: string, name: UtilityTemplate, params: string[], lang: Lang = 'en') =>
-  sendTemplate(phone, name, lang, [{ type: 'body', parameters: params.map(text) }]);
+  sendTemplate(phone, name, lang, params.length ? [{ type: 'body', parameters: params.map(text) }] : []);
