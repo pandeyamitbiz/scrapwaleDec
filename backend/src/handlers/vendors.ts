@@ -1,0 +1,146 @@
+import { audit, bad, notFound } from '../db.js';
+import { h, paged, need, type Handler } from '../rpc.js';
+import { loadVendors, ratingFromRow } from '../views.js';
+import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
+
+const getVendor = async (db: any, id: string): Promise<Vendor> => { const [v] = await loadVendors(db, 'v.id = $1', [id]); if (!v) throw notFound(id); return v; };
+
+const placeholderDoc = (v: Vendor, d: { kind: string; fileName: string; sizeKb: number }, viewer: string) => {
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const wm = Array.from({ length: 6 }, (_, i) => `<text x="${-40 + i * 150}" y="${120 + i * 70}" transform="rotate(-24 300 300)" font-size="20" fill="#000" opacity=".08">${esc(viewer)} ${esc(v.id)}</text>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440" viewBox="0 0 640 440" font-family="Arial,sans-serif"><rect width="640" height="440" fill="#f4f1ea"/><rect x="24" y="24" width="592" height="392" rx="10" fill="#fff" stroke="#c9c4b8"/><text x="48" y="70" font-size="22" font-weight="700" fill="#222">${esc(d.kind)}</text><text x="48" y="100" font-size="14" fill="#555">${esc(v.owner)}  ·  ${esc(v.shop)}</text><text x="48" y="372" font-size="13" fill="#b42318" font-weight="700">SAMPLE ONLY. File storage is not connected yet.</text><text x="48" y="394" font-size="12" fill="#777">${esc(d.fileName)}  ·  ${d.sizeKb} KB</text>${wm}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+};
+
+export const vendors: Record<string, Handler> = {
+  /** Filters: kyc, sub, city, status (Suspended / Not suspended). Default order: Pending first, longest waiting first, then newest. */
+  'vendors.list': h('vendors.view', (ctx, p) => {
+    const where: string[] = [];
+    if (p.filters?.status === 'Suspended') where.push('v.suspended_at is not null');
+    else if (p.filters?.status === 'Not suspended') where.push('v.suspended_at is null');
+    return paged(ctx, {
+      select: 'v.id', from: 'vendors v', where,
+      search: ['v.id', 'v.shop', 'v.owner', 'v.phone'],
+      filters: { kyc: 'v.kyc', sub: 'v.sub', city: 'v.city', planName: 'v.plan_name' },
+      sorts: { shop: 'v.shop', rating: 'v.rating', completed: 'v.completed', joinedAt: 'v.joined_at', city: 'v.city', kyc: 'v.kyc', sub: 'v.sub', id: 'v.id' },
+      defaultSort: `(v.kyc = 'Pending') desc, case when v.kyc = 'Pending' then (select min(uploaded_at) from vendor_kyc_docs d where d.vendor_id = v.id) end asc nulls last, v.joined_at desc, v.id`,
+      map: async (rows) => { const vs = await loadVendors(ctx.db, 'v.id = any($1)', [rows.map((r) => r.id)]); return rows.map((r) => vs.find((v) => v.id === r.id)!); },
+    }, p);
+  }),
+  'vendors.get': h('vendors.view', (ctx, id) => getVendor(ctx.db, id)),
+  'vendors.decideKyc': h('vendors.kyc', async (ctx, id: string, decision: 'Approved' | 'Rejected', reason: string) => {
+    const v = await getVendor(ctx.db, id);
+    need(decision === 'Approved' || decision === 'Rejected', 'Pick Approved or Rejected.');
+    if (decision === 'Rejected') need(reason?.trim(), 'Give a reason so the vendor knows what to fix.');
+    if (decision === 'Approved') {
+      need(v.kycDocs.length > 0, 'This vendor has not uploaded any files yet.');
+      const open = v.kycDocs.filter((d) => d.review?.ok !== true).map((d) => d.kind);
+      need(!open.length, `Mark every file OK first. Still open: ${open.join(', ')}.`);
+    }
+    need(v.kyc !== decision, `This vendor is already ${decision.toLowerCase()}.`);
+    await ctx.db.query('update vendors set kyc = $2, kyc_reason = $3, online = case when $2 = \'Rejected\' then false else online end where id = $1',
+      [id, decision, decision === 'Rejected' ? reason.trim() : null]);
+    await audit(ctx.db, ctx.actor, v.kyc === 'Approved' ? 'KYC withdrawn' : `KYC ${decision.toLowerCase()}`, id);
+  }),
+  'vendors.reviewDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string, ok: boolean | null, note?: string) => {
+    const v = await getVendor(ctx.db, vendorId);
+    const d = v.kycDocs.find((x) => x.id === docId);
+    need(d, 'That file is not on this vendor.');
+    if (ok === false) need(note?.trim(), 'Say what is wrong with this file so the vendor can fix it.');
+    await ctx.db.query('update vendor_kyc_docs set review_ok = $2, review_note = $3, review_by = $4, review_at = $5 where id = $1',
+      [docId, ok, ok === false ? note!.trim() : null, ok === null ? null : ctx.actor, ok === null ? null : new Date()]);
+    await audit(ctx.db, ctx.actor, ok === null ? 'KYC file review cleared' : ok ? 'KYC file marked OK' : 'KYC file needs new photo', `${vendorId} ${d!.kind}`);
+  }),
+  'vendors.setSuspended': h('vendors.kyc', async (ctx, id: string, suspended: boolean, reason?: string) => {
+    const v = await getVendor(ctx.db, id);
+    if (suspended) {
+      need(v.kyc === 'Approved', 'Only an approved vendor can be suspended.');
+      need(!v.suspended, 'This vendor is already suspended.');
+      need(reason?.trim(), 'Give a reason for the suspension.');
+      await ctx.db.query('update vendors set suspended_reason = $2, suspended_by = $3, suspended_at = now(), online = false where id = $1', [id, reason!.trim(), ctx.actor]);
+    } else {
+      need(v.suspended, 'This vendor is not suspended.');
+      await ctx.db.query('update vendors set suspended_reason = null, suspended_by = null, suspended_at = null where id = $1', [id]);
+    }
+    await audit(ctx.db, ctx.actor, suspended ? 'Vendor suspended' : 'Vendor reinstated', id);
+  }),
+  /** Which pincodes this vendor serves. Matching only offers a vendor orders from these pincodes. */
+  'vendors.setServicePincodes': h('vendors.kyc', async (ctx, id: string, pincodes: string[]) => {
+    const v = await getVendor(ctx.db, id);
+    const list = [...new Set((pincodes ?? []).map((p) => String(p).trim()).filter(Boolean))];
+    const known = (await ctx.db.query('select pincode from pincodes where pincode = any($1)', [list])).rows.map((r) => r.pincode);
+    const unknown = list.filter((p) => !known.includes(p));
+    need(!unknown.length, `Not a known pincode: ${unknown.slice(0, 5).join(', ')}. Add it under Pincodes first.`);
+    await ctx.db.query('delete from vendor_service_pincodes where vendor_id = $1', [id]);
+    for (const p of list) await ctx.db.query('insert into vendor_service_pincodes (vendor_id, pincode) values ($1,$2)', [id, p]);
+    const added = list.filter((p) => !v.servicePincodes.includes(p)).length, removed = v.servicePincodes.filter((p) => !list.includes(p)).length;
+    await audit(ctx.db, ctx.actor, 'Vendor service pincodes changed', `${id}: ${added} added, ${removed} removed, ${list.length} now`);
+  }),
+  'vendors.setCategories': h('vendors.kyc', async (ctx, id: string, categoryNames: string[]) => {
+    await getVendor(ctx.db, id);
+    const cats = (await ctx.db.query('select id, name from categories where name = any($1)', [categoryNames ?? []])).rows;
+    need(cats.length === new Set(categoryNames).size, 'Pick categories from the catalog.');
+    await ctx.db.query('delete from vendor_categories where vendor_id = $1', [id]);
+    for (const c of cats) await ctx.db.query('insert into vendor_categories (vendor_id, category_id) values ($1,$2)', [id, c.id]);
+    await audit(ctx.db, ctx.actor, 'Vendor categories changed', `${id}: ${cats.map((c) => c.name).join(', ') || 'none'}`);
+  }),
+  /** The vendor's own list next to our pay-out price (their first service pincode's zone, Household). */
+  'vendors.priceList': h('vendors.view', async (ctx, id: string): Promise<VendorPriceRow[]> => {
+    await getVendor(ctx.db, id);
+    const { rows } = await ctx.db.query(
+      `select s.id, c.name as category, s.name as subtype, pl.paise as vendor_paise,
+              (select pr.paise from prices pr join pincodes p on p.zone_id = pr.zone_id
+                where pr.subtype_id = s.id and pr.segment = 'Household' and p.pincode in (select pincode from vendor_service_pincodes where vendor_id = $1)
+                order by p.pincode limit 1) as our_paise
+         from subtypes s join categories c on c.id = s.category_id
+         left join vendor_price_list pl on pl.vendor_id = $1 and pl.subtype_id = s.id
+        order by c.sort, s.sort`, [id]);
+    return rows.map((r) => ({ subtypeId: r.id, category: r.category, subtype: r.subtype, vendorPaise: r.vendor_paise ?? undefined, ourPaise: r.our_paise ?? undefined }));
+  }),
+  'vendors.openDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string) => {
+    const v = await getVendor(ctx.db, vendorId);
+    const d = v.kycDocs.find((x) => x.id === docId);
+    need(d, 'That file is not on this vendor.');
+    await audit(ctx.db, ctx.actor, 'KYC file viewed', `${v.id} ${d!.kind}`); // written before the link is returned
+    return { url: placeholderDoc(v, d!, ctx.actor), mime: 'image/svg+xml', expiresAt: new Date(Date.now() + 5 * 60000).toISOString() };
+  }),
+};
+
+export const ratings: Record<string, Handler> = {
+  'ratings.counts': h('ratings.moderate', async (ctx) => {
+    const { rows } = await ctx.db.query('select stars, status, direction, (report_by is not null and status = \'Visible\') as reported from ratings');
+    const by = { report: {} as Record<string, number>, stars: {} as Record<string, number>, status: {} as Record<string, number>, direction: {} as Record<string, number> };
+    const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+    for (const r of rows) { if (r.reported) bump(by.report, 'Waiting for a decision'); bump(by.stars, String(r.stars)); bump(by.status, r.status); bump(by.direction, r.direction); }
+    return { all: rows.length, by };
+  }),
+  'ratings.list': h('ratings.moderate', (ctx, p) => paged(ctx, {
+    select: '*', from: 'ratings', where: p.filters?.report === 'Waiting for a decision' ? [`report_by is not null and status = 'Visible'`] : [],
+    search: ['order_id', 'from_name', 'about_name', 'comment'], filters: { status: 'status', direction: 'direction', stars: 'stars' },
+    sorts: { at: 'at', stars: 'stars' }, defaultSort: 'at desc, id', map: (rows) => rows.map(ratingFromRow),
+  }, p)),
+  'ratings.moderate': h('ratings.moderate', async (ctx, id: string, action: 'keep' | 'hide-comment' | 'remove' | 'restore', note: string) => {
+    const r = (await ctx.db.query('select * from ratings where id = $1 for update', [id])).rows[0];
+    if (!r) throw notFound(id);
+    note = (note ?? '').trim();
+    need(['keep', 'hide-comment', 'remove', 'restore'].includes(action), 'Unknown action.');
+    if (action === 'hide-comment' || action === 'remove') need(note, 'Write a reason. It is kept in the audit log.');
+    if (action === 'keep') await ctx.db.query('update ratings set report_by = null, report_reason = null where id = $1', [id]);
+    else if (action === 'restore') await ctx.db.query(`update ratings set status = 'Visible', report_by = null, report_reason = null, mod_by = null, mod_at = null, mod_note = null where id = $1`, [id]);
+    else await ctx.db.query('update ratings set status = $2, mod_by = $3, mod_at = now(), mod_note = $4 where id = $1', [id, action === 'hide-comment' ? 'Comment hidden' : 'Removed', ctx.actor, note]);
+    // The shown rating is the average of customer stars that are not Removed. Comment hidden keeps the stars.
+    await ctx.db.query(
+      `update vendors v set rating = coalesce((select round(avg(stars)::numeric, 1) from ratings where vendor_id = v.id and direction = 'Customer to vendor' and status <> 'Removed'), v.rating) where v.id = $1`, [r.vendor_id]);
+    const label = { keep: 'Rating report dismissed', 'hide-comment': 'Rating comment hidden', remove: 'Rating removed', restore: 'Rating restored' }[action];
+    await audit(ctx.db, ctx.actor, label, `${id} on ${r.order_id}${note ? `: ${note}` : ''}`);
+  }),
+};
+
+export const customers: Record<string, Handler> = {
+  'customers.list': h('customers.view', (ctx, p) => paged(ctx, {
+    select: '*', from: 'customers', search: ['id', 'name', 'phone'], filters: { segment: 'segment', city: 'city', kyc: 'kyc', status: 'status' },
+    sorts: { name: 'name', orders: 'orders', joinedAt: 'joined_at', city: 'city' }, defaultSort: 'joined_at desc, id',
+    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status })),
+  }, p)),
+};
+void bad;

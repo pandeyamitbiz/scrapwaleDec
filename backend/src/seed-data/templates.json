@@ -1,0 +1,198 @@
+[
+ {
+  "id": "order-searching",
+  "event": "Pickup requested",
+  "audience": "Customer",
+  "channel": "Push",
+  "variables": [
+   "order_id"
+  ],
+  "titleEn": "Finding a vendor",
+  "bodyEn": "We are finding a vendor near you for order {order_id}.",
+  "titleHi": "वेंडर ढूँढ रहे हैं",
+  "bodyHi": "ऑर्डर {order_id} के लिए आपके पास वेंडर ढूँढ रहे हैं।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "order-assigned",
+  "event": "Vendor accepted",
+  "audience": "Customer",
+  "channel": "Push",
+  "variables": [
+   "order_id",
+   "vendor_shop"
+  ],
+  "titleEn": "Vendor is on the way",
+  "bodyEn": "{vendor_shop} accepted order {order_id}.",
+  "titleHi": "वेंडर मिल गया",
+  "bodyHi": "{vendor_shop} ने ऑर्डर {order_id} स्वीकार कर लिया है।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "order-arrived",
+  "event": "Vendor arrived",
+  "audience": "Customer",
+  "channel": "Push",
+  "variables": [
+   "vendor_shop"
+  ],
+  "titleEn": "Vendor has arrived",
+  "bodyEn": "{vendor_shop} is at your door.",
+  "titleHi": "वेंडर पहुँच गया",
+  "bodyHi": "{vendor_shop} आपके दरवाज़े पर है।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "order-completed",
+  "event": "Pickup completed",
+  "audience": "Customer",
+  "channel": "Push",
+  "variables": [
+   "order_id",
+   "total"
+  ],
+  "titleEn": "Pickup done",
+  "bodyEn": "Order {order_id} is complete. The vendor pays you {total}.",
+  "titleHi": "पिकअप पूरा",
+  "bodyHi": "ऑर्डर {order_id} पूरा हुआ। वेंडर आपको {total} देगा।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "order-no-vendor",
+  "event": "No vendor found",
+  "audience": "Customer",
+  "channel": "Push",
+  "variables": [
+   "order_id"
+  ],
+  "titleEn": "No vendor yet",
+  "bodyEn": "We could not find a vendor for order {order_id}. Please try again.",
+  "titleHi": "अभी वेंडर नहीं मिला",
+  "bodyHi": "ऑर्डर {order_id} के लिए वेंडर नहीं मिला। कृपया फिर कोशिश करें।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "offer-new",
+  "event": "New pickup offer",
+  "audience": "Vendor",
+  "channel": "Push",
+  "variables": [
+   "area",
+   "distance_km",
+   "est_total"
+  ],
+  "titleEn": "{est_total} pickup, {distance_km} km",
+  "bodyEn": "New pickup in {area}. Accept within 45 seconds.",
+  "titleHi": "नया पिकअप",
+  "bodyHi": "{area} में नया पिकअप। 45 सेकंड में स्वीकार करें।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "kyc-approved",
+  "event": "KYC approved",
+  "audience": "Vendor",
+  "channel": "Push",
+  "variables": [
+   "shop"
+  ],
+  "titleEn": "You are approved",
+  "bodyEn": "{shop} is approved. Go online to get orders.",
+  "titleHi": "आप स्वीकृत हैं",
+  "bodyHi": "{shop} स्वीकृत हो गया है। ऑर्डर पाने के लिए ऑनलाइन जाएँ।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "kyc-rejected",
+  "event": "KYC rejected",
+  "audience": "Vendor",
+  "channel": "Push",
+  "variables": [
+   "reason"
+  ],
+  "titleEn": "Please fix your details",
+  "bodyEn": "Your KYC needs a change: {reason}",
+  "titleHi": "जानकारी सुधारें",
+  "bodyHi": "आपके KYC में बदलाव चाहिए: {reason}",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "plan-reminder",
+  "event": "Fee plan reminder",
+  "audience": "Vendor",
+  "channel": "WhatsApp",
+  "variables": [
+   "days_left",
+   "plan",
+   "amount"
+  ],
+  "titleEn": "Plan ends soon",
+  "bodyEn": "Your {plan} plan ends in {days_left} days. Renew for {amount} to keep getting orders.",
+  "titleHi": "प्लान जल्द खत्म होगा",
+  "bodyHi": "आपका {plan} प्लान {days_left} दिन में खत्म होगा। ऑर्डर पाते रहने के लिए {amount} में रिन्यू करें।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "plan-expired",
+  "event": "Fee plan expired",
+  "audience": "Vendor",
+  "channel": "WhatsApp",
+  "variables": [
+   "plan"
+  ],
+  "titleEn": "Plan has ended",
+  "bodyEn": "Your {plan} plan has ended. You are offline until you renew.",
+  "titleHi": "प्लान खत्म हो गया",
+  "bodyHi": "आपका {plan} प्लान खत्म हो गया है। रिन्यू करने तक आप ऑफलाइन रहेंगे।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "otp-login",
+  "event": "Login code",
+  "audience": "Customer",
+  "channel": "WhatsApp",
+  "variables": [
+   "code"
+  ],
+  "titleEn": "Your Scrapwale code",
+  "bodyEn": "{code} is your Scrapwale code. Do not share it.",
+  "titleHi": "आपका Scrapwale कोड",
+  "bodyHi": "{code} आपका Scrapwale कोड है। इसे किसी को न बताएँ।",
+  "active": true,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ },
+ {
+  "id": "delete-done",
+  "event": "Account deleted",
+  "audience": "Customer",
+  "channel": "SMS",
+  "variables": [],
+  "titleEn": "Account deleted",
+  "bodyEn": "Your Scrapwale account and personal details have been removed.",
+  "titleHi": "अकाउंट हटाया गया",
+  "bodyHi": "आपका Scrapwale अकाउंट और निजी जानकारी हटा दी गई है।",
+  "active": false,
+  "updatedAt": "2026-11-06T05:00:00.000Z",
+  "updatedBy": "seed"
+ }
+]

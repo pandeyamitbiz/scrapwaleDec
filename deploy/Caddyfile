@@ -1,0 +1,40 @@
+# Three separate deployables, three hostnames. Caddy gets the HTTPS certificates by itself.
+www.thescrapwale.com {
+	redir https://thescrapwale.com{uri} permanent
+}
+
+# Landing site: the output of  cd landing && npm run build  (dist/)
+thescrapwale.com {
+	root * /var/www/landing
+	encode gzip
+	file_server
+	handle_errors {
+		rewrite * /404.html
+		file_server
+	}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Strict-Transport-Security "max-age=31536000"
+	}
+	@assets path /_astro/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+}
+
+admin.thescrapwale.com {
+	root * /var/www/admin-crm        # the output of: cd admin-crm && VITE_API_URL=https://api.thescrapwale.com npm run build  (dist/)
+	encode gzip
+	try_files {path} /index.html
+	file_server
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "default-src 'self'; connect-src 'self' https://api.thescrapwale.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+	}
+}
+
+api.thescrapwale.com {
+	reverse_proxy 127.0.0.1:8787
+}
