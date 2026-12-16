@@ -16,6 +16,9 @@ const auth = (phone = PHONE, kind: 'vendor' | 'customer' = 'vendor') => ({ autho
 const user = (phone: string) => pool.query('insert into users (id, phone) values ($1,$2) on conflict do nothing', [`U-${phone}`, phone]);
 const get = (url: string, phone = PHONE) => app.inject({ method: 'GET', url: `/v1/vendor/${url}`, headers: auth(phone) });
 const post = (url: string, payload: object = {}, phone = PHONE) => app.inject({ method: 'POST', url: `/v1/vendor/${url}`, headers: auth(phone), payload });
+/** The phone at the customer's pin (28.5, 77.0), or `m` metres north of it. */
+const here = (m = 0, o: object = {}) => ({ location: { lat: 28.5 + m / 111_320, lng: 77.0, accuracyM: 12, at: new Date().toISOString(), ...o } });
+const shot = (id: string | number, m = 0) => { const l = here(m).location; return `pickup_photo?assignmentId=${id}&lat=${l.lat}&lng=${l.lng}&acc=${l.accuracyM}&at=${encodeURIComponent(l.at)}`; };
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 const upload = (url: string, data = JPG, phone = PHONE) => app.inject({ method: 'POST', url: `/v1/vendor/files/${url}`, headers: { ...auth(phone), 'content-type': 'image/jpeg' }, payload: data });
 
@@ -108,13 +111,22 @@ describe('a pickup', () => {
     expect((await status()).status).toBe('Assigned');
     await post(`pickups/${offer.id}/start`);
     expect((await status()).status).toBe('Enroute');
-    await post(`pickups/${offer.id}/arrive`);
+    expect((await post(`pickups/${offer.id}/arrive`)).json().code).toBe('location_needed');
+    expect((await post(`pickups/${offer.id}/arrive`, here(2000))).json().code).toBe('too_far');
+    expect((await post(`pickups/${offer.id}/arrive`, here(0, { mocked: true }))).json().code).toBe('mock_location');
+    expect((await post(`pickups/${offer.id}/arrive`, here(0, { accuracyM: 900 }))).json().code).toBe('location_weak');
+    expect((await post(`pickups/${offer.id}/arrive`, here(80))).json().stage).toBe('arrived');
+    expect((await pool.query('select arrive_dist_m from vendor_trips where assignment_id = $1', [offer.id])).rows[0].arrive_dist_m).toBeGreaterThan(70);
     const lines = [{ idx: 0, subtypeId: 'iron', kg: 6, ratePaise: 1 }];
     expect((await post(`pickups/${offer.id}/verify`, { lines })).statusCode).toBe(400); // no photos yet
-    await upload(`pickup_photo?assignmentId=${offer.id}`); await upload(`pickup_photo?assignmentId=${offer.id}`);
+    expect((await upload(shot(offer.id, 2000))).statusCode).toBe(422); // taken away from the address
+    expect((await upload(`pickup_photo?assignmentId=${offer.id}`)).statusCode).toBe(422); // no location
+    await upload(shot(offer.id)); await upload(shot(offer.id, 20));
+    expect((await pool.query('select count(*)::int as n from vendor_uploads where assignment_id = $1 and lat is not null and captured_at is not null', [offer.id])).rows[0].n).toBe(2);
     const v = await post(`pickups/${offer.id}/verify`, { lines });
     expect(v.json().totalPaise).toBe(6000); // the rate the app sent is ignored
-    const paid = await post(`pickups/${offer.id}/paid`);
+    expect((await post(`pickups/${offer.id}/paid`, here(5000))).json().code).toBe('too_far'); // cannot complete from elsewhere
+    const paid = await post(`pickups/${offer.id}/paid`, here(30));
     expect(paid.json().stage).toBe('done');
     expect(await status()).toEqual({ status: 'Completed', total_paise: 6000 });
     expect((await get('me')).json().today).toEqual({ pickups: 1, paidPaise: 6000 });

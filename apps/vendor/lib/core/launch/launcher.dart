@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../i18n/strings.dart';
+import '../i18n/strings_geo.dart';
 import '../widgets/widgets.dart';
 
 /// Opens the real phone dialer, WhatsApp, mail app and share sheet.
@@ -74,4 +75,18 @@ Future<void> shareText(BuildContext context, WidgetRef ref, String text, {String
   } catch (_) {
     if (context.mounted) await _fallback(context, ref, text, 'lcNoShare');
   }
+}
+
+/// Opens Google Maps with directions from where the phone is now to the customer. With coordinates it uses the exact pin;
+/// without, it searches for the address text. Falls back to any maps app, then copies the address.
+Future<void> openDirections(BuildContext context, WidgetRef ref, {double? lat, double? lng, String address = ''}) async {
+  final hasPin = lat != null && lng != null && !(lat == 0 && lng == 0);
+  final dest = hasPin ? '$lat,$lng' : address;
+  if (dest.isEmpty) return;
+  // No origin: Google Maps starts from the current location.
+  final web = Uri.https('www.google.com', '/maps/dir/', {'api': '1', 'destination': dest, 'travelmode': 'driving'});
+  if (await _open(web)) return;
+  if (hasPin && await _open(Uri.parse('geo:$lat,$lng?q=$lat,$lng'))) return;
+  await Clipboard.setData(ClipboardData(text: address.isEmpty ? dest : address));
+  if (context.mounted) showToast(context, geoStr(ref.read(langProvider), 'navFail'));
 }

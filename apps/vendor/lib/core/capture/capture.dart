@@ -6,7 +6,11 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../data/geo_service.dart';
+import '../../data/location_proof.dart';
 import '../i18n/strings.dart';
+import '../i18n/strings_geo.dart';
+import 'stamp.dart';
 import '../theme/app_theme.dart';
 import '../widgets/widgets.dart';
 
@@ -76,4 +80,60 @@ class CaptureThumb extends StatelessWidget {
       child: img,
     );
   }
+}
+
+/// A photo with proof of where and when it was taken.
+class ProofPhoto {
+  const ProofPhoto(this.path, this.fix);
+  final String path;
+  final LocationFix fix;
+}
+
+/// Camera only (no gallery, so the picture cannot be an old one). The GPS reading is taken as the camera closes, and
+/// the time and position are printed on the picture. Returns null when cancelled or when there is no usable location.
+Future<ProofPhoto?> captureProofPhoto(BuildContext context, WidgetRef ref, {required String label, ImagePicker? picker}) async {
+  final lang = ref.read(langProvider);
+  final src = ref.read(locationSourceProvider);
+  final started = src.fix(); // warms up the GPS while the camera is open
+  XFile? shot;
+  try {
+    shot = await (picker ?? ImagePicker()).pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 85);
+  } on PlatformException catch (e) {
+    if (context.mounted) showToast(context, e.code.contains('denied') ? geoStr(lang, 'shotCam') : ref.t('capFail'));
+    return null;
+  } catch (_) {
+    if (context.mounted) showToast(context, ref.t('capFail'));
+    return null;
+  }
+  if (shot == null) return null;
+  var (res, fix) = await started;
+  // The reading may be older than the picture; take a new one if so.
+  if (fix == null || DateTime.now().difference(fix.at) > const Duration(seconds: 90)) (res, fix) = await src.fix();
+  if (!context.mounted) return null;
+  final why = fixProblem(lang, res, fix);
+  if (why != null || fix == null) {
+    showToast(context, why ?? geoStr(lang, 'locFail'));
+    return null;
+  }
+  final path = await stampFile(shot.path, [stampTime(fix.at), '${fix.lat.toStringAsFixed(5)}, ${fix.lng.toStringAsFixed(5)}  (+/-${fix.accuracyM.round()} m)', label]);
+  return ProofPhoto(path, fix);
+}
+
+/// A plain-language reason a location reading cannot be used, or null when it is fine.
+String? fixProblem(String lang, GpsResult res, LocationFix? fix) {
+  switch (res) {
+    case GpsResult.serviceOff:
+      return geoStr(lang, 'locOff');
+    case GpsResult.denied:
+    case GpsResult.deniedForever:
+      return geoStr(lang, 'locDenied');
+    case GpsResult.failed:
+      return geoStr(lang, 'locFail');
+    case GpsResult.ok:
+      break;
+  }
+  if (fix == null) return geoStr(lang, 'locFail');
+  if (fix.mocked) return geoStr(lang, 'locMock');
+  if (fix.accuracyM > kMaxAccuracyM) return geoStr(lang, 'locWeak', {'a': fix.accuracyM.round()});
+  return null;
 }
