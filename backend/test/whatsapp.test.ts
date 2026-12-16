@@ -45,7 +45,7 @@ describe('whatsapp send', () => {
     vi.stubGlobal('fetch', fetch);
     expect(await sendOtp('+91 98765 43210', '123456', 'hi')).toBe('wamid.1');
     const otp = JSON.parse(fetch.mock.calls[0][1].body);
-    expect([otp.to, otp.template.name, otp.template.language.code, otp.template.components.length]).toEqual(['919876543210', 'login_otp', 'hi', 2]);
+    expect([otp.to, otp.template.name, otp.template.language.code, otp.template.components.length]).toEqual(['919876543210', 'authentication', 'hi', 2]);
     await sendUtility('9876543210', 'vendor_action_needed', ['Ravi', 'ID photo is blurred']);
     expect(JSON.parse(fetch.mock.calls[1][1].body).template.components[0].parameters).toHaveLength(2);
   });

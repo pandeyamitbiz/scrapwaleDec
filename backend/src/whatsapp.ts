@@ -84,7 +84,7 @@ const text = (t: string) => ({ type: 'text', text: t });
 
 /** Authentication template: Meta wants the code twice, in the body and in the copy-code button. */
 export const sendOtp = (phone: string, code: string, lang: Lang = 'en') =>
-  sendTemplate(phone, 'login_otp', lang, [
+  sendTemplate(phone, config.whatsapp.otpTemplate, lang, [
     { type: 'body', parameters: [text(code)] },
     { type: 'button', sub_type: 'url', index: '0', parameters: [text(code)] },
   ]);

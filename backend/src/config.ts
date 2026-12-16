@@ -21,8 +21,9 @@ export const config = {
     phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID ?? '1077504362107565',
     wabaId: env.WHATSAPP_WABA_ID ?? '2104179473491757',
     apiVersion: env.WHATSAPP_API_VERSION ?? 'v27.0',
+    otpTemplate: env.WHATSAPP_OTP_TEMPLATE ?? 'authentication',
     /** Must match the language each template was approved in. */
-    languages: { en: env.WHATSAPP_LANG_EN ?? 'en', hi: env.WHATSAPP_LANG_HI ?? 'hi' },
+    languages: { en: env.WHATSAPP_LANG_EN ?? 'en_US', hi: env.WHATSAPP_LANG_HI ?? 'hi' },
   },
 };
 if (config.production && config.sessionSecret === 'dev-only-secret-change-me') throw new Error('Set SESSION_SECRET in production.');
