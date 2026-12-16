@@ -12,6 +12,8 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
 
+export 'map_screen.dart';
+
 String serveLabel(WidgetRef ref, Serve? s) => switch (s) {
       Serve.household => ref.t('hh'),
       Serve.industry => ref.t('ind'),
@@ -206,6 +208,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         if (server)
           _Section(title: ref.t('loc'), children: [
             const SizedBox(height: Sp.s2),
+            OptionTile(selected: false, icon: Icons.place_outlined, title: ref.t('locBtn'), onTap: _openMap),
+            const SizedBox(height: Sp.s4),
             LabeledField(label: ref.ta('addrL'), controller: _addr, hint: ref.ta('addrPh'), error: _err('loc')),
             const SizedBox(height: Sp.s4),
             Text(ref.ta('pinL'), style: context.tt.labelMedium),
@@ -271,7 +275,20 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   Future<void> _openMap() async {
     _sync();
     await context.push('/map');
-    if (mounted) setState(() => _e.remove('loc'));
+    if (!mounted) return;
+    final d = ref.read(draftProvider);
+    _addr.text = d.addr;
+    final catalog = ref.read(catalogProvider);
+    var unserved = false;
+    if (catalog.server && d.pincode.isNotEmpty) {
+      final next = d.withMapPincode({for (final p in catalog.pincodes) p.pincode});
+      unserved = next.pincode.isEmpty;
+      ref.read(draftProvider.notifier).update((_) => next);
+    }
+    setState(() {
+      _e.remove('loc');
+      unserved ? _e['pin'] = 'pinE' : _e.remove('pin');
+    });
   }
 }
 
@@ -301,197 +318,6 @@ class _Section extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------- Map picker
-
-/// Prototype map: a draggable pin on a plain grid with a fake reverse geocode.
-/// Production swaps this for google_maps_flutter + Places + Geocoding (needs an API key),
-/// behind the same `PickedPlace` result so callers don't change.
-class PickedPlace {
-  const PickedPlace(this.addr, this.lat, this.lng);
-  final String addr;
-  final double lat, lng;
-}
-
-class MapScreen extends ConsumerStatefulWidget {
-  const MapScreen({super.key});
-  @override
-  ConsumerState<MapScreen> createState() => _MapScreenState();
-}
-
-class _MapScreenState extends ConsumerState<MapScreen> {
-  Offset _pin = const Offset(.5, .5); // fraction of the map box
-  bool _locating = false, _off = false;
-  final _q = TextEditingController();
-  List<(String, double, double)> _hits = [];
-
-  static const _places = [
-    ('Lajpat Nagar Market, New Delhi', .2, .4),
-    ('Sector 18 Market, Noida', .5, .55),
-    ('Cyber Hub, Gurugram', .8, .45),
-    ('Karol Bagh, New Delhi', .15, .7),
-  ];
-
-  @override
-  void dispose() {
-    _q.dispose();
-    super.dispose();
-  }
-
-  String get _addr => _pin.dx < .34
-      ? 'Lajpat Nagar, New Delhi, Delhi 110024'
-      : _pin.dx < .67
-          ? 'Sector 18, Noida, Uttar Pradesh 201301'
-          : 'Sector 29, Gurugram, Haryana 122001';
-  double get _lat => 28.6139 + (.5 - _pin.dy) * .12;
-  double get _lng => 77.2090 + (_pin.dx - .5) * .3;
-
-  void _move(Offset local, Size size) => setState(() => _pin = Offset((local.dx / size.width).clamp(.02, .98), (local.dy / size.height).clamp(.12, .98)));
-
-  Future<void> _gps() async {
-    setState(() {
-      _locating = true;
-      _off = false;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 1400));
-    if (mounted) {
-      setState(() {
-        _locating = false;
-        _pin = const Offset(.5, .55);
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    final noRes = _q.text.trim().isNotEmpty && _hits.isEmpty;
-    return Scaffold(
-      backgroundColor: c.bg,
-      body: SafeArea(
-        child: Column(children: [
-          SizedBox(
-            height: Sp.s12 + Sp.s2,
-            child: Row(children: [
-              BackBtn(onTap: () => context.pop()),
-              Text(ref.t('map'), style: context.tt.labelLarge),
-            ]),
-          ),
-          Expanded(
-            child: LayoutBuilder(builder: (context, box) {
-              final size = Size(box.maxWidth, box.maxHeight);
-              return GestureDetector(
-                onPanDown: (e) => _move(e.localPosition, size),
-                onPanUpdate: (e) => _move(e.localPosition, size),
-                child: Stack(children: [
-                  Positioned.fill(child: CustomPaint(painter: _GridPainter(c.sunken, c.border, c.primarySubtle, c.infoSubtle))),
-                  Positioned(
-                    left: _pin.dx * size.width - 24,
-                    top: _pin.dy * size.height - 48,
-                    child: IgnorePointer(child: Icon(Icons.place, size: 48, color: c.primary)),
-                  ),
-                  Positioned(
-                    left: Sp.s4,
-                    right: Sp.s4,
-                    top: Sp.s3,
-                    child: Column(children: [
-                      TextField(
-                        controller: _q,
-                        decoration: InputDecoration(hintText: ref.t('srch'), prefixIcon: const Icon(Icons.search)),
-                        onChanged: (v) => setState(() {
-                          final s = v.trim().toLowerCase();
-                          _hits = s.isEmpty ? [] : _places.where((p) => p.$1.toLowerCase().contains(s)).toList();
-                        }),
-                      ),
-                      if (_q.text.trim().isNotEmpty)
-                        Container(
-                          margin: const EdgeInsets.only(top: Sp.s2),
-                          decoration: BoxDecoration(color: c.surface, borderRadius: Rd.mdR, border: Border.all(color: c.border)),
-                          child: Column(children: [
-                            if (_hits.isEmpty)
-                              Padding(padding: const EdgeInsets.all(Sp.s4), child: Text(ref.t('noT'), style: context.tt.bodyMedium))
-                            else
-                              for (final p in _hits)
-                                ListTile(
-                                  leading: const Icon(Icons.place_outlined, size: 16),
-                                  title: Text(p.$1, style: context.tt.bodyMedium),
-                                  onTap: () => setState(() {
-                                    _pin = Offset(p.$2, p.$3);
-                                    _q.text = p.$1;
-                                    _hits = [];
-                                    FocusScope.of(context).unfocus();
-                                  }),
-                                ),
-                          ]),
-                        ),
-                    ]),
-                  ),
-                  Positioned(left: Sp.s4, bottom: Sp.s4, child: ChoiceChipX(label: ref.t('cur'), selected: true, onTap: _gps)),
-                  if (_locating)
-                    Positioned.fill(
-                      child: Container(
-                        color: c.scrim,
-                        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          const CircularProgressIndicator(color: Colors.white),
-                          const SizedBox(height: Sp.s3),
-                          Text(ref.t('finding'), style: context.tt.labelMedium!.copyWith(color: Colors.white)),
-                        ]),
-                      ),
-                    ),
-                ]),
-              );
-            }),
-          ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s3, Sp.s4, Sp.s4),
-            decoration: BoxDecoration(color: c.surface, boxShadow: const [BoxShadow(color: Color(0x1F0F3D46), blurRadius: 16, offset: Offset(0, -4))]),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (_off) ...[MessageBanner(kind: MsgKind.warning, title: ref.t('offT'), body: ref.t('offB')), const SizedBox(height: Sp.s3)],
-              if (noRes) ...[MessageBanner(kind: MsgKind.info, title: ref.t('noT'), body: ref.t('noB')), const SizedBox(height: Sp.s3)],
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const IconTile(Icons.place_outlined, size: 16),
-                const SizedBox(width: Sp.s3),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(_addr, style: context.tt.bodyMedium),
-                  Text(ref.t('ll', {'a': _lat.toStringAsFixed(4), 'b': _lng.toStringAsFixed(4)}), style: context.tt.bodySmall),
-                ])),
-              ]),
-              Padding(padding: const EdgeInsets.symmetric(vertical: Sp.s2), child: Text(ref.t('hint'), style: context.tt.bodySmall)),
-              PrimaryButton(
-                label: ref.t('conf'),
-                onPressed: () {
-                  final place = PickedPlace(_addr, _lat, _lng);
-                  ref.read(draftProvider.notifier).update((s) => s.copyWith(addr: place.addr, lat: place.lat, lng: place.lng));
-                  context.pop();
-                },
-              ),
-            ]),
-          ),
-        ]),
-      ),
-    );
-  }
-}
-
-class _GridPainter extends CustomPainter {
-  _GridPainter(this.bg, this.line, this.park, this.water);
-  final Color bg, line, park, water;
-  @override
-  void paint(Canvas canvas, Size s) {
-    canvas.drawRect(Offset.zero & s, Paint()..color = bg);
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(s.width * .1, s.height * .48, s.width * .34, s.height * .22), const Radius.circular(Rd.md)), Paint()..color = park);
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(s.width * .78, s.height * .2, s.width * .3, s.height * .6), const Radius.circular(Rd.lg)), Paint()..color = water);
-    final p = Paint()..color = line;
-    for (double x = 0; x < s.width; x += 48) {
-      canvas.drawLine(Offset(x, 0), Offset(x, s.height), p);
-    }
-    for (double y = 0; y < s.height; y += 48) {
-      canvas.drawLine(Offset(0, y), Offset(s.width, y), p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_GridPainter o) => o.bg != bg;
-}
 
 // ---------------------------------------------------------------- Step 2: categories
 

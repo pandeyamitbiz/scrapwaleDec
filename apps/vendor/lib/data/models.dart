@@ -30,12 +30,12 @@ class ShopDraft {
     this.biz = '',
     this.gst = '',
     this.addr = '',
+    this.pincode = '',
     this.shopPhoto = '',
     this.lat = 0,
     this.lng = 0,
     this.cats = const {},
     this.fixes = const {},
-    this.pincode = '',
     this.servicePins = const {},
     this.vendorType = 'Individual',
     this.upi = '',
@@ -54,7 +54,7 @@ class ShopDraft {
   /// Fields the reviewer flagged (loc, shop, gst, cats). Cleared once edited.
   final Set<String> fixes;
 
-  /// Shop pincode, pincodes served, Individual or Business, and UPI ID for support.
+  /// Shop pincode (from the map or a chip; drives matching), Individual or Business, and UPI ID for support.
   final String pincode, vendorType, upi;
   final Set<String> servicePins;
 
@@ -64,8 +64,13 @@ class ShopDraft {
   /// Kinds the server already has.
   final Set<String> sentDocs;
 
+  /// The server refuses pincodes it does not serve, so one from the map that is not in
+  /// [served] is dropped and the vendor picks a chip. A served one is also serviced.
+  ShopDraft withMapPincode(Set<String> served) =>
+      served.contains(pincode) ? copyWith(servicePins: {...servicePins, pincode}) : copyWith(pincode: '');
+
   bool get needsBiz => serve != null && serve != Serve.household;
-  bool get hasLocation => addr.isNotEmpty;
+  bool get hasLocation => addr.isNotEmpty && RegExp(r'^\d{6}$').hasMatch(pincode);
 
   ShopDraft copyWith({
     Serve? serve,
@@ -75,12 +80,12 @@ class ShopDraft {
     String? biz,
     String? gst,
     String? addr,
+    String? pincode,
     String? shopPhoto,
     double? lat,
     double? lng,
     Set<String>? cats,
     Set<String>? fixes,
-    String? pincode,
     Set<String>? servicePins,
     String? vendorType,
     String? upi,
@@ -95,12 +100,12 @@ class ShopDraft {
         biz: biz ?? this.biz,
         gst: gst ?? this.gst,
         addr: addr ?? this.addr,
+        pincode: pincode ?? this.pincode,
         shopPhoto: shopPhoto ?? this.shopPhoto,
         lat: lat ?? this.lat,
         lng: lng ?? this.lng,
         cats: cats ?? this.cats,
         fixes: fixes ?? this.fixes,
-        pincode: pincode ?? this.pincode,
         servicePins: servicePins ?? this.servicePins,
         vendorType: vendorType ?? this.vendorType,
         upi: upi ?? this.upi,
