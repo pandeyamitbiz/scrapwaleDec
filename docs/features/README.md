@@ -4,3 +4,4 @@ One file per feature: `docs/features/<feature-slug>.md` (10–20 lines). Written
 
 | Feature | Status | Note |
 |---|---|---|
+| Customer app assets | Done, splash not device-tested | [customer-app-assets.md](customer-app-assets.md) |
