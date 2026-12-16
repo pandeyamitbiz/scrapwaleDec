@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/geo_service.dart';
 import '../../data/repositories.dart';
 
@@ -19,7 +20,7 @@ class PickedPlace {
   final double lat, lng;
 }
 
-final geoServiceProvider = Provider<GeoService>((ref) => GeoService());
+final geoServiceProvider = Provider<GeoService>((ref) => GeoService(backend: (path) => ref.read(apiSessionProvider).call('GET', path)));
 
 /// Real map picker: OpenStreetMap tiles (flutter_map), the pin stays at the centre and the
 /// map moves under it. Address and pincode come from Nominatim reverse geocoding, and the
@@ -39,10 +40,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   Timer? _revDebounce, _searchDebounce;
   late LatLng _center;
   String _addr = '';
-  bool _locating = false, _resolving = false, _gpsOff = false, _net = false;
+  bool _locating = false, _resolving = false, _gpsOff = false, _net = false, _searchFailed = false;
   List<GeoPlace> _hits = [];
   bool _searched = false;
-  int _revSeq = 0;
+  int _revSeq = 0, _searchSeq = 0;
 
   @override
   void initState() {
@@ -97,30 +98,39 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   void _onSearch(String v) {
     _searchDebounce?.cancel();
     final s = v.trim();
+    final seq = ++_searchSeq;
     if (s.length < 3) {
       setState(() {
         _hits = [];
         _searched = false;
+        _searchFailed = false;
       });
       return;
     }
     _searchDebounce = Timer(const Duration(milliseconds: 800), () async {
       try {
         final r = await ref.read(geoServiceProvider).search(s);
-        if (!mounted) return;
+        if (!mounted || seq != _searchSeq) return;
         setState(() {
           _hits = r;
           _searched = true;
-          _net = false;
+          _searchFailed = false;
         });
       } catch (_) {
-        if (mounted) setState(() => _net = true);
+        if (!mounted || seq != _searchSeq) return;
+        setState(() {
+          _hits = [];
+          _searched = false;
+          _searchFailed = true;
+        });
       }
     });
   }
 
   void _pick(GeoPlace g) {
     FocusScope.of(context).unfocus();
+    _searchDebounce?.cancel();
+    _searchSeq++;
     _map.move(g.point, 17);
     setState(() {
       _center = g.point;
@@ -249,6 +259,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             decoration: BoxDecoration(color: c.surface, boxShadow: const [BoxShadow(color: Color(0x1F0F3D46), blurRadius: 16, offset: Offset(0, -4))]),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (_gpsOff) ...[MessageBanner(kind: MsgKind.warning, title: ref.t('offT'), body: ref.t('offB')), const SizedBox(height: Sp.s3)],
+              if (_searchFailed) ...[MessageBanner(kind: MsgKind.warning, title: ref.t('srchFailT'), body: ref.t('srchFailB')), const SizedBox(height: Sp.s3)],
               if (_net) ...[MessageBanner(kind: MsgKind.warning, title: ref.t('netT'), body: ref.t('netB')), const SizedBox(height: Sp.s3)],
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const IconTile(Icons.place_outlined, size: 16),

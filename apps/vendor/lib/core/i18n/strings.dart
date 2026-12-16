@@ -149,6 +149,8 @@ const _en = <String, String>{
   'pinPh': '6-digit pincode',
   'netT': 'Could not load the map or address',
   'netB': 'Check your internet, then search or drag the pin again.',
+  'srchFailT': 'Address search is not working',
+  'srchFailB': 'Check your internet and try again, or drag the map to set the pin.',
   // status
   'pdT': 'Your details are under review',
   'pdB': 'We check every shop before pickups start. This usually takes 1 business day.',
@@ -680,6 +682,8 @@ const _hi = <String, String>{
   'pinPh': '6 अंकों का पिनकोड',
   'netT': 'नक्शा या पता लोड नहीं हो सका',
   'netB': 'इंटरनेट जाँचें, फिर दोबारा खोजें या पिन खींचें।',
+  'srchFailT': 'पता खोज काम नहीं कर रही',
+  'srchFailB': 'इंटरनेट जाँचकर दोबारा कोशिश करें, या पिन लगाने के लिए नक्शा खींचें।',
   'pdT': 'आपकी जानकारी रिव्यू में है',
   'pdB': 'पिकअप शुरू होने से पहले हम हर दुकान जाँचते हैं। आमतौर पर 1 कार्य दिवस लगता है।',
   'n1': 'हम आपके दस्तावेज़ जाँचते हैं',

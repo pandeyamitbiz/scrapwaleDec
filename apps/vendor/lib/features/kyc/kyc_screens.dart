@@ -208,6 +208,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         if (server)
           _Section(title: ref.t('loc'), children: [
             const SizedBox(height: Sp.s2),
+            OptionTile(selected: false, icon: Icons.place_outlined, title: ref.t('locBtn'), onTap: _openMap),
+            const SizedBox(height: Sp.s4),
             LabeledField(label: ref.ta('addrL'), controller: _addr, hint: ref.ta('addrPh'), error: _err('loc')),
             const SizedBox(height: Sp.s4),
             Text(ref.ta('pinL'), style: context.tt.labelMedium),
@@ -273,7 +275,14 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   Future<void> _openMap() async {
     _sync();
     await context.push('/map');
-    if (mounted) setState(() => _e.remove('loc'));
+    if (!mounted) return;
+    final d = ref.read(draftProvider);
+    _addr.text = d.addr;
+    // As with the chips: a served shop pincode is served unless unticked.
+    if (ref.read(catalogProvider).pincodes.any((p) => p.pincode == d.pincode)) {
+      ref.read(draftProvider.notifier).update((s) => s.copyWith(servicePins: {...s.servicePins, d.pincode}));
+    }
+    setState(() => _e.remove('loc'));
   }
 }
 
