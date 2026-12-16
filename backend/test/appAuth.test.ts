@@ -82,7 +82,7 @@ describe('otp login', () => {
   it('limits requests per number and per caller', async () => {
     expect((await ask()).statusCode).toBe(200);
     expect((await ask()).statusCode).toBe(429); // too soon to resend
-    for (let i = 0; i < 9; i++) expect((await ask({ phone: `980000000${i}`, deviceId: `x${i}` })).statusCode).toBe(200);
+    for (let i = 0; i < 29; i++) expect((await ask({ phone: `98000001${String(i).padStart(2, '0')}`, deviceId: `x${i}` })).statusCode).toBe(200);
     expect((await ask({ phone: '9800000009', deviceId: 'x9' })).statusCode).toBe(429); // same IP
     const other = await post('/v1/auth/otp/request', { phone: '9800000009', app: 'customer', consent: true }, { 'x-forwarded-for': '203.0.113.9' });
     expect(other.statusCode).toBe(200);

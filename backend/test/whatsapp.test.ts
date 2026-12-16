@@ -3,14 +3,17 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { config } from '../src/config.js';
+import { pool } from '../src/db.js';
+import { migrate } from '../src/migrate.js';
 import { sendOtp, sendUtility, waPhone, WEBHOOK_PATH } from '../src/whatsapp.js';
 
 let app: FastifyInstance;
 beforeAll(async () => {
+  await migrate(); // the webhook stores statuses
   Object.assign(config.whatsapp, { token: 't', appSecret: 's', verifyToken: 'v' });
   app = await buildApp();
 });
-afterAll(async () => { vi.unstubAllGlobals(); await app.close(); });
+afterAll(async () => { vi.unstubAllGlobals(); await app.close(); await pool.end(); });
 
 const verify = (token: string) => app.inject({ url: `${WEBHOOK_PATH}?hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=42` });
 const payload = '{"entry":[{"changes":[{"value":{"statuses":[{"id":"w","status":"failed","errors":[{"code":131026}]}]}}]}]}';

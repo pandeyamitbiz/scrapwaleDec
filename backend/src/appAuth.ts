@@ -72,6 +72,7 @@ async function requestCode(req: FastifyRequest) {
          count(*) filter (where phone = $1 and created_at > now() - interval '10 minutes')::int as phone10,
          count(*) filter (where phone = $1)::int as phone_day,
          count(*) filter (where ip = $2 and created_at > now() - interval '10 minutes')::int as ip10,
+         count(*) filter (where ip = $2)::int as ip_day,
          count(*) filter (where device_id = $3 and created_at > now() - interval '10 minutes')::int as device10,
          count(*)::int as total
        from otp_challenges where created_at > now() - interval '1 day'`, [phone, req.ip, device])).rows[0];
@@ -79,7 +80,7 @@ async function requestCode(req: FastifyRequest) {
       req.log.error({ whatsapp: 'otp_daily_cap', cap: dailyCap });
       throw new HttpError(429, 'Sign-in codes are paused for now. Please try again later.', 'rate_limited');
     }
-    if (n.just >= 1 || n.phone10 >= 3 || n.phone_day >= 10 || n.ip10 >= 10 || n.device10 >= 5) {
+    if (n.just >= 1 || n.phone10 >= 3 || n.phone_day >= 10 || n.ip10 >= 30 || n.ip_day >= 100 || n.device10 >= 5) {
       throw new HttpError(429, 'Too many tries. Please wait a few minutes and try again.', 'rate_limited');
     }
     // Only the newest code works.
