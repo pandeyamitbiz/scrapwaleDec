@@ -1,9 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vendor_ts/data/repositories.dart';
 import 'package:vendor_ts/app/app.dart';
 import 'package:vendor_ts/data/models.dart';
+import 'mocks.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -17,7 +17,7 @@ void main() {
   });
 
   testWidgets('first launch goes splash -> onboarding', (tester) async {
-    await tester.pumpWidget(ProviderScope(overrides: [authRepoProvider.overrideWithValue(MockAuthRepository())], child: const VendorApp()));
+    await tester.pumpWidget(ProviderScope(overrides: mockRepos, child: const VendorApp()));
     await tester.pump(const Duration(milliseconds: 2500));
     await tester.pumpAndSettle();
     expect(find.text('Get nearby pickup leads instantly'), findsOneWidget);

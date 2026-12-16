@@ -35,7 +35,10 @@ Migrations also create the default roles and settings. No demo data is loaded.
 5. Items nobody covers stay with an admin (`needs_admin`).
 6. An offer lasts `offer_timeout_s` (45). Decline or timeout re-plans and never offers the same vendor again. The expiry check runs every 15 s inside the API process.
 
-Not built yet (needs other pieces): vendor and customer apps calling `respondOffer` / `createOrder`, real KYC file storage (the CRM shows a labelled sample until then), Razorpay (refunds only mark the payment refunded), push and WhatsApp sending.
+Not built yet (needs other pieces): the customer app calling `createOrder`, Razorpay (refunds only mark the payment refunded), push and WhatsApp sending.
+
+## Vendor app API (src/vendor/)
+`/v1/vendor/*`, signed in with the app session from `appAuth.ts`. Migration `010_vendor_api.sql`. Uploaded documents and pickup photos are written to `UPLOAD_DIR` (default `./uploads`). Online payment is not connected yet.
 
 ## Deploy
 See `../deploy/`: `Caddyfile` (landing on the main domain, CRM on `admin.`, API on `api.`) and `scrapwale-api.service`. Build the CRM with `VITE_API_URL=https://api.<domain> npm run build` and copy `dist/` to `/var/www/admin-crm`. Create the database roles from `docs/BACKEND_SPEC.md` §2.1 and give the API role only SELECT and INSERT on `audit_log`.

@@ -6,11 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
-import '../../data/repositories.dart';
+import '../../data/account_data.dart' show fmtDate;
 import '../../data/vendor_data.dart';
 import '../account/account_screen.dart';
 import '../orders/orders_screen.dart';
@@ -19,21 +20,36 @@ import '../rates/rates_screen.dart';
 enum HomePhase { loading, error, idle, offer, expired, active }
 
 class HomeState {
-  const HomeState({this.phase = HomePhase.loading, this.online = false, this.sub = SubStatus.active, this.left = offerSeconds, this.shop = '', this.owner = ''});
+  const HomeState({this.phase = HomePhase.loading, this.online = false, this.sub = SubStatus.active, this.left = offerSeconds, this.shop = '', this.owner = '', this.offer, this.active, this.planEnds, this.today, this.problem, this.busy = false});
   final HomePhase phase;
-  final bool online;
+  final bool online, busy;
   final SubStatus sub;
   final int left;
   final String shop, owner;
+  final Offer? offer;
+  final Pickup? active;
+  final DateTime? planEnds;
+  final ({int? pickups, num? paid, double? rating})? today;
 
-  HomeState copyWith({HomePhase? phase, bool? online, SubStatus? sub, int? left, String? shop, String? owner}) =>
-      HomeState(phase: phase ?? this.phase, online: online ?? this.online, sub: sub ?? this.sub, left: left ?? this.left, shop: shop ?? this.shop, owner: owner ?? this.owner);
+  /// Set while the server cannot be reached.
+  final Object? problem;
+
+  HomeState copyWith({HomePhase? phase, bool? online, SubStatus? sub, int? left, String? shop, String? owner, Offer? offer, bool? busy, Object? Function()? problem}) => HomeState(
+        phase: phase ?? this.phase,
+        online: online ?? this.online,
+        sub: sub ?? this.sub,
+        left: left ?? this.left,
+        shop: shop ?? this.shop,
+        owner: owner ?? this.owner,
+        offer: offer ?? this.offer,
+        active: active,
+        planEnds: planEnds,
+        today: today,
+        busy: busy ?? this.busy,
+        problem: problem == null ? this.problem : problem(),
+      );
 }
 
-const offerSeconds = 45;
-
-/// Home state. Offers are mocked: 4 s after going online one arrives.
-/// Backend later: Realtime on order_offers for this vendor + respond-offer function.
 class HomeController extends Notifier<HomeState> {
   Timer? _offerTimer, _tick;
 
@@ -44,73 +60,146 @@ class HomeController extends Notifier<HomeState> {
     return const HomeState();
   }
 
+  HomeRepository get _repo => ref.read(homeRepoProvider);
+
   void _cancel() {
     _offerTimer?.cancel();
     _tick?.cancel();
   }
 
   Future<void> load() async {
+    _cancel();
     state = state.copyWith(phase: HomePhase.loading);
     try {
-      final repo = ref.read(vendorRepoProvider);
-      final results = await Future.wait([repo.shopName(), repo.ownerName(), repo.subscription()]);
-      await Future<void>.delayed(const Duration(milliseconds: 900));
-      state = state.copyWith(phase: HomePhase.idle, shop: results[0] as String, owner: results[1] as String, sub: results[2] as SubStatus, online: false);
-    } catch (_) {
-      state = state.copyWith(phase: HomePhase.error);
+      final s = await _repo.load();
+      if (!ref.mounted) return;
+      _show(s);
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(phase: HomePhase.error, problem: () => e);
     }
   }
 
-  void toggleOnline() {
-    if (state.sub == SubStatus.expired) return;
+  void _show(HomeSnapshot s) {
     _cancel();
-    final on = !state.online;
-    HapticFeedback.mediumImpact();
-    // An accepted pickup stays on Home when the vendor goes offline: the job is still theirs.
-    final keep = state.phase == HomePhase.active;
-    state = state.copyWith(online: on, phase: keep ? HomePhase.active : HomePhase.idle);
-    if (on && !keep) _offerTimer = Timer(const Duration(seconds: 4), _newOffer);
+    state = HomeState(
+      phase: s.active != null ? HomePhase.active : HomePhase.idle,
+      shop: s.shop,
+      owner: s.owner,
+      sub: s.sub,
+      online: s.online,
+      active: s.active,
+      planEnds: s.planEnds,
+      today: (pickups: s.todayPickups, paid: s.todayPaid, rating: s.rating),
+    );
+    if (s.online && s.active == null) _wait(_repo.firstPoll);
   }
 
-  /// Back from the trip screen: once the pickup has moved on (or was given back) the card is no longer "just accepted".
-  Future<void> afterTrip() async {
-    if (state.phase != HomePhase.active) return;
+  void _wait(Duration d) {
+    _offerTimer?.cancel();
+    _offerTimer = Timer(d, _ask);
+  }
+
+  Future<void> _ask() async {
     try {
-      final p = await ref.read(ordersRepoProvider).pickup('o1');
+      final o = await _repo.offer();
+      if (!ref.mounted || !state.online || state.phase == HomePhase.active) return;
+      state = state.copyWith(problem: () => null);
+      if (o == null) {
+        _wait(_repo.poll);
+      } else {
+        _newOffer(o);
+      }
+    } catch (e) {
+      if (!ref.mounted || !state.online) return;
+      state = state.copyWith(problem: () => e);
+      _wait(_repo.poll);
+    }
+  }
+
+  Future<void> toggleOnline() async {
+    if (state.busy || (!state.online && state.sub == SubStatus.expired)) return;
+    final on = !state.online;
+    HapticFeedback.mediumImpact();
+    state = state.copyWith(busy: true);
+    try {
+      await _repo.setOnline(on);
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(busy: false, problem: () => e);
+      return;
+    }
+    if (!ref.mounted) return;
+    _cancel();
+    // An accepted pickup stays on Home when the vendor goes offline: the job is still theirs.
+    final keep = state.phase == HomePhase.active;
+    state = state.copyWith(online: on, busy: false, phase: keep ? HomePhase.active : HomePhase.idle, problem: () => null);
+    if (on && !keep) _wait(_repo.firstPoll);
+  }
+
+  /// Back from the trip screen: once the pickup has moved on (or was given back) Home catches up.
+  Future<void> afterTrip() async {
+    final id = state.active?.id ?? state.offer?.id;
+    if (state.phase != HomePhase.active || id == null) return;
+    try {
+      final p = await _repo.pickup(id);
       if (!ref.mounted) return;
       if (p == null || p.status != PickupStatus.accepted) {
-        state = state.copyWith(phase: HomePhase.idle);
-        if (state.online) _offerTimer = Timer(const Duration(seconds: 12), _newOffer);
+        if (p == null || p.past) {
+          state = state.copyWith(phase: HomePhase.idle);
+          if (state.online) _wait(_repo.poll);
+        }
       }
     } catch (_) {
       // Keep showing the card; Orders has the real state.
     }
   }
 
-  void _newOffer() {
+  void _newOffer(Offer o) {
     HapticFeedback.heavyImpact();
-    state = state.copyWith(phase: HomePhase.offer, left: offerSeconds);
+    state = state.copyWith(phase: HomePhase.offer, offer: o, left: o.secondsLeft);
     _tick = Timer.periodic(const Duration(seconds: 1), (t) {
       final l = state.left - 1;
       if (l <= 0) {
         t.cancel();
         state = state.copyWith(phase: HomePhase.expired, left: 0);
+        if (!o.sample && state.online) _wait(_repo.poll);
       } else {
         state = state.copyWith(left: l);
       }
     });
   }
 
-  void accept() {
-    _cancel();
+  Future<void> accept() async {
+    final o = state.offer;
+    if (o == null || state.busy) return;
+    state = state.copyWith(busy: true);
     HapticFeedback.mediumImpact();
-    state = state.copyWith(phase: HomePhase.active);
+    try {
+      await _repo.accept(o.id);
+      _cancel();
+      if (o.sample) {
+        state = state.copyWith(phase: HomePhase.active, busy: false);
+      } else {
+        final s = await _repo.load();
+        if (ref.mounted) _show(s);
+      }
+    } catch (e) {
+      if (!ref.mounted) return;
+      _cancel();
+      state = state.copyWith(phase: HomePhase.idle, busy: false, problem: () => e);
+      if (state.online) _wait(_repo.poll);
+    }
   }
 
-  void decline() {
+  Future<void> decline() async {
+    final o = state.offer;
     _cancel();
     state = state.copyWith(phase: HomePhase.idle);
-    if (state.online) _offerTimer = Timer(const Duration(seconds: 12), _newOffer);
+    if (state.online) _wait(_repo.poll);
+    try {
+      if (o != null) await _repo.decline(o.id);
+    } catch (_) {
+      // It times out on the server by itself.
+    }
   }
 
   /// Shop details were edited in Account; keep the greeting in sync without reloading (a reload would go offline).
@@ -168,7 +257,7 @@ class HomeScreen extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.all(Sp.s4),
           child: Column(children: [
-            MessageBanner(kind: MsgKind.error, title: ref.t('hErrT'), body: ref.t('errB')),
+            MessageBanner(kind: MsgKind.error, title: ref.t('hErrT'), body: h.problem == null ? ref.t('errB') : ref.errText(h.problem!)),
             const SizedBox(height: Sp.s4),
             PrimaryButton(label: ref.t('retry'), onPressed: ctl.load),
           ]),
@@ -194,7 +283,7 @@ class HomeScreen extends ConsumerWidget {
             child: Switch(value: on, onChanged: blocked ? null : (_) => ctl.toggleOnline()),
           ),
         ]),
-        if (h.sub == SubStatus.active) Padding(padding: const EdgeInsets.only(top: Sp.s1), child: Text(ref.t('hPlan'), style: context.tt.bodySmall)),
+        if (h.sub == SubStatus.active) Padding(padding: const EdgeInsets.only(top: Sp.s1), child: Text(h.planEnds == null ? ref.t('hPlan') : ref.ta('planUntil', {'p': ref.t('aPlanT'), 'd': fmtDate(ref.watch(langProvider), h.planEnds!)}), style: context.tt.bodySmall)),
       ]),
     );
 
@@ -210,12 +299,12 @@ class HomeScreen extends ConsumerWidget {
 
     Widget main;
     if (h.phase == HomePhase.offer && on) {
-      main = _OfferCard(left: h.left, onAccept: ctl.accept, onDecline: () {
+      main = _OfferCard(offer: h.offer!, left: h.left, onAccept: ctl.accept, onDecline: () {
         ctl.decline();
         showToast(context, ref.t('declined'));
       });
     } else if (h.phase == HomePhase.active) {
-      main = const _ActiveCard();
+      main = _ActiveCard(pickup: h.active);
     } else if (!on) {
       main = AppCard(
         padding: const EdgeInsets.all(Sp.s6),
@@ -252,6 +341,7 @@ class HomeScreen extends ConsumerWidget {
         child: RefreshIndicator(
           onRefresh: ctl.load,
           child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
+            if (h.problem != null) ...[MessageBanner(kind: MsgKind.error, body: ref.errText(h.problem!)), const SizedBox(height: Sp.s3)],
             status,
             if (banner != null) ...[const SizedBox(height: Sp.s3), banner],
             const SizedBox(height: Sp.s3),
@@ -279,7 +369,8 @@ class BigTileX extends StatelessWidget {
 }
 
 class _OfferCard extends ConsumerWidget {
-  const _OfferCard({required this.left, required this.onAccept, required this.onDecline});
+  const _OfferCard({required this.offer, required this.left, required this.onAccept, required this.onDecline});
+  final Offer offer;
   final int left;
   final VoidCallback onAccept, onDecline;
 
@@ -293,7 +384,7 @@ class _OfferCard extends ConsumerWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text(ref.t('oNew'), style: context.tt.labelMedium),
-            ChoiceChipX(label: ref.t('hh'), selected: false, onTap: () {}),
+            ChoiceChipX(label: ref.t(offer.industry ? 'ind' : 'hh'), selected: false, onTap: () {}),
           ]),
           const SizedBox(height: Sp.s3),
           Row(crossAxisAlignment: CrossAxisAlignment.end, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -302,7 +393,7 @@ class _OfferCard extends ConsumerWidget {
               Text(_mmss(left), style: context.tt.displayMedium!.copyWith(color: c.warning)),
             ]),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Text(ref.t('oEst'), style: context.tt.displayMedium),
+              Text(offer.sample ? ref.t('oEst') : ref.ta('estAmt', {'a': rupees(offer.estimate)}), style: context.tt.displayMedium),
               Text(ref.t('oNote'), style: context.tt.bodySmall),
             ]),
           ]),
@@ -318,8 +409,8 @@ class _OfferCard extends ConsumerWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text.rich(TextSpan(children: [
-                  TextSpan(text: ref.t('oDist'), style: const TextStyle(fontWeight: FontWeight.w500)),
-                  TextSpan(text: ' · ${ref.t('oArea')}'),
+                  TextSpan(text: offer.sample ? ref.t('oDist') : ref.ta('kmAway', {'n': offer.distanceKm ?? '-'}), style: const TextStyle(fontWeight: FontWeight.w500)),
+                  TextSpan(text: ' · ${offer.sample ? ref.t('oArea') : offer.area}'),
                 ]), style: context.tt.bodyMedium),
                 Text(ref.t('oPriv'), style: context.tt.bodySmall),
               ]),
@@ -329,7 +420,7 @@ class _OfferCard extends ConsumerWidget {
           Row(children: [
             const IconTile(Icons.inventory_2_outlined, size: 16),
             const SizedBox(width: Sp.s3),
-            Expanded(child: Text(ref.t('oItems'), style: context.tt.bodyMedium)),
+            Expanded(child: Text(offer.sample ? ref.t('oItems') : offer.items, style: context.tt.bodyMedium)),
           ]),
           const SizedBox(height: Sp.s3),
           PrimaryButton(label: ref.t('accept'), onPressed: onAccept),
@@ -341,7 +432,8 @@ class _OfferCard extends ConsumerWidget {
 }
 
 class _ActiveCard extends ConsumerWidget {
-  const _ActiveCard();
+  const _ActiveCard({this.pickup});
+  final Pickup? pickup; // null for the sample offer
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
@@ -360,22 +452,22 @@ class _ActiveCard extends ConsumerWidget {
           ),
         ]),
         const SizedBox(height: Sp.s3),
-        Text(ref.t('oEst'), style: context.tt.titleMedium),
+        Text(pickup == null ? ref.t('oEst') : ref.ta('estAmt', {'a': pickup!.price}), style: context.tt.titleMedium),
         Text(ref.t('oNote'), style: context.tt.bodySmall),
         const SizedBox(height: Sp.s2),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const IconTile(Icons.place_outlined, size: 16),
           const SizedBox(width: Sp.s3),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(ref.t('aName'), style: context.tt.labelMedium),
-            Text(ref.t('aAddr'), style: context.tt.bodyMedium),
+            Text(pickup?.name ?? ref.t('aName'), style: context.tt.labelMedium),
+            Text(pickup?.addr ?? ref.t('aAddr'), style: context.tt.bodyMedium),
           ])),
         ]),
         const SizedBox(height: Sp.s3),
         MessageBanner(kind: MsgKind.info, body: ref.t('aInfo')),
         const SizedBox(height: Sp.s3),
-        PrimaryButton(label: ref.t('aStart'), icon: Icons.local_shipping_outlined, onPressed: () => context.push('/trip', extra: 'o1').then((_) => ref.read(homeProvider.notifier).afterTrip())),
-        Center(child: TextBtn(label: ref.t('aCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, kCustomerPhone))),
+        PrimaryButton(label: ref.t('aStart'), icon: Icons.local_shipping_outlined, onPressed: () => context.push('/trip', extra: pickup?.id ?? 'o1').then((_) => ref.read(homeProvider.notifier).afterTrip())),
+        Center(child: TextBtn(label: ref.t('aCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup?.phone ?? kCustomerPhone))),
       ]),
     );
   }
@@ -391,11 +483,13 @@ class _TodayStats extends ConsumerWidget {
             Text(ref.t(k), style: context.tt.bodySmall),
           ]),
         );
+    final today = ref.watch(homeProvider).today;
+    final rating = today?.rating ?? 0;
     return AppCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('tToday'), style: context.tt.labelMedium),
         const SizedBox(height: Sp.s2),
-        Row(children: [cell('3', 'tP'), cell('₹1,240', 'tB'), cell('4.6', 'tR', star: true)]),
+        Row(children: [cell('${today?.pickups ?? 0}', 'tP'), cell(rupees(today?.paid ?? 0), 'tB'), cell(rating > 0 ? '$rating' : '-', 'tR', star: true)]),
       ]),
     );
   }

@@ -1,0 +1,45 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/i18n/strings.dart';
+import 'models.dart';
+
+/// A titled set of keys for chips and pickers. `title` is an i18n key, or a plain name (tr shows unknown keys as they are).
+typedef CatGroup = ({String title, List<String> keys});
+
+class PinOption {
+  const PinOption(this.pincode, this.area, this.city);
+  final String pincode, area, city;
+}
+
+/// What can be bought. The API fills it from our catalog; the default is the sample one the mocks and tests use.
+class Catalog {
+  const Catalog({this.server = false, this.names = const {}, required this.categories, required this.items, this.pincodes = const []});
+
+  static const sample = Catalog(
+    categories: [(title: 'gH', keys: householdCats), (title: 'gI', keys: industryCats)],
+    items: [(title: 'gH', keys: householdCats), (title: 'gI', keys: industryCats)],
+  );
+
+  /// True when this came from the server: rates at the door are then ours and cannot be edited.
+  final bool server;
+  final Map<String, String> names; // key -> server name
+  final List<CatGroup> categories; // what a shop says it buys
+  final List<CatGroup> items; // what is weighed and priced (scrap types)
+  final List<PinOption> pincodes;
+
+  List<String> get categoryKeys => [for (final g in categories) ...g.keys];
+  List<String> get itemKeys => [for (final g in items) ...g.keys];
+}
+
+class CatalogController extends Notifier<Catalog> {
+  @override
+  Catalog build() => Catalog.sample;
+  void set(Catalog c) => state = c;
+}
+
+final catalogProvider = NotifierProvider<CatalogController, Catalog>(CatalogController.new);
+
+extension CatalogX on WidgetRef {
+  /// Display name of a category or scrap type.
+  String catName(String key) => watch(catalogProvider).names[key] ?? t('c_$key');
+}

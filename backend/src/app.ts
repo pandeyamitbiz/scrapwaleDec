@@ -11,6 +11,7 @@ import { money } from './handlers/money.js';
 import { system } from './handlers/system.js';
 import { registerPublic } from './public.js';
 import { registerAppAuth } from './appAuth.js';
+import { vendorApi } from './vendor/index.js';
 import { WEBHOOK_PATH, whatsappWebhook } from './whatsapp.js';
 import type { Handler } from './rpc.js';
 
@@ -38,6 +39,7 @@ export async function buildApp() {
 
   registerPublic(app);
   registerAppAuth(app);
+  await app.register(vendorApi);
   await app.register(whatsappWebhook);
   app.get('/health', async () => { await pool.query('select 1'); return { ok: true }; });
   app.post('/v1/admin/auth/login', async (req, reply) => { const b = req.body as any; return login(req, reply, b?.email, b?.password); });

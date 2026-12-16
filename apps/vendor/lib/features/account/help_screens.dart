@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
@@ -163,10 +164,10 @@ class _NewRequestState extends ConsumerState<NewRequestScreen> {
       ref.invalidate(ticketsProvider);
       showToast(context, ref.t('hpSent'));
       context.pop();
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
-        showToast(context, ref.t('errT'));
+        showToast(context, ref.errText(e));
       }
     }
   }
@@ -229,8 +230,8 @@ class TicketScreen extends ConsumerWidget {
       ref.invalidate(ticketProvider(id));
       ref.invalidate(ticketsProvider);
       if (context.mounted) showToast(context, ref.t('hpWdDone'));
-    } catch (_) {
-      if (context.mounted) showToast(context, ref.t('errT'));
+    } catch (e) {
+      if (context.mounted) showToast(context, ref.errText(e));
     }
   }
 

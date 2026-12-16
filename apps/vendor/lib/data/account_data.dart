@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/i18n/strings.dart';
+import 'api_repositories.dart';
 import 'models.dart';
 import 'repositories.dart';
 
@@ -66,16 +67,25 @@ class MockShopRepository implements ShopRepository {
   }
 }
 
-final shopRepoProvider = Provider<ShopRepository>((ref) => MockShopRepository(ref.read(vendorRepoProvider), ref.read(authRepoProvider)));
+final shopRepoProvider = Provider<ShopRepository>((ref) => ApiShopRepository(ref));
 final shopDetailsProvider = FutureProvider.autoDispose<ShopDetails>((ref) => ref.watch(shopRepoProvider).details());
 
 // ----------------------------------------------------------------- billing
 
 class PaymentRecord {
-  const PaymentRecord({required this.id, required this.date, required this.planId, required this.amount, required this.invoiceNo});
+  const PaymentRecord({required this.id, required this.date, required this.planId, required this.amount, required this.invoiceNo, this.planName});
   final String id, planId, invoiceNo;
+  final String? planName;
   final DateTime date;
-  final int amount;
+  final num amount;
+}
+
+class PlanOption {
+  const PlanOption(this.id, this.amount, {this.name, this.yearly = false});
+  final String id;
+  final String? name; // null for the sample plans, which have translated titles
+  final num amount;
+  final bool yearly;
 }
 
 abstract class BillingRepository {
@@ -84,6 +94,11 @@ abstract class BillingRepository {
   /// Charges the plan. True when the payment went through and the plan is active.
   /// Backend later: `subscription-checkout`, then `payment-webhook` extends the plan and issues the invoice.
   Future<bool> pay(String planId);
+
+  Future<List<PlanOption>> options();
+
+  /// Free plan days from a coupon code. Returns the new end date.
+  Future<DateTime> redeem(String code);
 }
 
 class MockBillingRepository implements BillingRepository {
@@ -103,6 +118,12 @@ class MockBillingRepository implements BillingRepository {
   }
 
   @override
+  Future<List<PlanOption>> options() async => [for (final p in plans) PlanOption(p.id, p.amount, yearly: p.id == 'y')];
+
+  @override
+  Future<DateTime> redeem(String code) async => DateTime.now().add(const Duration(days: 30));
+
+  @override
   Future<bool> pay(String planId) async {
     final ok = await _vendor.pay(planId);
     if (!ok) return false;
@@ -116,7 +137,8 @@ class MockBillingRepository implements BillingRepository {
   }
 }
 
-final billingRepoProvider = Provider<BillingRepository>((ref) => MockBillingRepository(ref.read(vendorRepoProvider)));
+final billingRepoProvider = Provider<BillingRepository>((ref) => ApiBillingRepository(ref));
+final planOptionsProvider = FutureProvider.autoDispose<List<PlanOption>>((ref) => ref.watch(billingRepoProvider).options());
 final paymentsProvider = FutureProvider.autoDispose<List<PaymentRecord>>((ref) => ref.watch(billingRepoProvider).history());
 
 // ----------------------------------------------------------------- support
@@ -182,7 +204,7 @@ class MockSupportRepository implements SupportRepository {
   }
 }
 
-final supportRepoProvider = Provider<SupportRepository>((_) => MockSupportRepository());
+final supportRepoProvider = Provider<SupportRepository>((ref) => ApiSupportRepository(ref));
 final ticketsProvider = FutureProvider.autoDispose<List<Ticket>>((ref) => ref.watch(supportRepoProvider).tickets());
 final ticketProvider = FutureProvider.autoDispose.family<Ticket?, String>((ref, id) => ref.watch(supportRepoProvider).ticket(id));
 

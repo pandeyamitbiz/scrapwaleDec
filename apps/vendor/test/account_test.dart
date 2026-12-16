@@ -5,13 +5,14 @@ import 'package:vendor_ts/core/i18n/strings.dart';
 import 'package:vendor_ts/data/account_data.dart';
 import 'package:vendor_ts/data/models.dart';
 import 'package:vendor_ts/data/repositories.dart';
+import 'mocks.dart';
 
 void main() {
   late ProviderContainer c;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    c = ProviderContainer(overrides: [authRepoProvider.overrideWithValue(MockAuthRepository())]);
+    c = ProviderContainer(overrides: mockRepos);
   });
   tearDown(() => c.dispose());
 

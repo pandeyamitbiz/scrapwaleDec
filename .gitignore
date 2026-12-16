@@ -30,3 +30,12 @@ Thumbs.db
 *.log
 .vscode/
 .claude/settings.local.json
+
+# SSH keys
+thescrapwale
+thescrapwale.pub
+*.pem
+id_*
+
+# Uploaded vendor documents
+backend/uploads/

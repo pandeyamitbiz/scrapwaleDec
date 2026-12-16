@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
@@ -25,7 +26,7 @@ class RatesState {
   final Map<String, String> errs; // i18n error key per category
   final bool saving, justSaved;
 
-  bool get dirty => items.any((i) => (vals[i.cat] ?? '').trim() != '${i.price}');
+  bool get dirty => items.any((i) => (vals[i.cat] ?? '').trim() != _shown(i.price));
 
   RatesState copyWith({RatesPhase? phase, List<RateItem>? items, Map<String, String>? vals, Map<String, String>? errs, bool? saving, bool? justSaved}) => RatesState(
         phase: phase ?? this.phase,
@@ -37,10 +38,15 @@ class RatesState {
       );
 }
 
-String? _check(String raw) {
+/// What a stored rate looks like in its box. 0 means not set yet.
+String _shown(num v) => v == 0 ? '' : fmtQty(v.toDouble());
+
+String? _check(String raw, {bool optional = false}) {
   final v = raw.trim();
-  if (v.isEmpty || int.tryParse(v) == null || int.parse(v) <= 0) return 'rErrReq';
-  if (int.parse(v) > 9999) return 'rErrMax';
+  if (optional && v.isEmpty) return null;
+  final n = num.tryParse(v);
+  if (n == null || n <= 0) return 'rErrReq';
+  if (n > 9999) return 'rErrMax';
   return null;
 }
 
@@ -58,7 +64,7 @@ class RatesController extends Notifier<RatesState> {
     try {
       final cats = ref.read(profileProvider).cats;
       final items = await ref.read(ratesRepoProvider).rates(cats);
-      state = state.copyWith(phase: RatesPhase.idle, items: items, vals: {for (final i in items) i.cat: '${i.price}'}, errs: const {}, justSaved: false);
+      state = state.copyWith(phase: RatesPhase.idle, items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, errs: const {}, justSaved: false);
     } catch (_) {
       state = state.copyWith(phase: RatesPhase.error);
     }
@@ -70,11 +76,15 @@ class RatesController extends Notifier<RatesState> {
     state = state.copyWith(vals: {...state.vals, cat: v}, errs: errs);
   }
 
+  Object? failure; // why the last save failed
+
   /// Returns true when saved.
   Future<bool> save() async {
     final errs = <String, String>{};
+    final server = ref.read(catalogProvider).server;
     for (final i in state.items) {
-      final m = _check(state.vals[i.cat] ?? '');
+      // On the server list an item with no rate yet may stay empty.
+      final m = _check(state.vals[i.cat] ?? '', optional: server && i.price == 0);
       if (m != null) errs[i.cat] = m;
     }
     if (errs.isNotEmpty) {
@@ -83,11 +93,15 @@ class RatesController extends Notifier<RatesState> {
     }
     state = state.copyWith(saving: true, errs: const {});
     try {
-      await ref.read(ratesRepoProvider).save({for (final i in state.items) i.cat: int.parse(state.vals[i.cat]!.trim())});
+      await ref.read(ratesRepoProvider).save({
+        for (final i in state.items)
+          i.cat: ?num.tryParse((state.vals[i.cat] ?? '').trim()),
+      });
       final items = await ref.read(ratesRepoProvider).rates(state.items.map((e) => e.cat).toList());
-      state = state.copyWith(items: items, vals: {for (final i in items) i.cat: '${i.price}'}, saving: false, justSaved: true);
+      state = state.copyWith(items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, saving: false, justSaved: true);
       return true;
-    } catch (_) {
+    } catch (e) {
+      failure = e;
       state = state.copyWith(saving: false);
       return false;
     }
@@ -162,14 +176,16 @@ class RatesScreen extends ConsumerWidget {
       ]);
     }
 
+    final server = ref.watch(catalogProvider).server;
+    final groups = <String>{for (final i in s.items) ?i.group};
     final household = s.items.where((i) => householdCats.contains(i.cat)).toList();
     final industry = s.items.where((i) => industryCats.contains(i.cat)).toList();
 
-    Widget group(String titleKey, List<RateItem> list) => list.isEmpty
+    Widget group(String title, List<RateItem> list) => list.isEmpty
         ? const SizedBox.shrink()
         : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const SizedBox(height: Sp.s6),
-            Text(ref.t(titleKey), style: context.tt.labelMedium),
+            Text(title, style: context.tt.labelMedium),
             for (final i in list) _RateRow(item: i, value: s.vals[i.cat] ?? '', error: s.errs[i.cat], onChanged: (v) => ctl.edit(i.cat, v)),
           ]);
 
@@ -180,10 +196,14 @@ class RatesScreen extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s4),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              MessageBanner(kind: MsgKind.info, title: ref.t('rInfoT'), body: ref.t('rInfoB')),
+              MessageBanner(kind: MsgKind.info, title: ref.t('rInfoT'), body: server ? ref.ta('ratesInfo') : ref.t('rInfoB')),
               if (s.errs.isNotEmpty) ...[const SizedBox(height: Sp.s3), MessageBanner(kind: MsgKind.error, body: ref.t('rFix'))],
-              group('gH', household),
-              group('gI', industry),
+              if (server)
+                for (final g in groups) group(g, s.items.where((i) => i.group == g).toList())
+              else ...[
+                group(ref.t('gH'), household),
+                group(ref.t('gI'), industry),
+              ],
               const SizedBox(height: Sp.s4),
               Text(ref.t('rUpd', {'w': ref.t(s.justSaved ? 'rNow' : 'rEarlier')}), style: context.tt.bodySmall),
             ]),
@@ -198,7 +218,12 @@ class RatesScreen extends ConsumerWidget {
           onPressed: s.dirty && !s.saving
               ? () async {
                   final ok = await ctl.save();
-                  if (ok && context.mounted) showToast(context, ref.t('rSaved'));
+                  if (!context.mounted) return;
+                  if (ok) {
+                    showToast(context, ref.t('rSaved'));
+                  } else if (ctl.failure != null) {
+                    showToast(context, ref.errText(ctl.failure!));
+                  }
                 }
               : null,
         ),
@@ -238,13 +263,15 @@ class _RateRowState extends ConsumerState<_RateRow> {
     final c = context.c;
     final i = widget.item;
     final unit = ref.t(i.perPiece ? 'uPc' : 'uKg');
-    final edited = widget.value.trim() != '${i.price}';
+    final server = ref.watch(catalogProvider).server;
+    final name = ref.catName(i.cat);
+    final edited = widget.value.trim() != _shown(i.price);
     final d = i.price - i.prev;
 
     Widget chip() {
       if (edited) return _Delta(text: ref.t('rEdited'), up: null);
-      if (d > 0) return _Delta(text: ref.t('rUp', {'n': d}), up: true);
-      if (d < 0) return _Delta(text: ref.t('rDown', {'n': -d}), up: false);
+      if (d > 0) return _Delta(text: ref.t('rUp', {'n': fmtQty(d.toDouble())}), up: true);
+      if (d < 0) return _Delta(text: ref.t('rDown', {'n': fmtQty(-d.toDouble())}), up: false);
       return _Delta(text: ref.t('rFlat'), up: null);
     }
 
@@ -258,24 +285,28 @@ class _RateRowState extends ConsumerState<_RateRow> {
           child: Padding(
             padding: const EdgeInsets.only(top: Sp.s2),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(ref.t('c_${i.cat}'), style: context.tt.labelMedium),
-              Text(ref.t('rArea', {'a': i.areaLow, 'b': i.areaHigh, 'u': unit}), style: context.tt.bodySmall),
+              Text(name, style: context.tt.labelMedium),
+              Text(
+                  server
+                      ? (i.areaLow > 0 ? ref.ta('ourRate', {'a': rupees(i.areaLow)}) : ref.ta('noOurRate'))
+                      : ref.t('rArea', {'a': i.areaLow, 'b': i.areaHigh, 'u': unit}),
+                  style: context.tt.bodySmall),
               const SizedBox(height: Sp.s1),
-              chip(),
+              if (!server || edited) chip(),
             ]),
           ),
         ),
         const SizedBox(width: Sp.s3),
         Semantics(
-          label: '${ref.t('c_${i.cat}')} / $unit',
+          label: '$name / $unit',
           container: true,
           child: SizedBox(
           width: Sp.s16 * 2,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             TextField(
               controller: _c,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), LengthLimitingTextInputFormatter(7)],
               onChanged: widget.onChanged,
               style: context.tt.bodyLarge,
               decoration: InputDecoration(

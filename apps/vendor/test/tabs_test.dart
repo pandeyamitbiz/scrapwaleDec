@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vendor_ts/data/vendor_data.dart';
 import 'package:vendor_ts/features/rates/rates_screen.dart';
+import 'mocks.dart';
 
 Future<void> _loaded(ProviderContainer c) async {
   c.read(ratesProvider);
@@ -12,7 +13,7 @@ Future<void> _loaded(ProviderContainer c) async {
 
 void main() {
   test('rates: empty and too-high prices block saving', () async {
-    final c = ProviderContainer();
+    final c = ProviderContainer(overrides: mockRepos);
     addTearDown(c.dispose);
     await _loaded(c);
     final ctl = c.read(ratesProvider.notifier);
@@ -31,7 +32,7 @@ void main() {
   });
 
   test('rates: save keeps the old price as "previous"', () async {
-    final c = ProviderContainer();
+    final c = ProviderContainer(overrides: mockRepos);
     addTearDown(c.dispose);
     await _loaded(c);
     final ctl = c.read(ratesProvider.notifier);
@@ -44,7 +45,7 @@ void main() {
   });
 
   test('rates: changing scrap types reloads the rows', () async {
-    final c = ProviderContainer();
+    final c = ProviderContainer(overrides: mockRepos);
     addTearDown(c.dispose);
     await _loaded(c);
     c.read(profileProvider.notifier).setCats(['copper', 'paper']);

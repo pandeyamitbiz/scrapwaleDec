@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../app/session.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
-import '../home/home_screen.dart';
+import 'plan_lines.dart';
 import '../trip/trip_screen.dart' show confirmSheet;
 
 class AccountScreen extends ConsumerStatefulWidget {
@@ -44,6 +46,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
 
   Widget _cats() {
     final serve = ref.watch(profileProvider).serve;
+    final catalog = ref.watch(catalogProvider);
 
     Widget group(String titleKey, List<String> list) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const SizedBox(height: Sp.s6),
@@ -52,7 +55,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
           Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
             for (final k in list)
               ChoiceChipX(
-                label: ref.t('c_$k'),
+                label: ref.catName(k),
                 selected: _draft.contains(k),
                 onTap: () => setState(() {
                   _draft.contains(k) ? _draft.remove(k) : _draft.add(k);
@@ -73,8 +76,12 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       Expanded(
         child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
           Text(ref.t('cB'), style: context.tt.bodyLarge!.copyWith(color: context.c.textMuted)),
-          if (serve != Serve.industry) group('gH', householdCats),
-          if (serve != Serve.household) group('gI', industryCats),
+          if (catalog.server)
+            for (final g in catalog.categories) group(g.title, g.keys)
+          else ...[
+            if (serve != Serve.industry) group('gH', householdCats),
+            if (serve != Serve.household) group('gI', industryCats),
+          ],
           if (_catErr) ...[const SizedBox(height: Sp.s4), FieldMsg(ref.t('cNone'))],
         ]),
       ),
@@ -82,11 +89,18 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s3),
         child: PrimaryButton(
           label: ref.t('cSave'),
-          onPressed: () {
+          onPressed: () async {
             if (_draft.isEmpty) {
               setState(() => _catErr = true);
               return;
             }
+            try {
+              await ref.read(vendorRepoProvider).setCategories(_draft.toList());
+            } catch (e) {
+              if (mounted) showToast(context, ref.errText(e));
+              return;
+            }
+            if (!mounted) return;
             ref.read(profileProvider.notifier).setCats(_draft);
             setState(() => _editCats = false);
             showToast(context, ref.t('cSaved'));
@@ -134,12 +148,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         final cats = ref.watch(profileProvider).cats;
         final ini = a.shop.trim().isEmpty ? 'S' : a.shop.trim()[0].toUpperCase();
 
-        final (planName, planNote, planBtn) = switch (a.sub) {
+        final (sampleName, sampleNote, planBtn) = switch (a.sub) {
           SubStatus.trial => (ref.t('aPlanTrial'), ref.t('aPlanTrialR'), ref.t('aPlanChoose')),
           SubStatus.active => (ref.t('aPlanM'), ref.t('aPlanR'), ref.t('aPlanB')),
           _ => (ref.t('aPlanEnd'), ref.t('aPlanEndR'), ref.t('aPlanRenew')),
         };
         final ended = a.sub == SubStatus.expired || a.sub == SubStatus.grace;
+        final (planName, planNote) = planLines(ref, a, sampleName, sampleNote);
 
         Widget navRow(IconData icon, String title, String? sub, VoidCallback onTap) => InkWell(
               onTap: onTap,
@@ -258,13 +273,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     try {
       await ref.read(vendorRepoProvider).requestDeletion();
       await ref.read(authRepoProvider).signOut();
-    } catch (_) {
-      if (mounted) showToast(context, ref.t('errT'));
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
       return;
     }
-    ref.read(draftProvider.notifier).reset();
-    ref.invalidate(homeProvider);
-    ref.invalidate(accountProvider);
+    clearSession(ref);
     if (mounted) context.go('/splash');
   }
 
@@ -290,10 +303,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       ),
     );
     if (go != true || !mounted) return;
+    // Stop offers coming to a signed-out phone. Signing out must work offline too.
+    try {
+      await ref.read(homeRepoProvider).setOnline(false);
+    } catch (_) {}
     await ref.read(authRepoProvider).signOut();
-    ref.read(draftProvider.notifier).reset();
-    ref.invalidate(homeProvider);
-    ref.invalidate(accountProvider);
+    if (!mounted) return;
+    clearSession(ref);
     if (mounted) context.go('/splash');
   }
 }

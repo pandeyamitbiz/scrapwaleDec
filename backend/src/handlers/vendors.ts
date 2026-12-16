@@ -1,6 +1,8 @@
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
 import { loadVendors, ratingFromRow } from '../views.js';
+import { setting } from '../matching.js';
+import { dataUrl } from '../vendor/files.js';
 import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
 
 const getVendor = async (db: any, id: string): Promise<Vendor> => { const [v] = await loadVendors(db, 'v.id = $1', [id]); if (!v) throw notFound(id); return v; };
@@ -40,6 +42,8 @@ export const vendors: Record<string, Handler> = {
     need(v.kyc !== decision, `This vendor is already ${decision.toLowerCase()}.`);
     await ctx.db.query('update vendors set kyc = $2, kyc_reason = $3, online = case when $2 = \'Rejected\' then false else online end where id = $1',
       [id, decision, decision === 'Rejected' ? reason.trim() : null]);
+    // The free trial starts the day the shop is approved.
+    if (decision === 'Approved') await ctx.db.query(`update vendors set plan_ends = now() + make_interval(days => $2) where id = $1 and plan_ends is null and sub = 'Trial'`, [id, await setting(ctx.db, 'trial_days', 30)]);
     await audit(ctx.db, ctx.actor, v.kyc === 'Approved' ? 'KYC withdrawn' : `KYC ${decision.toLowerCase()}`, id);
   }),
   'vendors.reviewDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string, ok: boolean | null, note?: string) => {
@@ -102,6 +106,9 @@ export const vendors: Record<string, Handler> = {
     const d = v.kycDocs.find((x) => x.id === docId);
     need(d, 'That file is not on this vendor.');
     await audit(ctx.db, ctx.actor, 'KYC file viewed', `${v.id} ${d!.kind}`); // written before the link is returned
+    const file = (await ctx.db.query('select path, mime from vendor_kyc_docs where id = $1', [docId])).rows[0];
+    if (file?.path) return { url: await dataUrl(file.path, file.mime), mime: file.mime as string, expiresAt: new Date(Date.now() + 5 * 60000).toISOString() };
+    // Demo rows have no file behind them.
     return { url: placeholderDoc(v, d!, ctx.actor), mime: 'image/svg+xml', expiresAt: new Date(Date.now() + 5 * 60000).toISOString() };
   }),
 };

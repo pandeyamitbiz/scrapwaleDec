@@ -1,0 +1,11 @@
+# Vendor app on real APIs
+
+Status: built, not deployed. Backend DB tests written but not run (no Postgres on this PC).
+
+- API: `backend/src/vendor/` under `/v1/vendor/*`, migration `010_vendor_api.sql`. Auth is `requireApp('vendor')`; a vendor row is created at onboarding submit.
+- App: `apps/vendor/lib/data/api_repositories.dart` implements every repository; mocks stay for tests (`test/mocks.dart`).
+- Weighing uses our zone rate, never the vendor's list or a rate sent by the phone. Lapsed plans cannot go online or accept, but can finish.
+- Uploads go to `UPLOAD_DIR` (default `./uploads`); it must be writable on the VPS.
+- Deploy: run migration 010, check `UPLOAD_DIR` against the systemd sandbox, ask before deploying.
+- Not built: online payment (checkout returns payments_unavailable; coupons work), push (app polls while online), GPS/map sign-up (pincode picked from our list), CRM view of pickup photos, support replies.
+- `+91 90000 00000` support number in `core/launch/launcher.dart` is a placeholder.

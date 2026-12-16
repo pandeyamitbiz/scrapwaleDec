@@ -2,8 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'api_repositories.dart';
+import 'catalog.dart';
 import 'models.dart';
 import 'repositories.dart';
+
+export 'catalog.dart';
+export 'home_data.dart';
 
 // ---------------------------------------------------------------- profile
 
@@ -19,9 +24,10 @@ class VendorProfile {
 class ProfileController extends Notifier<VendorProfile> {
   @override
   VendorProfile build() => const VendorProfile();
+  void load(Serve serve, List<String> cats) => state = VendorProfile(serve: serve, cats: cats);
   void setCats(Iterable<String> cats) {
-    // Keep a stable display order: household first, then industry.
-    final all = [...householdCats, ...industryCats];
+    // Keep a stable display order: the catalog's.
+    final all = ref.read(catalogProvider).categoryKeys;
     state = state.copyWith(cats: all.where(cats.toSet().contains).toList());
   }
 }
@@ -31,15 +37,19 @@ final profileProvider = NotifierProvider<ProfileController, VendorProfile>(Profi
 // ---------------------------------------------------------------- rates
 
 class RateItem {
-  const RateItem({required this.cat, required this.price, required this.prev, required this.areaLow, required this.areaHigh, required this.perPiece});
+  const RateItem({required this.cat, required this.price, required this.prev, required this.areaLow, required this.areaHigh, required this.perPiece, this.group});
   final String cat;
-  final int price, prev, areaLow, areaHigh;
+  final num price, prev, areaLow, areaHigh; // rupees; 0 means not set
   final bool perPiece;
+  final String? group; // category name, when the list comes from the server
 }
 
 abstract class RatesRepository {
   Future<List<RateItem>> rates(List<String> cats);
-  Future<void> save(Map<String, int> prices);
+  Future<void> save(Map<String, num> prices);
+
+  /// Rate to start each weighed line from, by key.
+  Future<Map<String, num>> weighRates();
 }
 
 /// price, previous price, area low, area high (same sample numbers as the prototype).
@@ -63,8 +73,11 @@ const perPieceCats = {'ewaste', 'battery', 'parts'};
 bool isPerPiece(String cat) => perPieceCats.contains(cat);
 
 class MockRatesRepository implements RatesRepository {
-  final Map<String, int> _price = {};
-  final Map<String, int> _prev = {};
+  final Map<String, num> _price = {};
+  final Map<String, num> _prev = {};
+
+  @override
+  Future<Map<String, num>> weighRates() async => {for (final r in await rates([...householdCats, ...industryCats])) r.cat: r.price};
 
   @override
   Future<List<RateItem>> rates(List<String> cats) async {
@@ -84,7 +97,7 @@ class MockRatesRepository implements RatesRepository {
   }
 
   @override
-  Future<void> save(Map<String, int> prices) async {
+  Future<void> save(Map<String, num> prices) async {
     await Future<void>.delayed(const Duration(milliseconds: 900));
     prices.forEach((k, v) {
       final old = _price[k] ?? _rdata[k]![0];
@@ -94,7 +107,7 @@ class MockRatesRepository implements RatesRepository {
   }
 }
 
-final ratesRepoProvider = Provider<RatesRepository>((_) => MockRatesRepository());
+final ratesRepoProvider = Provider<RatesRepository>((ref) => ApiRatesRepository(ref));
 
 // ---------------------------------------------------------------- pickups
 
@@ -105,7 +118,9 @@ enum PickupStatus { accepted, ontheway, arrived, verifying, disputed, done, canc
 
 /// One item the customer listed. `est` is the customer's estimate (kg or pieces).
 class PickupLine {
-  const PickupLine(this.cat, this.est, {this.perPiece = false});
+  const PickupLine(this.cat, this.est, {this.perPiece = false, this.idx, this.rate});
+  final int? idx; // the order item on the server
+  final num? rate; // our rate on the order, rupees
   final String cat;
   final double est;
   final bool perPiece;
@@ -113,12 +128,14 @@ class PickupLine {
 
 /// What the vendor weighed and priced for one item.
 class WeighedLine {
-  const WeighedLine({required this.cat, required this.perPiece, required this.qty, required this.rate});
+  const WeighedLine({required this.cat, required this.perPiece, required this.qty, required this.rate, this.idx});
+  final int? idx;
   final String cat;
   final bool perPiece;
   final double qty;
-  final int rate;
-  int get total => (qty * rate).round();
+  final num rate;
+  /// Rounded to the paisa, the same way the server does it.
+  num get total => (qty * rate * 100).round() / 100;
 }
 
 /// A customer's complaint about the verified weight, price or type. An admin decides (v1 is manual).
@@ -146,8 +163,15 @@ class Pickup {
     this.lines = const [],
     this.weighed = const [],
     this.dispute,
+    this.phone = '',
+    this.lat,
+    this.lng,
+    this.rates = const {},
   });
+  final Map<String, num> rates; // rupees per scrap type in this order's area, from the server
   final String id, name, area, addr, items, price, when;
+  final String phone; // empty once the job is closed
+  final double? lat, lng;
   final PickupStatus status;
   final List<PickupLine> lines; // what the customer listed
   final List<WeighedLine> weighed; // what the vendor verified (empty until sent)
@@ -166,6 +190,10 @@ class Pickup {
         lines: lines,
         weighed: weighed ?? this.weighed,
         dispute: dispute ?? this.dispute,
+        phone: phone,
+        lat: lat,
+        lng: lng,
+        rates: rates,
       );
 }
 
@@ -181,7 +209,7 @@ abstract class OrdersRepository {
 
   /// Sends the verified scrap (actual types, weights, prices) and photos. Moves the order to
   /// Verifying; the total is what the vendor now owes the customer.
-  Future<void> submitVerification(String id, List<WeighedLine> lines, int photoCount);
+  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos);
 
   /// Vendor confirms they paid the customer directly. Moves the order to Completed.
   Future<void> completePaid(String id);
@@ -190,8 +218,13 @@ abstract class OrdersRepository {
   Future<void> respondDispute(String id, String reply);
 }
 
-String rupees(int n) {
-  final s = n.toString();
+/// A weight or a rate without a trailing ".0".
+String fmtQty(double d) => d == d.roundToDouble() ? d.toInt().toString() : d.toString();
+
+String rupees(num v) {
+  final paise = (v * 100).round();
+  if (paise % 100 != 0) return '${rupees(paise ~/ 100)}.${(paise % 100).toString().padLeft(2, '0')}';
+  final s = '${paise ~/ 100}';
   if (s.length <= 3) return '₹$s';
   final head = s.substring(0, s.length - 3), tail = s.substring(s.length - 3);
   final grouped = head.replaceAllMapped(RegExp(r'(\d)(?=(\d\d)+$)'), (m) => '${m[1]},');
@@ -254,7 +287,7 @@ class MockOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> submitVerification(String id, List<WeighedLine> lines, int photoCount) async {
+  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos) async {
     await Future<void>.delayed(const Duration(milliseconds: 1200));
     _set(id, (p) => p.copyWith(status: PickupStatus.verifying, price: rupees(lines.fold(0, (a, l) => a + l.total)), weighed: lines));
   }
@@ -289,22 +322,28 @@ extension MockDisputeTools on MockOrdersRepository {
       );
 }
 
-final ordersRepoProvider = Provider<OrdersRepository>((_) => MockOrdersRepository());
+final ordersRepoProvider = Provider<OrdersRepository>((ref) => ApiOrdersRepository(ref));
 
 final pickupsProvider = FutureProvider.autoDispose<List<Pickup>>((ref) => ref.watch(ordersRepoProvider).pickups());
 
 // ---------------------------------------------------------------- account
 
 class AccountInfo {
-  const AccountInfo({required this.shop, required this.owner, required this.phone, required this.sub});
+  const AccountInfo({required this.shop, required this.owner, required this.phone, required this.sub, this.planName, this.planEnds});
   final String shop, owner, phone;
   final SubStatus sub;
+  final String? planName; // null for the sample data
+  final DateTime? planEnds;
 }
 
 final accountProvider = FutureProvider.autoDispose<AccountInfo>((ref) async {
   final v = ref.watch(vendorRepoProvider);
   final a = ref.watch(authRepoProvider);
   final r = await Future.wait<Object?>([v.shopName(), v.ownerName(), a.currentPhone(), v.subscription()]);
+  if (v is ApiVendorRepository) {
+    final p = v.plan;
+    return AccountInfo(shop: r[0]! as String, owner: r[1]! as String, phone: (r[2] as String?) ?? '', sub: r[3]! as SubStatus, planName: p.name, planEnds: p.ends);
+  }
   await Future<void>.delayed(const Duration(milliseconds: 600));
   return AccountInfo(shop: r[0]! as String, owner: r[1]! as String, phone: (r[2] as String?) ?? '9876543210', sub: r[3]! as SubStatus);
 });
