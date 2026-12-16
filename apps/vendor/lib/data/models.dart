@@ -64,6 +64,11 @@ class ShopDraft {
   /// Kinds the server already has.
   final Set<String> sentDocs;
 
+  /// The server refuses pincodes it does not serve, so one from the map that is not in
+  /// [served] is dropped and the vendor picks a chip. A served one is also serviced.
+  ShopDraft withMapPincode(Set<String> served) =>
+      served.contains(pincode) ? copyWith(servicePins: {...servicePins, pincode}) : copyWith(pincode: '');
+
   bool get needsBiz => serve != null && serve != Serve.household;
   bool get hasLocation => addr.isNotEmpty && RegExp(r'^\d{6}$').hasMatch(pincode);
 

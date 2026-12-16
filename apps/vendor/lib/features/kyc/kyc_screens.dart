@@ -278,11 +278,17 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     if (!mounted) return;
     final d = ref.read(draftProvider);
     _addr.text = d.addr;
-    // As with the chips: a served shop pincode is served unless unticked.
-    if (ref.read(catalogProvider).pincodes.any((p) => p.pincode == d.pincode)) {
-      ref.read(draftProvider.notifier).update((s) => s.copyWith(servicePins: {...s.servicePins, d.pincode}));
+    final catalog = ref.read(catalogProvider);
+    var unserved = false;
+    if (catalog.server && d.pincode.isNotEmpty) {
+      final next = d.withMapPincode({for (final p in catalog.pincodes) p.pincode});
+      unserved = next.pincode.isEmpty;
+      ref.read(draftProvider.notifier).update((_) => next);
     }
-    setState(() => _e.remove('loc'));
+    setState(() {
+      _e.remove('loc');
+      unserved ? _e['pin'] = 'pinE' : _e.remove('pin');
+    });
   }
 }
 
