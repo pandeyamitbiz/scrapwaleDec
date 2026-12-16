@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendor_ts/data/repositories.dart';
 import 'package:vendor_ts/core/theme/app_theme.dart';
 import 'package:vendor_ts/features/account/account_pages.dart';
 import 'package:vendor_ts/features/account/help_screens.dart';
@@ -15,7 +16,7 @@ Future<void> _show(WidgetTester t, Widget w) async {
     GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('root'))),
     GoRoute(path: '/x', builder: (_, _) => w),
   ]);
-  await t.pumpWidget(ProviderScope(child: MaterialApp.router(theme: buildTheme(dark: false, hindi: false), routerConfig: router)));
+  await t.pumpWidget(ProviderScope(overrides: [authRepoProvider.overrideWithValue(MockAuthRepository())], child: MaterialApp.router(theme: buildTheme(dark: false, hindi: false), routerConfig: router)));
   unawaited(router.push('/x'));
   await t.pump();
   await t.pump(const Duration(seconds: 3)); // let the mock repositories answer

@@ -13,6 +13,17 @@ export const config = {
   /** Dev only: accept this code instead of an authenticator app. Ignored in production. */
   devFixedTotp: env.NODE_ENV === 'production' ? undefined : env.DEV_FIXED_TOTP,
   sessionHours: 12,
+  /** Customer and vendor app sign-in. */
+  appAuth: {
+    /** Signs access tokens and hashes codes. Unset: derived from SESSION_SECRET. */
+    secret: env.APP_AUTH_SECRET ?? '',
+    /** Dev only: every code is this one and nothing is sent. Ignored in production. */
+    devFixedOtp: env.NODE_ENV === 'production' ? undefined : env.DEV_FIXED_OTP,
+    /** Store reviewer account: set both to let one number sign in with a fixed code. Off by default. */
+    reviewPhone: env.APP_REVIEW_PHONE ?? '',
+    reviewOtp: env.APP_REVIEW_OTP ?? '',
+    dailyCap: Number(env.OTP_DAILY_CAP ?? 500),
+  },
   /** Secrets come only from the server env file. With them unset the webhook rejects everything and sends fail. */
   whatsapp: {
     token: env.WHATSAPP_TOKEN ?? '',

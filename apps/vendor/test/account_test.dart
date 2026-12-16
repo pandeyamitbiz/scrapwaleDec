@@ -11,7 +11,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    c = ProviderContainer();
+    c = ProviderContainer(overrides: [authRepoProvider.overrideWithValue(MockAuthRepository())]);
   });
   tearDown(() => c.dispose());
 
@@ -97,7 +97,7 @@ void main() {
   });
 
   test('deleting an account resolves and the sign-out clears the session', () async {
-    final auth = c.read(authRepoProvider);
+    final AuthRepository auth = MockAuthRepository(); // the offline mock, no server
     await auth.sendOtp('9876543210');
     await auth.verifyOtp('9876543210', '123456');
     expect(await auth.hasSession(), isTrue);

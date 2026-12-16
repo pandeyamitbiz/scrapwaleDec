@@ -10,19 +10,21 @@ import { catalog } from './handlers/catalog.js';
 import { money } from './handlers/money.js';
 import { system } from './handlers/system.js';
 import { registerPublic } from './public.js';
+import { registerAppAuth } from './appAuth.js';
 import { WEBHOOK_PATH, whatsappWebhook } from './whatsapp.js';
 import type { Handler } from './rpc.js';
 
 export const registry: Record<string, Handler> = { ...orders, ...vendors, ...ratings, ...customers, ...catalog, ...money, ...system };
 
 export async function buildApp() {
-  const app = Fastify({ logger: config.production, bodyLimit: 2 * 1024 * 1024 });
+  const app = Fastify({ logger: config.production, bodyLimit: 2 * 1024 * 1024, trustProxy: '127.0.0.1' }); // Caddy is the only proxy, so req.ip is the real caller
   await app.register(cors, { origin: [...config.adminOrigins, ...config.publicOrigins], credentials: true, methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['content-type', 'x-requested-with'] });
   await app.register(cookie);
 
+  // The app routes (/v1/auth, /v1/vendor) use Bearer tokens, not cookies, so they are exempt.
   // A browser form on another site cannot set this header, and CORS only lets our admin origin send it.
   app.addHook('preHandler', async (req) => {
-    if (req.method === 'POST' && !req.url.startsWith('/v1/public/') && req.routeOptions.url !== WEBHOOK_PATH && req.headers['x-requested-with'] !== 'scrapwale-admin') throw new HttpError(403, 'Request not allowed.', 'csrf');
+    if (req.method === 'POST' && !['/v1/public/', '/v1/auth/', '/v1/vendor/'].some((p) => req.url.startsWith(p)) && req.routeOptions.url !== WEBHOOK_PATH && req.headers['x-requested-with'] !== 'scrapwale-admin') throw new HttpError(403, 'Request not allowed.', 'csrf');
   });
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ code: err.code, message: err.message });
@@ -35,6 +37,7 @@ export async function buildApp() {
   });
 
   registerPublic(app);
+  registerAppAuth(app);
   await app.register(whatsappWebhook);
   app.get('/health', async () => { await pool.query('select 1'); return { ok: true }; });
   app.post('/v1/admin/auth/login', async (req, reply) => { const b = req.body as any; return login(req, reply, b?.email, b?.password); });

@@ -9,10 +9,39 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 
-/// Google and WhatsApp sit side by side with the same weight; neither is the secondary route.
+/// Which message explains a failed send.
+String _sendError(Object e) => switch (e) {
+      ApiException(code: 'rate_limited') => 'sRate',
+      ApiException(code: 'not_on_whatsapp') => 'noWaB',
+      _ => 'sErrB',
+    };
+
+/// One tick box with its text; the whole row toggles it.
+class _Consent extends StatelessWidget {
+  const _Consent({required this.value, required this.label, required this.onChanged});
+  final bool value;
+  final String label;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: () => onChanged(!value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Sp.s2),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 24, height: 24, child: Checkbox(value: value, onChanged: (v) => onChanged(v ?? false))),
+            const SizedBox(width: Sp.s3),
+            Expanded(child: Text(label, style: context.tt.bodySmall)),
+          ]),
+        ),
+      );
+}
+
+/// WhatsApp is the only way in.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
   @override
@@ -20,26 +49,6 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  bool _loading = false, _failed = false;
-
-  Future<void> _google() async {
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
-    try {
-      await ref.read(authRepoProvider).signInWithGoogle();
-      await ref.read(customerProvider.notifier).load();
-      if (!mounted) return;
-      HapticFeedback.lightImpact();
-      context.go(ref.read(customerProvider).hasProfile ? '/home' : '/role');
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -74,47 +83,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ],
               ),
             ),
-          if (_failed) ...[
-            const SizedBox(height: Sp.s6),
-            MessageBanner(
-              kind: MsgKind.error,
-              title: ref.t('gErrT'),
-              body: ref.t('gErrB'),
-            ),
-          ],
         ],
       ),
       footer: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SecondaryButton(
-            label: ref.t('google'),
-            leading: _loading
-                ? SizedBox(
-                    width: Sp.s6,
-                    height: Sp.s6,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: c.text,
-                    ),
-                  )
-                : Container(
-                    width: Sp.s6,
-                    height: Sp.s6,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: c.sunken,
-                    ),
-                    child: Text('G', style: context.tt.labelMedium),
-                  ),
-            onPressed: _loading ? null : _google,
-          ),
-          const SizedBox(height: Sp.s2),
-          SecondaryButton(
             label: ref.t('wa'),
             icon: LucideIcons.messageCircle,
-            onPressed: _loading ? null : () => context.push('/phone'),
+            onPressed: () => context.push('/phone'),
           ),
           const SizedBox(height: Sp.s2),
           Text(
@@ -136,7 +113,8 @@ class PhoneScreen extends ConsumerStatefulWidget {
 
 class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   late final _ctrl = TextEditingController(text: ref.read(phoneProvider));
-  bool _err = false, _loading = false, _failed = false;
+  bool _err = false, _loading = false, _agreed = false, _consentErr = false;
+  String? _failed;
 
   @override
   void dispose() {
@@ -150,17 +128,21 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
       setState(() => _err = true);
       return;
     }
+    if (!_agreed) {
+      setState(() => _consentErr = true);
+      return;
+    }
     setState(() {
       _err = false;
-      _failed = false;
+      _failed = null;
       _loading = true;
     });
     ref.read(phoneProvider.notifier).set(phone);
     try {
       await ref.read(authRepoProvider).sendOtp(phone);
       if (mounted) context.push('/otp');
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+    } catch (e) {
+      if (mounted) setState(() => _failed = _sendError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -189,13 +171,24 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               if (_err) setState(() => _err = false);
             },
           ),
-          if (_failed) ...[
+          const SizedBox(height: Sp.s4),
+          _Consent(
+            value: _agreed,
+            label: ref.t('consentReq'),
+            onChanged: (v) => setState(() {
+              _agreed = v;
+              _consentErr = false;
+            }),
+          ),
+          _Consent(
+            value: ref.watch(marketingOptInProvider),
+            label: ref.t('consentOpt'),
+            onChanged: ref.read(marketingOptInProvider.notifier).set,
+          ),
+          if (_consentErr) FieldMsg(ref.t('consentErr')),
+          if (_failed != null) ...[
             const SizedBox(height: Sp.s4),
-            MessageBanner(
-              kind: MsgKind.error,
-              title: ref.t('sErrT'),
-              body: ref.t('sErrB'),
-            ),
+            MessageBanner(kind: MsgKind.error, title: ref.t('sErrT'), body: ref.t(_failed!)),
           ],
         ],
       ),
@@ -243,7 +236,14 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (_left <= 1) t.cancel();
       if (mounted) setState(() => _left = (_left - 1).clamp(0, 99));
+      if (_left == 0) _checkDelivery();
     });
+  }
+
+  Future<void> _checkDelivery() async {
+    final repo = ref.read(authRepoProvider);
+    if (repo is! ApiAuthRepository) return;
+    if (await repo.notOnWhatsApp() && mounted) showToast(context, ref.t('noWaB'));
   }
 
   String _mask(String p) => p.length == 10
@@ -278,13 +278,20 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         case OtpResult.locked:
           setState(() => _state = _OtpState.locked);
       }
+    } catch (_) {
+      if (mounted) showToast(context, ref.t('errT'));
     } finally {
       if (mounted) setState(() => _verifying = false);
     }
   }
 
   Future<void> _resend() async {
-    await ref.read(authRepoProvider).sendOtp(ref.read(phoneProvider));
+    try {
+      await ref.read(authRepoProvider).sendOtp(ref.read(phoneProvider));
+    } catch (e) {
+      if (mounted) showToast(context, ref.t(_sendError(e)));
+      return;
+    }
     if (!mounted) return;
     _otp.currentState?.clear();
     setState(() => _state = _OtpState.idle);
@@ -356,10 +363,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         ],
       ),
       footer: locked
-          ? PrimaryButton(
-              label: ref.t('useGoogle'),
-              onPressed: () => context.go('/login'),
-            )
+          ? PrimaryButton(label: ref.t('chg'), onPressed: () => context.pop())
           : PrimaryButton(
               label: ref.t('verify'),
               loading: _verifying,

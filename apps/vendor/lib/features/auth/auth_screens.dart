@@ -8,8 +8,37 @@ import 'package:go_router/go_router.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
+
+/// Which message explains a failed send.
+String _sendError(Object e) => switch (e) {
+      ApiException(code: 'rate_limited') => 'sRate',
+      ApiException(code: 'not_on_whatsapp') => 'noWaB',
+      _ => 'sErrB',
+    };
+
+/// One tick box with its text; the whole row toggles it.
+class _Consent extends StatelessWidget {
+  const _Consent({required this.value, required this.label, required this.onChanged});
+  final bool value;
+  final String label;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: () => onChanged(!value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Sp.s2),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 24, height: 24, child: Checkbox(value: value, onChanged: (v) => onChanged(v ?? false))),
+            const SizedBox(width: Sp.s3),
+            Expanded(child: Text(label, style: context.tt.bodySmall)),
+          ]),
+        ),
+      );
+}
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -19,7 +48,8 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   late final _ctrl = TextEditingController(text: ref.read(phoneProvider));
-  bool _err = false, _loading = false, _failed = false;
+  bool _err = false, _loading = false, _agreed = false, _consentErr = false;
+  String? _failed;
 
   @override
   void dispose() {
@@ -33,17 +63,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       setState(() => _err = true);
       return;
     }
+    if (!_agreed) {
+      setState(() => _consentErr = true);
+      return;
+    }
     setState(() {
       _err = false;
-      _failed = false;
+      _failed = null;
       _loading = true;
     });
     ref.read(phoneProvider.notifier).set(phone);
     try {
       await ref.read(authRepoProvider).sendOtp(phone);
       if (mounted) context.push('/otp');
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+    } catch (e) {
+      if (mounted) setState(() => _failed = _sendError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -75,12 +109,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             if (_err) setState(() => _err = false);
           },
         ),
-        if (_failed) ...[
+        const SizedBox(height: Sp.s4),
+        _Consent(
+          value: _agreed,
+          label: ref.t('consentReq'),
+          onChanged: (v) => setState(() {
+            _agreed = v;
+            _consentErr = false;
+          }),
+        ),
+        _Consent(
+          value: ref.watch(marketingOptInProvider),
+          label: ref.t('consentOpt'),
+          onChanged: ref.read(marketingOptInProvider.notifier).set,
+        ),
+        if (_consentErr) FieldMsg(ref.t('consentErr')),
+        if (_failed != null) ...[
           const SizedBox(height: Sp.s4),
-          MessageBanner(kind: MsgKind.error, title: ref.t('sErrT'), body: ref.t('sErrB')),
+          MessageBanner(kind: MsgKind.error, title: ref.t('sErrT'), body: ref.t(_failed!)),
         ],
         const SizedBox(height: Sp.s8),
-        Center(child: Text(ref.t('legal'), textAlign: TextAlign.center, style: context.tt.bodySmall)),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           TextBtn(label: ref.t('lgTT'), onPressed: () => context.push('/terms')),
           TextBtn(label: ref.t('lgT'), onPressed: () => context.push('/privacy')),
@@ -128,7 +176,14 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         t.cancel();
       }
       if (mounted) setState(() => _left = (_left - 1).clamp(0, 99));
+      if (_left == 0) _checkDelivery();
     });
+  }
+
+  Future<void> _checkDelivery() async {
+    final repo = ref.read(authRepoProvider);
+    if (repo is! ApiAuthRepository) return;
+    if (await repo.notOnWhatsApp() && mounted) showToast(context, ref.t('noWaB'));
   }
 
   String _mask(String p) => p.length == 10 ? '+91 ${p.substring(0, 2)}••••• ${p.substring(7)}' : '+91 $p';
@@ -174,8 +229,8 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
   Future<void> _resend() async {
     try {
       await ref.read(authRepoProvider).sendOtp(ref.read(phoneProvider));
-    } catch (_) {
-      if (mounted) showToast(context, ref.t('errT'));
+    } catch (e) {
+      if (mounted) showToast(context, ref.t(_sendError(e)));
       return;
     }
     if (!mounted) return;
@@ -225,7 +280,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                 : TextBtn(label: ref.t('resend'), onPressed: _resend),
           ),
       ]),
-      footer: locked ? null : PrimaryButton(label: ref.t('verify'), loading: _verifying, onPressed: _verify),
+      footer: locked ? PrimaryButton(label: ref.t('chg'), onPressed: () => context.pop()) : PrimaryButton(label: ref.t('verify'), loading: _verifying, onPressed: _verify),
     );
   }
 }

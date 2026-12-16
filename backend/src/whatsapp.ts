@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { HttpError } from './db.js';
+import { recordStatus, recordStop } from './notify.js';
 
 export const WEBHOOK_PATH = '/v1/webhooks/whatsapp';
 export type Lang = 'en' | 'hi';
@@ -40,14 +41,16 @@ export async function whatsappWebhook(app: FastifyInstance) {
     }
     let body: any;
     try { body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'Bad request.', 'bad_request'); }
-    // Log only for now. Storing statuses and STOP opt-outs comes with the users and notification_log tables.
+    // A database error answers 500, and Meta then sends the event again.
     for (const entry of body?.entry ?? []) for (const change of entry?.changes ?? []) {
       for (const s of change?.value?.statuses ?? []) {
         app.log.info({ whatsapp: 'status', id: s.id, status: s.status, to: mask(s.recipient_id), errors: s.errors?.map((e: any) => e.code) });
+        await recordStatus(String(s.id), String(s.status), s.errors?.[0]?.code ?? null);
       }
       for (const m of change?.value?.messages ?? []) {
         const stop = /^\s*stop\s*$/i.test(m.text?.body ?? '');
         app.log.info({ whatsapp: stop ? 'opt_out' : 'reply', id: m.id, type: m.type, from: mask(m.from) });
+        if (stop) await recordStop(String(m.from ?? ''));
       }
     }
     return { ok: true };

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'auth_api.dart';
 import 'models.dart';
 
 /// Repository interfaces. Screens talk to these through providers, never to a backend directly.
@@ -159,7 +160,7 @@ class MockVendorRepository implements VendorRepository {
   Future<void> requestDeletion() async => Future<void>.delayed(const Duration(milliseconds: 900));
 }
 
-final authRepoProvider = Provider<AuthRepository>((_) => MockAuthRepository());
+final authRepoProvider = Provider<AuthRepository>((ref) => ApiAuthRepository(ref));
 final vendorRepoProvider = Provider<VendorRepository>((_) => MockVendorRepository());
 
 /// Onboarding draft shared across wizard screens.
