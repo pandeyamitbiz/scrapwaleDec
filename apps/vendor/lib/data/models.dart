@@ -29,6 +29,7 @@ class ShopDraft {
     this.biz = '',
     this.gst = '',
     this.addr = '',
+    this.pincode = '',
     this.shopPhoto = '',
     this.lat = 0,
     this.lng = 0,
@@ -39,6 +40,9 @@ class ShopDraft {
   final Serve? serve;
   final String shop, owner, contact, biz, gst, addr;
 
+  /// 6-digit pincode from the picked map location (drives zone matching).
+  final String pincode;
+
   /// Optional local path of the shop-front photo (mock: not uploaded yet).
   final String shopPhoto;
   final double lat, lng;
@@ -48,7 +52,7 @@ class ShopDraft {
   final Set<String> fixes;
 
   bool get needsBiz => serve != null && serve != Serve.household;
-  bool get hasLocation => addr.isNotEmpty;
+  bool get hasLocation => addr.isNotEmpty && RegExp(r'^\d{6}$').hasMatch(pincode);
 
   ShopDraft copyWith({
     Serve? serve,
@@ -58,6 +62,7 @@ class ShopDraft {
     String? biz,
     String? gst,
     String? addr,
+    String? pincode,
     String? shopPhoto,
     double? lat,
     double? lng,
@@ -72,6 +77,7 @@ class ShopDraft {
         biz: biz ?? this.biz,
         gst: gst ?? this.gst,
         addr: addr ?? this.addr,
+        pincode: pincode ?? this.pincode,
         shopPhoto: shopPhoto ?? this.shopPhoto,
         lat: lat ?? this.lat,
         lng: lng ?? this.lng,

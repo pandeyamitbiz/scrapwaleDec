@@ -178,6 +178,7 @@ class DraftController extends Notifier<ShopDraft> {
         biz: 'Sharma Traders Pvt Ltd',
         gst: '07ABCDE1234F1Z5',
         addr: 'Sector 18, Noida, Uttar Pradesh 201301',
+        pincode: '201301',
         lat: 28.5708,
         lng: 77.3262,
         cats: {'paper', 'iron', 'plastic', 'imetal'},

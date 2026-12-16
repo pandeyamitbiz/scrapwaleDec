@@ -8,7 +8,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test('shop validation requires GST only for industry/both', () {
-    const base = ShopDraft(shop: 'A', owner: 'B', contact: '9876543210', addr: 'x');
+    const base = ShopDraft(shop: 'A', owner: 'B', contact: '9876543210', addr: 'x', pincode: '201301');
     expect(base.copyWith(serve: Serve.household).validateShop(), isEmpty);
     expect(base.copyWith(serve: Serve.both).validateShop().keys, containsAll(['biz', 'gst']));
     expect(base.copyWith(serve: Serve.both, biz: 'Co', gst: '07ABCDE1234F1Z5').validateShop(), isEmpty);

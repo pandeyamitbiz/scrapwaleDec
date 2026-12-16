@@ -29,7 +29,7 @@ class ShopDetails {
 
   /// Field -> i18n error key. Reuses the onboarding rules.
   Map<String, String> validate(Serve serve) =>
-      ShopDraft(serve: serve, shop: shop, owner: owner, contact: phone, biz: biz, gst: gst.trim().toUpperCase(), addr: addr).validateShop();
+      ShopDraft(serve: serve, shop: shop, owner: owner, contact: phone, biz: biz, gst: gst.trim().toUpperCase(), addr: addr, pincode: RegExp(r'\b[1-9]\d{5}\b').firstMatch(addr)?.group(0) ?? '').validateShop();
 }
 
 abstract class ShopRepository {
