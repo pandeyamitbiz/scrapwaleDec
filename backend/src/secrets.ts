@@ -23,12 +23,12 @@ export function decrypt(name: string, blob: string): string {
 }
 
 /** The plain value, or null when it was never set (or cannot be read with the current key). */
-export async function getSecret(db: Db, name: SecretName): Promise<string | null> {
+export async function getSecret(db: Db, name: string): Promise<string | null> {
   const r = (await db.query('select ciphertext from app_secrets where name = $1', [name])).rows[0];
   if (!r) return null;
   try { return decrypt(name, r.ciphertext); } catch { return null; }
 }
-export async function setSecret(db: Db, name: SecretName, value: string | null, by: string) {
+export async function setSecret(db: Db, name: string, value: string | null, by: string) {
   if (!value) { await db.query('delete from app_secrets where name = $1', [name]); return; }
   await db.query(
     `insert into app_secrets (name, ciphertext, updated_by) values ($1,$2,$3)

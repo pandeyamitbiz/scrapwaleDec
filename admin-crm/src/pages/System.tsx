@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { repo } from '../data/repo';
+import { repo, type RazorpayModeStatus } from '../data/repo';
 import type { Settings } from '../data/types';
-import { Badge, ErrorBox, OrderBadge, PageHead, Skeleton } from '../components/ui';
+import { Badge, ConfirmDialog, ErrorBox, OrderBadge, PageHead, Skeleton } from '../components/ui';
 
 export function HealthPage() {
   const { data, error, isLoading, refetch, isFetching } = useQuery({ queryKey: ['health'], queryFn: () => repo.health(), refetchInterval: 30000 });
@@ -91,6 +91,65 @@ function MapsKeyCard() {
   );
 }
 
+const SRC = { crm: 'saved in CRM', env: 'server file' } as const;
+
+/** Razorpay Test or Live. The choice is stored on the server and applies to new vendor payments straight away. Only the last 4 characters of a key id are shown. */
+function RazorpayCard() {
+  const qc = useQueryClient();
+  const { data, error } = useQuery({ queryKey: ['razorpay'], queryFn: () => repo.razorpay.status() });
+  const [tab, setTab] = useState<'test' | 'live'>('test');
+  const [f, setF] = useState({ keyId: '', keySecret: '', webhookSecret: '' });
+  const [confirm, setConfirm] = useState<'test' | 'live' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return <div className="card"><Skeleton n={3} /></div>;
+  const s: RazorpayModeStatus = data[tab];
+  const refresh = () => qc.invalidateQueries({ queryKey: ['razorpay'] });
+  const saveKeys = async () => {
+    setBusy(true);
+    try { await repo.razorpay.setKeys(tab, f); setF({ keyId: '', keySecret: '', webhookSecret: '' }); setMsg({ ok: true, text: `${tab === 'live' ? 'Live' : 'Test'} keys saved (encrypted).` }); await refresh(); }
+    catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  const line = (label: string, set: boolean, source: RazorpayModeStatus['keyIdSource'], hint?: string) =>
+    <div className="row" style={{ justifyContent: 'space-between' }}><span>{label}</span>
+      {set ? <span><Badge tone="good">{hint ? `Set, ends in ${hint}` : 'Set'}</Badge> <span className="muted small">{source ? SRC[source] : ''}</span></span> : <Badge tone="mute">Not set</Badge>}</div>;
+  return (
+    <div className="card stack">
+      <h2>Razorpay payments</h2>
+      <div className="row" style={{ gap: 8 }}>
+        <span>Active now:</span> <Badge tone={data.mode === 'live' ? 'bad' : 'good'}>{data.mode === 'live' ? 'LIVE, real money' : 'TEST, no money moves'}</Badge>
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn" disabled={data.mode === 'test' || !data.test.ready} onClick={() => setConfirm('test')}>Use Test</button>
+        <button className="btn primary" disabled={data.mode === 'live' || !data.live.ready} onClick={() => setConfirm('live')}>Use Live</button>
+      </div>
+      <div className="hint">Applies to new vendor plan payments as soon as you confirm. A payment link opened in the other mode stops working, so vendors tap Pay again. {!data.live.ready && 'Live cannot be chosen until its keys are set.'}{!data.test.ready && ' Test cannot be chosen until its keys are set.'}</div>
+      <div className="row" style={{ gap: 8 }} role="tablist">
+        {(['test', 'live'] as const).map((m) => <button key={m} role="tab" aria-selected={tab === m} className={`btn sm ${tab === m ? 'primary' : ''}`} onClick={() => { setTab(m); setMsg(null); }}>{m === 'test' ? 'Test keys' : 'Live keys'}</button>)}
+      </div>
+      <div className="stack small">
+        {line('Key id', !!s.keyIdHint, s.keyIdSource, s.keyIdHint)}
+        {line('Key secret', s.secretSet, s.secretSource)}
+        {line('Webhook secret', s.webhookSet, s.webhookSource)}
+      </div>
+      {data.keysUpdatedAt && <div className="hint">Keys last changed in the CRM {new Date(data.keysUpdatedAt).toLocaleString()} by {data.keysUpdatedBy}.</div>}
+      <div className="field"><label htmlFor="rzId">Key id (rzp_{tab}_...)</label>
+        <input id="rzId" className="input" autoComplete="off" value={f.keyId} onChange={(e) => setF({ ...f, keyId: e.target.value })} placeholder="Leave blank to keep the current one" /></div>
+      <div className="field"><label htmlFor="rzSec">Key secret</label>
+        <input id="rzSec" className="input" type="password" autoComplete="off" value={f.keySecret} onChange={(e) => setF({ ...f, keySecret: e.target.value })} placeholder="Leave blank to keep the current one" /></div>
+      <div className="field"><label htmlFor="rzHook">Webhook secret</label>
+        <input id="rzHook" className="input" type="password" autoComplete="off" value={f.webhookSecret} onChange={(e) => setF({ ...f, webhookSecret: e.target.value })} placeholder="Leave blank to keep the current one" />
+        <span className="hint">Webhook address in Razorpay: https://api.scrapwale.tech/v1/webhooks/razorpay (events payment.captured, order.paid). Values saved here are stored encrypted and never shown again. They win over the server file.</span></div>
+      {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+      <div><button className="btn primary" disabled={busy || !(f.keyId || f.keySecret || f.webhookSecret)} onClick={saveKeys}>Save {tab} keys</button></div>
+      {confirm && <ConfirmDialog title={confirm === 'live' ? 'Switch to LIVE payments?' : 'Switch to TEST payments?'} danger={confirm === 'live'} confirmLabel={`Use ${confirm}`}
+        body={confirm === 'live' ? 'Vendors will pay real money, and each payment takes a number in the GST invoice series.' : 'Vendor payments become test payments. No money moves, but plans are still extended.'}
+        onConfirm={async () => { await repo.razorpay.setMode(confirm); setMsg({ ok: true, text: `Now using ${confirm}.` }); await refresh(); }} onClose={() => setConfirm(null)} />}
+    </div>
+  );
+}
+
 export function SettingsPage() {
   const { data, error, isLoading } = useQuery({ queryKey: ['settings'], queryFn: () => repo.settings.get() });
   const [s, setS] = useState<Settings>({});
@@ -119,6 +178,7 @@ export function SettingsPage() {
             ))}
           </div>
         ))}
+        <RazorpayCard />
         <MapsKeyCard />
       </div>
     </>

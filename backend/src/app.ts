@@ -9,6 +9,7 @@ import { vendors, ratings, customers } from './handlers/vendors.js';
 import { catalog } from './handlers/catalog.js';
 import { money } from './handlers/money.js';
 import { system } from './handlers/system.js';
+import { prices } from './handlers/prices.js';
 import { registerPublic } from './public.js';
 import { registerAppAuth } from './appAuth.js';
 import { vendorApi } from './vendor/index.js';
@@ -17,7 +18,7 @@ import { RAZORPAY_WEBHOOK_PATH, payments } from './payments.js';
 import { WEBHOOK_PATH, whatsappWebhook } from './whatsapp.js';
 import type { Handler } from './rpc.js';
 
-export const registry: Record<string, Handler> = { ...orders, ...vendors, ...ratings, ...customers, ...catalog, ...money, ...system };
+export const registry: Record<string, Handler> = { ...orders, ...vendors, ...ratings, ...customers, ...catalog, ...money, ...system, ...prices };
 
 export async function buildApp() {
   const app = Fastify({ logger: config.production, bodyLimit: 2 * 1024 * 1024, trustProxy: '127.0.0.1' }); // Caddy is the only proxy, so req.ip is the real caller

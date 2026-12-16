@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from './db.js';
-import { activeKeys, addMonths, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, validPayment, validWebhook, type Mode } from './razorpay.js';
+import { activeKeys, addMonths, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, validWebhook, webhookSecretFor, type Mode } from './razorpay.js';
 
 export const RAZORPAY_WEBHOOK_PATH = '/v1/webhooks/razorpay';
 
@@ -50,7 +50,7 @@ export async function settle(db: Db, orderId: string, paymentId: string) {
 async function confirm(order: any, paymentId: string) {
   const keys = keysFor(order.mode as Mode);
   // After a switch to live, an old test order must not buy a plan.
-  if (!keys || order.mode !== config.razorpay.mode) throw bad('This payment link is no longer valid.');
+  if (!keys || order.mode !== razorpayMode()) throw bad('This payment link is no longer valid.');
   let p = await fetchPayment(keys, paymentId);
   if (p.order_id !== order.id || p.amount !== order.amount_paise) throw bad('This payment does not match the order.');
   if (p.status === 'authorized') p = await capturePayment(keys, paymentId, order.amount_paise);
@@ -70,7 +70,7 @@ export async function payments(app: FastifyInstance) {
       `select g.*, p.name as plan, v.phone, v.owner from gateway_orders g join fee_plans p on p.id = g.plan_id join vendors v on v.id = g.vendor_id
         where g.token = $1 and g.created_at > now() - interval '1 hour'`, [token])).rows[0];
     reply.type('text/html').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');
-    const keys = o && o.mode === config.razorpay.mode ? keysFor(o.mode) : null;
+    const keys = o && o.mode === razorpayMode() ? keysFor(o.mode) : null;
     if (!o || !keys) return page('<h2>This link has expired</h2><p>Go back to the Scrapwale Vendor app and tap Pay again.</p>');
     if (o.status === 'Paid') return page('<h2>Payment received</h2><p>You can go back to the app.</p>');
     const options = {
@@ -113,14 +113,14 @@ b.onclick = open; open();
       const raw = req.body as Buffer;
       const signature = req.headers['x-razorpay-signature'];
       // Test and live webhooks point at the same address and have their own secrets.
-      const mode = (['test', 'live'] as const).find((m) => validWebhook(raw, signature, config.razorpay[m].webhookSecret));
+      const mode = (['test', 'live'] as const).find((m) => validWebhook(raw, signature, webhookSecretFor(m)));
       if (!Buffer.isBuffer(raw) || !mode) throw new HttpError(403, 'Bad signature.', 'forbidden');
       const event = JSON.parse(raw.toString('utf8'));
       const p = event?.payload?.payment?.entity;
       if (!['payment.captured', 'order.paid'].includes(event?.event) || !p?.order_id) return { ok: true };
       const order = (await pool.query('select * from gateway_orders where id = $1', [p.order_id])).rows[0];
       // Unknown or already handled orders are acknowledged so Razorpay stops resending them.
-      if (order && order.status !== 'Paid' && order.mode === mode && mode === config.razorpay.mode) await confirm(order, p.id);
+      if (order && order.status !== 'Paid' && order.mode === mode && mode === razorpayMode()) await confirm(order, p.id);
       return { ok: true };
     });
   });

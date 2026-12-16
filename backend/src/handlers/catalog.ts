@@ -7,9 +7,9 @@ import type { Category, Zone, ZoneResolution } from '../../../admin-crm/src/data
 
 const key = (s: string, z: string, seg: string) => `${s}|${z}|${seg}`;
 /** New price after a percent change. Rounded to 50 paise (the step prices use), never below 50. */
-const applyPercent = (paise: number, percent: number) => Math.max(50, Math.round((paise * (1 + percent / 100)) / 50) * 50);
+export const applyPercent = (paise: number, percent: number) => Math.max(50, Math.round((paise * (1 + percent / 100)) / 50) * 50);
 
-async function setCell(ctx: Ctx, sub: string, zone: string, seg: string, paise: number, how: string, note?: string) {
+export async function setCell(ctx: Ctx, sub: string, zone: string, seg: string, paise: number, how: string, note?: string) {
   const old = (await ctx.db.query('select paise from prices where subtype_id=$1 and zone_id=$2 and segment=$3', [sub, zone, seg])).rows[0]?.paise as number | undefined;
   await ctx.db.query(
     `insert into prices (subtype_id, zone_id, segment, paise) values ($1,$2,$3,$4) on conflict (subtype_id, zone_id, segment) do update set paise = excluded.paise`, [sub, zone, seg, paise]);

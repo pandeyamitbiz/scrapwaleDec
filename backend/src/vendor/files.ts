@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import { bad } from '../db.js';
 
 export const UPLOAD_DIR = resolve(process.env.UPLOAD_DIR ?? 'uploads');
@@ -26,4 +26,11 @@ export async function saveFile(userId: string, id: string, data: Buffer) {
 
 export async function dataUrl(path: string, mime: string) {
   return `data:${mime};base64,${(await readFile(join(UPLOAD_DIR, path))).toString('base64')}`;
+}
+
+/** Deletes a stored file. A path that would leave the upload folder is ignored. */
+export async function removeFile(path: string) {
+  const full = resolve(UPLOAD_DIR, path);
+  if (!full.startsWith(UPLOAD_DIR + sep)) return;
+  await rm(full, { force: true });
 }

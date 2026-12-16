@@ -1,4 +1,5 @@
 import { SECRET_NAMES, getSecret, setSecret, type SecretName } from '../secrets.js';
+import { keyValue, keysFor, loadRazorpay, razorpayMode, razorpaySecretName, type KeyField, type Mode } from '../razorpay.js';
 import { audit, notFound } from '../db.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
@@ -57,7 +58,7 @@ export const system: Record<string, Handler> = {
     for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'offer_timeout_s', 'shortlist_size', 'max_split_vendors']) need(/^\d+$/.test(s[k] ?? ''), `${k.replaceAll('_', ' ')} must be a whole number.`);
     need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
     need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
-    for (const [k, v] of Object.entries(s)) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
+    for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_')) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
     await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
   }),
   /** Which keys are set, never their values. `hint` is the last 4 characters. */
@@ -77,6 +78,36 @@ export const system: Record<string, Handler> = {
     need(v === '' || /^[A-Za-z0-9_\-]{20,128}$/.test(v), 'That does not look like a Google API key. Paste only the key.');
     await setSecret(ctx.db, name as SecretName, v || null, ctx.actor);
     await audit(ctx.db, ctx.actor, v ? 'Secret set' : 'Secret removed', name);
+  }),
+  /** Razorpay state for the Settings page. Only the last 4 characters of an id are ever returned; secrets are only reported as set or not. */
+  'razorpay.status': h('settings.edit', async (ctx) => {
+    const one = (mode: Mode) => {
+      const id = keyValue(mode, 'key_id'), sec = keyValue(mode, 'key_secret'), hook = keyValue(mode, 'webhook');
+      return { keyIdHint: id.value ? id.value.slice(-4) : undefined, keyIdSource: id.source, secretSet: !!sec.value, secretSource: sec.source, webhookSet: !!hook.value, webhookSource: hook.source, ready: !!keysFor(mode) };
+    };
+    const row = (await ctx.db.query(`select updated_at, updated_by from app_secrets where name like 'razorpay\\_%' order by updated_at desc limit 1`)).rows[0];
+    return { mode: razorpayMode(), test: one('test'), live: one('live'), keysUpdatedAt: row ? new Date(row.updated_at).toISOString() : undefined, keysUpdatedBy: row?.updated_by };
+  }),
+  'razorpay.setMode': h('settings.edit', async (ctx, mode: Mode) => {
+    need(mode === 'test' || mode === 'live', 'Pick Test or Live.');
+    need(keysFor(mode), `The ${mode} keys are not set yet. Add the key id and secret first (a ${mode} key starts with rzp_${mode}_).`);
+    const before = razorpayMode();
+    await ctx.db.query(`insert into settings (key, value) values ('razorpay_mode', $1) on conflict (key) do update set value = excluded.value`, [mode]);
+    await loadRazorpay(ctx.db);
+    await audit(ctx.db, ctx.actor, 'Razorpay mode changed', `${before} to ${mode}`);
+  }),
+  /** Keys pasted here are stored encrypted and win over the server env file. A blank field keeps what is there. Values are never written to the audit log. */
+  'razorpay.setKeys': h('settings.edit', async (ctx, mode: Mode, v: { keyId?: string; keySecret?: string; webhookSecret?: string }) => {
+    need(mode === 'test' || mode === 'live', 'Pick Test or Live.');
+    const set: [KeyField, string][] = [];
+    const id = (v.keyId ?? '').trim(), sec = (v.keySecret ?? '').trim(), hook = (v.webhookSecret ?? '').trim();
+    if (id) { need(new RegExp(`^rzp_${mode}_[A-Za-z0-9]{8,40}$`).test(id), `A ${mode} key id starts with rzp_${mode}_. Check you are in the ${mode} tab.`); set.push(['key_id', id]); }
+    if (sec) { need(/^[A-Za-z0-9]{16,64}$/.test(sec), 'That does not look like a Razorpay key secret.'); set.push(['key_secret', sec]); }
+    if (hook) { need(hook.length >= 8 && hook.length <= 100 && !/\s/.test(hook), 'The webhook secret needs 8 to 100 characters, no spaces.'); set.push(['webhook', hook]); }
+    need(set.length, 'Nothing to save.');
+    for (const [f, val] of set) await setSecret(ctx.db, razorpaySecretName(mode, f), val, ctx.actor);
+    await loadRazorpay(ctx.db);
+    await audit(ctx.db, ctx.actor, 'Razorpay keys changed', `${mode}: ${set.map(([f]) => f).join(', ')}`);
   }),
   'templates.list': h('templates.edit', async (ctx) => (await ctx.db.query('select * from notification_templates order by audience, event')).rows.map(tplFrom)),
   'templates.save': h('templates.edit', async (ctx, t: NotificationTemplate) => {
