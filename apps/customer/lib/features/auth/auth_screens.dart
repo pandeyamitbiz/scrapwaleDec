@@ -53,7 +53,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final c = context.c;
     return FlowScaffold(
-      topPad: Sp.s10,
+      center: true,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -151,6 +151,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   @override
   Widget build(BuildContext context) {
     return FlowScaffold(
+      center: true,
       leading: BackBtn(onTap: () => context.pop()),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -266,20 +267,25 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
           HapticFeedback.lightImpact();
           await ref.read(customerProvider.notifier).load();
           if (!mounted) return;
-          context.go(ref.read(customerProvider).hasProfile ? '/home' : '/role');
+          context.go(ref.read(customerProvider).hasProfile ? '/home' : '/name');
         case OtpResult.wrong:
           HapticFeedback.mediumImpact();
+          _otp.currentState?.clear();
           setState(() {
             _state = _OtpState.wrong;
             _triesLeft = r.triesLeft;
           });
         case OtpResult.expired:
+          _otp.currentState?.clear();
           setState(() => _state = _OtpState.expired);
         case OtpResult.locked:
           setState(() => _state = _OtpState.locked);
       }
     } catch (_) {
-      if (mounted) showToast(context, ref.t('errT'));
+      if (mounted) {
+        _otp.currentState?.clear();
+        showToast(context, ref.t('errT'));
+      }
     } finally {
       if (mounted) setState(() => _verifying = false);
     }
@@ -315,25 +321,24 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     };
     final mm = '0:${_left.toString().padLeft(2, '0')}';
     return FlowScaffold(
+      center: true,
       leading: BackBtn(onTap: () => context.pop()),
       body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(ref.t('ot'), style: context.tt.titleLarge),
+          Text(ref.t('ot'), textAlign: TextAlign.center, style: context.tt.titleLarge),
           const SizedBox(height: Sp.s2),
           Text(
             ref.t('ob', {'p': _mask(ref.watch(phoneProvider))}),
+            textAlign: TextAlign.center,
             style: context.tt.bodyLarge!.copyWith(color: c.textMuted),
           ),
           Padding(
             padding: const EdgeInsets.only(top: Sp.s2),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextBtn(
-                label: ref.t('chg'),
-                flush: true,
-                onPressed: () => context.pop(),
-              ),
+            child: TextBtn(
+              label: ref.t('chg'),
+              flush: true,
+              onPressed: () => context.pop(),
             ),
           ),
           const SizedBox(height: Sp.s4),
@@ -341,10 +346,14 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             key: _otp,
             hasError: err,
             enabled: !locked,
-            onChanged: (v) => setState(() {
-              _code = v;
-              if (_state == _OtpState.incomplete) _state = _OtpState.idle;
-            }),
+            onChanged: (v) {
+              setState(() {
+                _code = v;
+                if (_state != _OtpState.idle && _state != _OtpState.locked) _state = _OtpState.idle;
+              });
+              // The sixth digit checks the code at once.
+              if (v.length == 6 && !_verifying) _verify();
+            },
           ),
           if (err) Center(child: FieldMsg(msg)),
           const SizedBox(height: Sp.s6),
@@ -369,74 +378,6 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
               loading: _verifying,
               onPressed: _verify,
             ),
-    );
-  }
-}
-
-/// First-time setup: Household or Industry. The other can be added later from Account.
-class RoleScreen extends ConsumerStatefulWidget {
-  const RoleScreen({super.key});
-  @override
-  ConsumerState<RoleScreen> createState() => _RoleScreenState();
-}
-
-class _RoleScreenState extends ConsumerState<RoleScreen> {
-  Profile? _sel;
-  bool _err = false;
-
-  Future<void> _go() async {
-    if (_sel == null) {
-      setState(() => _err = true);
-      return;
-    }
-    if (_sel == Profile.household) {
-      context.push('/name');
-    } else {
-      await ref.read(customerProvider.notifier).createIndustry();
-      if (mounted) context.go('/kyc');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final has = ref.watch(customerProvider).profiles;
-    final adding = has.isNotEmpty;
-    return FlowScaffold(
-      topPad: Sp.s10,
-      leading: adding ? BackBtn(onTap: () => context.pop()) : null,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(ref.t('rt'), style: context.tt.titleLarge),
-          const SizedBox(height: Sp.s2),
-          Text(
-            ref.t('rb'),
-            style: context.tt.bodyLarge!.copyWith(color: context.c.textMuted),
-          ),
-          const SizedBox(height: Sp.s6),
-          for (final r in const [
-            (Profile.household, 'hh', 'hhS', LucideIcons.house),
-            (Profile.industry, 'ind', 'indS', LucideIcons.package),
-          ])
-            if (!has.contains(r.$1)) ...[
-              OptionTile(
-                selected: _sel == r.$1,
-                onTap: () => setState(() {
-                  _sel = r.$1;
-                  _err = false;
-                }),
-                title: ref.t(r.$2),
-                subtitle: ref.t(r.$3),
-                icon: r.$4,
-                topAlign: true,
-                subtitleBody: true,
-              ),
-              const SizedBox(height: Sp.s3),
-            ],
-          if (_err) FieldMsg(ref.t('rErr')),
-        ],
-      ),
-      footer: PrimaryButton(label: ref.t('cont'), onPressed: _go),
     );
   }
 }
@@ -472,7 +413,6 @@ class _NameScreenState extends ConsumerState<NameScreen> {
   @override
   Widget build(BuildContext context) {
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

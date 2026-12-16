@@ -2,25 +2,34 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
+import { UNITS, unitShort } from '../data/types';
 import { Badge, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `x-${Date.now()}`;
 
-interface NameDialog { title: string; name: string; active?: boolean; showActive: boolean; save(name: string, active: boolean): Promise<void> }
+interface NameDialog { title: string; name: string; active?: boolean; showActive: boolean; unit?: string; showUnit?: boolean; save(name: string, active: boolean, unit: string): Promise<void> }
 
 function NameModal({ d, onClose }: { d: NameDialog; onClose(): void }) {
   const [name, setName] = useState(d.name);
   const [active, setActive] = useState(d.active ?? true);
+  const [unit, setUnit] = useState(d.unit ?? 'kg');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   async function go() {
     setBusy(true); setErr('');
-    try { await d.save(name, active); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+    try { await d.save(name, active, unit); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
   return (
     <Modal title={d.title} onClose={onClose}>
       <div className="field"><label htmlFor="nm">Name</label>
         <input id="nm" className="input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} autoFocus /></div>
+      {d.showUnit && (
+        <div className="field"><label htmlFor="un">Sold and counted in</label>
+          <select id="un" className="input" value={unit} onChange={(e) => setUnit(e.target.value)}>
+            {UNITS.map((u) => <option key={u.code} value={u.code}>{u.label}</option>)}
+          </select>
+          <div className="hint">The price in the price matrix is per this unit. Customers and vendors both see it.</div></div>
+      )}
       {d.showActive && (
         <label className="row small"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (shown in the apps and price matrix)</label>
       )}
@@ -59,19 +68,19 @@ export function CatalogPage() {
               <tbody>
                 {c.subtypes.map((s) => (
                   <tr key={s.id} style={s.active === false ? { opacity: 0.6 } : undefined}>
-                    <td>{s.name}</td>
+                    <td>{s.name} <span className="muted small">per {unitShort(s.unit)}</span></td>
                     <td>{s.active === false && <Badge>Hidden</Badge>}</td>
                     <td className="right"><button className="btn sm ghost" onClick={() => setDlg({
-                      title: `Edit ${s.name}`, name: s.name, active: s.active !== false, showActive: true,
-                      save: async (n, a) => { await repo.catalog.saveSubtype(c.id, { id: s.id, name: n, active: a }); await refresh(); await qc.invalidateQueries({ queryKey: ['prices'] }); },
+                      title: `Edit ${s.name}`, name: s.name, active: s.active !== false, showActive: true, showUnit: true, unit: s.unit ?? 'kg',
+                      save: async (n, a, u) => { await repo.catalog.saveSubtype(c.id, { id: s.id, name: n, active: a, unit: u }); await refresh(); await qc.invalidateQueries({ queryKey: ['prices'] }); },
                     })}>Edit</button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
             <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setDlg({
-              title: `New item in ${c.name}`, name: '', showActive: false,
-              save: async (n) => { await repo.catalog.saveSubtype(c.id, { id: `${c.id}-${slug(n)}`, name: n }); await refresh(); await qc.invalidateQueries({ queryKey: ['prices'] }); },
+              title: `New item in ${c.name}`, name: '', showActive: false, showUnit: true,
+              save: async (n, _a, u) => { await repo.catalog.saveSubtype(c.id, { id: `${c.id}-${slug(n)}`, name: n, unit: u }); await refresh(); await qc.invalidateQueries({ queryKey: ['prices'] }); },
             })}>Add item</button>
           </div>
         ))}

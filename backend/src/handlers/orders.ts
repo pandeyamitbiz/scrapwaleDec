@@ -23,8 +23,12 @@ export const orders: Record<string, Handler> = {
   'orders.get': h('orders.view', (ctx, id) => getOrder(ctx.db, id)),
   /** Photos vendors took of the scrap while weighing it. */
   'orders.photos': h('orders.view', async (ctx, id: string) => (await ctx.db.query(
-    `select u.id, u.uploaded_at, v.shop from vendor_uploads u join order_assignments a on a.id = u.assignment_id join vendors v on v.id = a.vendor_id
-      where a.order_id = $1 and u.kind = 'pickup_photo' order by u.uploaded_at`, [id])).rows.map((r) => ({ id: r.id, vendor: r.shop, uploadedAt: new Date(r.uploaded_at).toISOString() }))),
+    `select u.id, u.uploaded_at, u.lat, u.lng, u.accuracy_m, u.captured_at, u.distance_m, v.shop from vendor_uploads u join order_assignments a on a.id = u.assignment_id join vendors v on v.id = a.vendor_id
+      where a.order_id = $1 and u.kind = 'pickup_photo' order by u.uploaded_at`, [id])).rows.map((r) => ({
+    id: r.id, vendor: r.shop, uploadedAt: new Date(r.uploaded_at).toISOString(),
+    // Where and when the photo was taken, and how far that was from the customer's address.
+    lat: r.lat, lng: r.lng, accuracyM: r.accuracy_m, capturedAt: r.captured_at ? new Date(r.captured_at).toISOString() : null, distanceM: r.distance_m,
+  }))),
   'orders.openPhoto': h('orders.view', async (ctx, orderId: string, photoId: string) => {
     // Only this order's pickup photos: the same table holds identity documents, which need vendors.kyc.
     const r = (await ctx.db.query(

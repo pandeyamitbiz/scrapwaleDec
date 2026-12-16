@@ -39,7 +39,7 @@ export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Pr
   return ids.filter((i) => byId.has(i)).map((id): Order => {
     const r = byId.get(id)!;
     const its: OrderItem[] = items.rows.filter((i) => i.order_id === id).map((i) => ({
-      category: i.category, subtype: i.subtype, subtypeId: i.subtype_id ?? undefined, estKg: i.est_kg, actualKg: i.actual_kg ?? undefined,
+      category: i.category, subtype: i.subtype, subtypeId: i.subtype_id ?? undefined, estKg: i.est_kg, actualKg: i.actual_kg ?? undefined, unit: i.unit ?? 'kg',
       ratePaise: i.rate_paise, assignmentId: i.assignment_id ?? undefined,
     }));
     const assignments: OrderAssignment[] = asg.rows.filter((a) => a.order_id === id).map((a) => ({

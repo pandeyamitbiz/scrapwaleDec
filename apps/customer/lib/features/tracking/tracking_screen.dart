@@ -43,28 +43,31 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
     vsync: this,
     duration: const Duration(seconds: 8),
   );
-  int _radius = 3;
-  Timer? _r1, _r2;
+  Timer? _tick;
   OrderStatus? _last;
+  bool _refreshedAtZero = false;
 
   @override
   void initState() {
     super.initState();
     startLoad('tracking', load: ref.read(ordersProvider.notifier).refresh);
-    _r1 = Timer(
-      const Duration(seconds: 3),
-      () => mounted ? setState(() => _radius = 5) : null,
-    );
-    _r2 = Timer(
-      const Duration(seconds: 6),
-      () => mounted ? setState(() => _radius = 8) : null,
-    );
+    // One tick a second keeps the 10:00 countdown moving.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final o = ref.read(ordersProvider.notifier).byId(widget.orderId);
+      if (o == null || o.waitLeftS == null) return;
+      // At 00:00 ask the server once what happened, so the message switches without waiting for the next poll.
+      if (o.waitLeftNow() == 0 && !_refreshedAtZero) {
+        _refreshedAtZero = true;
+        ref.read(ordersProvider.notifier).refresh().catchError((_) {});
+      }
+      setState(() {});
+    });
   }
 
   @override
   void dispose() {
-    _r1?.cancel();
-    _r2?.cancel();
+    _tick?.cancel();
     _drive.dispose();
     super.dispose();
   }
@@ -103,6 +106,65 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// The wait for a vendor: a 10:00 countdown with a filling line, or the message that our team will assign one.
+  Widget _waitCard(Order o) {
+    final c = context.c;
+    final left = o.waitLeftNow();
+    if (o.adminReview || left == null || left <= 0) {
+      return AppCard(
+        child: Column(
+          children: [
+            const SizedBox(height: Sp.s2),
+            IconTile(LucideIcons.clipboardCheck, size: 28, box: 56),
+            const SizedBox(height: Sp.s3),
+            Text(ref.t('tkRecvT'), textAlign: TextAlign.center, style: context.tt.titleMedium),
+            const SizedBox(height: Sp.s2),
+            Text(
+              ref.t('tkRecvB'),
+              textAlign: TextAlign.center,
+              style: context.tt.bodyMedium!.copyWith(color: c.textMuted),
+            ),
+            const SizedBox(height: Sp.s2),
+          ],
+        ),
+      );
+    }
+    final total = (o.waitTotalS ?? 600).clamp(1, 86400);
+    final mm = (left ~/ 60).toString().padLeft(2, '0');
+    final ss = (left % 60).toString().padLeft(2, '0');
+    return AppCard(
+      child: Column(
+        children: [
+          const SizedBox(height: Sp.s2),
+          Semantics(
+            liveRegion: false,
+            label: ref.t('tkWaitSem', {'m': left ~/ 60, 's': left % 60}),
+            child: ExcludeSemantics(
+              child: Text(
+                '$mm:$ss',
+                style: context.tt.displayMedium!.copyWith(
+                  color: c.primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: Sp.s3),
+          _FillBar(value: (1 - left / total).clamp(0.0, 1.0)),
+          const SizedBox(height: Sp.s4),
+          Text(ref.t('tkH1'), textAlign: TextAlign.center, style: context.tt.titleMedium),
+          const SizedBox(height: Sp.s1),
+          Text(
+            ref.t('tkWaitB'),
+            textAlign: TextAlign.center,
+            style: context.tt.bodyMedium!.copyWith(color: c.textMuted),
+          ),
+          const SizedBox(height: Sp.s2),
+        ],
       ),
     );
   }
@@ -156,8 +218,6 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       ),
     );
   }
-
-  Widget _radar() => const _Radar();
 
   Widget _mapBox() {
     final c = context.c;
@@ -387,39 +447,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       case OrderStatus.searching:
         hero = Column(
           children: [
-            Padding(
-              padding: pad,
-              child: AppCard(
-                child: Column(
-                  children: [
-                    _radar(),
-                    Text(
-                      ref.t('tkH1'),
-                      style: context.tt.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: Sp.s1),
-                    Text(
-                      ref.t('tkB1'),
-                      style: context.tt.bodyMedium!.copyWith(
-                        color: c.textMuted,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: Sp.s3),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        ref.t('tkR', {'n': _radius}),
-                        style: context.tt.labelMedium!.copyWith(
-                          color: c.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            Padding(padding: pad, child: _waitCard(o)),
             _stepper(cur),
           ],
         );
@@ -546,66 +574,26 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
   }
 }
 
-/// `.ctr`: three pulsing rings around a truck badge (stops animating when reduced motion is on).
-class _Radar extends StatefulWidget {
-  const _Radar();
-  @override
-  State<_Radar> createState() => _RadarState();
-}
-
-class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
-  late final AnimationController _a = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _a.dispose();
-    super.dispose();
-  }
-
+/// A line that fills from left to right as the wait goes on. Each second it glides to the next value.
+class _FillBar extends StatelessWidget {
+  const _FillBar({required this.value});
+  final double value;
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final still = MediaQuery.of(context).disableAnimations;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Sp.s4),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
       child: SizedBox(
-        width: Sp.s16 * 2,
-        height: Sp.s16 * 2,
-        child: AnimatedBuilder(
-          animation: _a,
-          builder: (_, _) => Stack(
-            alignment: Alignment.center,
-            children: [
-              for (var i = 0; i < 3; i++)
-                () {
-                  final t = still ? .5 : ((_a.value + i * (1 / 3)) % 1.0);
-                  final scale = .4 + 1.2 * t;
-                  return Opacity(
-                    opacity: still ? .3 : .7 * (1 - t),
-                    child: Transform.scale(
-                      scale: scale.clamp(.4, 1.6) > 1 ? 1 : scale,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: c.primary, width: 2),
-                        ),
-                      ),
-                    ),
-                  );
-                }(),
-              Container(
-                width: Sp.s16 * 2 * .32,
-                height: Sp.s16 * 2 * .32,
-                decoration: BoxDecoration(
-                  color: c.primarySubtle,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(LucideIcons.truck, size: 24, color: c.primary),
-              ),
-            ],
+        height: Sp.s2,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: value),
+          duration: const Duration(seconds: 1),
+          curve: Curves.linear,
+          builder: (_, v, _) => LinearProgressIndicator(
+            value: v,
+            minHeight: Sp.s2,
+            color: c.primary,
+            backgroundColor: c.sunken,
           ),
         ),
       ),

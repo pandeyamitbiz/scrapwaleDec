@@ -25,7 +25,7 @@ export interface Candidate { vendorId: string; shop: string; km: number; online:
  * serves the order pincode, and covers at least one of the wanted items. Nearest shop first.
  * `onlineOnly` is true for automatic matching; admins see offline vendors too.
  */
-export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], opts: { onlineOnly: boolean; excludeVendors?: string[]; adminOutsideZones?: boolean }): Promise<Candidate[]> {
+export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], opts: { onlineOnly: boolean; excludeVendors?: string[]; adminOutsideZones?: boolean; maxKm?: number }): Promise<Candidate[]> {
   const o = (await db.query('select * from orders where id = $1', [orderId])).rows[0];
   if (!o) return [];
   // A pickup outside every zone has no pincode to match on. An admin may still hand it to any vendor in the same city.
@@ -44,7 +44,7 @@ export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], 
   return rows.map((v): Candidate => ({
     vendorId: v.id, shop: v.shop, online: v.online, km: Math.round(km(v, o) * 100) / 100,
     covers: wantIdx.filter((i) => { const it = items.find((x) => x.idx === i); return it?.category_id && v.cats.includes(it.category_id); }),
-  })).filter((c) => c.covers.length > 0).sort((a, b) => a.km - b.km || a.vendorId.localeCompare(b.vendorId));
+  })).filter((c) => c.covers.length > 0 && (opts.maxKm === undefined || c.km <= opts.maxKm)).sort((a, b) => a.km - b.km || a.vendorId.localeCompare(b.vendorId));
 }
 
 /** Keeps order.status, vendor, needs_admin and the item/assignment links in step with the assignments. */
@@ -98,7 +98,9 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
     return { offered: 0, unassigned: pending };
   }
   const declined = (await db.query(`select distinct vendor_id from order_assignments where order_id = $1 and status in ('Declined','Expired')`, [orderId])).rows.map((r) => r.vendor_id);
-  const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined });
+  // Automatic matching only reaches vendors within the radius (default 10 km). An admin can pick anyone.
+  const radius = await setting(db, 'match_radius_km', 10);
+  const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius });
   const shortN = await setting(db, 'shortlist_size', 3);
   const maxSplit = await setting(db, 'max_split_vendors', 3);
   const timeout = await setting(db, 'offer_timeout_s', 45);
@@ -250,10 +252,26 @@ export async function createOrder(db: PoolClient, input: {
       served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced]);
   let idx = 0;
   for (const l of lines) await db.query(
-    'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise) values ($1,$2,$3,$4,$5,$6,$7)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, l.rate]);
+    'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise, unit) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, l.rate, l.s.unit ?? 'kg']);
+  await db.query("update orders set wait_ends_at = now() + ($2 || ' seconds')::interval where id = $1", [id, String(await setting(db, 'customer_wait_s', 600))]);
   await addEvent(db, id, 'Created', 'Customer');
   await db.query('update customers set orders = orders + 1 where id = $1', [cust.id]);
   if (input.matchNow !== false && !input.slot) await matchOrder(db, id);
   else if (input.slot) await db.query('update orders set hub_note = $2 where id = $1', [id, 'Will be matched 30 minutes before the slot.']);
   return id;
+}
+
+/**
+ * Worker tick: an ASAP pickup that no vendor has accepted within the wait window (setting `customer_wait_s`, 10 minutes)
+ * is handed to the admins. Offers already out stay open, so a late accept still works.
+ */
+export async function escalateStale(db: Db): Promise<number> {
+  const due = (await db.query(
+    `select id from orders where status in ('Searching','NoVendorFound') and slot_at is null and escalated_at is null
+        and wait_ends_at is not null and wait_ends_at < now() order by wait_ends_at limit 50`)).rows;
+  for (const d of due) {
+    await db.query('update orders set escalated_at = now(), needs_admin = true where id = $1', [d.id]);
+    await addEvent(db, d.id, 'No vendor accepted in time. Waiting for an admin to assign one', 'System (matching)');
+  }
+  return due.length;
 }

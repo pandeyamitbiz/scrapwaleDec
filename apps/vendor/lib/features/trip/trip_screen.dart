@@ -7,9 +7,13 @@ import 'package:go_router/go_router.dart';
 import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
+import '../../core/i18n/strings_geo.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
+import '../../data/geo_service.dart';
+import '../../data/location_proof.dart';
 import '../../data/vendor_data.dart';
 import 'dispute_widgets.dart';
 
@@ -26,7 +30,8 @@ class WeighRow {
   final String cat, qty, rate;
   final String? origCat; // category the customer listed; null if the vendor added this line
   final double? est; // customer's estimate for that listed category
-  bool get perPiece => !server && isPerPiece(cat);
+  String get unit => unitOf(cat);
+  bool get perPiece => isCountUnit(unit);
   bool get changed => origCat != cat;
 
   WeighRow copyWith({String? cat, String? qty, String? rate}) => WeighRow(id: id, cat: cat ?? this.cat, qty: qty ?? this.qty, rate: rate ?? this.rate, origCat: origCat, est: est, idx: idx, server: server);
@@ -42,6 +47,7 @@ class TripState {
     this.rows = const [],
     this.prices = const {},
     this.photoPaths = const [],
+    this.photoFixes = const {},
     this.errs = const {},
     this.problem,
   });
@@ -53,10 +59,12 @@ class TripState {
   /// Local file paths of the photos taken for this pickup; they are uploaded with the weights. A path can be
   /// empty in tests, which shows a placeholder thumbnail.
   final List<String> photoPaths;
+  /// Where and when each photo was taken, by path.
+  final Map<String, LocationFix> photoFixes;
   int get photos => photoPaths.length;
   final Map<String, String> errs; // q_<rowId>, r_<rowId>, none, photos -> i18n key
 
-  TripState copyWith({Pickup? pickup, bool? loading, bool? error, bool? busy, bool? weighing, List<WeighRow>? rows, Map<String, num>? prices, List<String>? photoPaths, Map<String, String>? errs, Object? problem}) => TripState(
+  TripState copyWith({Pickup? pickup, bool? loading, bool? error, bool? busy, bool? weighing, List<WeighRow>? rows, Map<String, num>? prices, List<String>? photoPaths, Map<String, LocationFix>? photoFixes, Map<String, String>? errs, Object? problem}) => TripState(
         problem: problem ?? this.problem,
         pickup: pickup ?? this.pickup,
         loading: loading ?? this.loading,
@@ -66,6 +74,7 @@ class TripState {
         rows: rows ?? this.rows,
         prices: prices ?? this.prices,
         photoPaths: photoPaths ?? this.photoPaths,
+        photoFixes: photoFixes ?? this.photoFixes,
         errs: errs ?? this.errs,
       );
 
@@ -137,9 +146,25 @@ class TripController extends Notifier<TripState> {
   /// Start tracking: from here the customer sees the vendor's live location.
   /// Backend later: transition-order(Enroute) + periodic writes to vendor_locations.
   Future<bool> start() => _guard(() => _repo.transition(_id, PickupStatus.ontheway));
-  Future<bool> arrive() => _guard(() => _repo.transition(_id, PickupStatus.arrived));
+  /// "Reached" needs a good GPS reading at the customer's address.
+  Future<bool> arrive() => _guard(() async => _repo.transition(_id, PickupStatus.arrived, fix: await _needNear()));
   /// Not allowed while the order is disputed: the vendor pays only after the admin decides.
-  Future<bool> pay() async => state.pickup?.status == PickupStatus.disputed ? false : _guard(() => _repo.completePaid(_id));
+  /// Completing also needs the vendor to be at the customer's address.
+  Future<bool> pay() async => state.pickup?.status == PickupStatus.disputed ? false : _guard(() async => _repo.completePaid(_id, fix: await _needNear()));
+
+  /// Reads the phone's location and checks it against the customer's pin. The server checks again; this gives the answer sooner.
+  Future<LocationFix> _needNear() async {
+    final lang = ref.read(langProvider);
+    final (res, fix) = await ref.read(locationSourceProvider).fix();
+    final why = fixProblem(lang, res, fix);
+    if (why != null) throw ApiException(422, res == GpsResult.ok ? 'location_weak' : 'location_needed', why);
+    final p = state.pickup;
+    if (fix != null && p?.lat != null && p?.lng != null) {
+      final d = metresBetween(fix.lat, fix.lng, p!.lat!, p.lng!);
+      if (d - fix.accuracyM > kNearMetres) throw ApiException(422, 'too_far', geoStr(lang, 'locFar', {'d': fmtDistance(d)}));
+    }
+    return fix!;
+  }
   Future<bool> reply(String text) => _guard(() => _repo.respondDispute(_id, text));
 
   /// Dev-only stand-ins for the customer app and the admin CRM.
@@ -197,12 +222,17 @@ class TripController extends Notifier<TripState> {
     state = state.copyWith(rows: state.rows.where((r) => r.id != id).toList(), errs: {...state.errs}..removeWhere((k, _) => k.endsWith('_$id')));
   }
 
-  void addPhoto([String path = '']) {
-    if (state.photos < maxPhotos) state = state.copyWith(photoPaths: [...state.photoPaths, path], errs: _without('photos'));
+  void addPhoto([String path = '', LocationFix? fix]) {
+    if (state.photos < maxPhotos) {
+      state = state.copyWith(photoPaths: [...state.photoPaths, path], photoFixes: fix == null ? null : {...state.photoFixes, path: fix}, errs: _without('photos'));
+    }
   }
 
   void removePhoto() {
-    if (state.photos > 0) state = state.copyWith(photoPaths: state.photoPaths.sublist(0, state.photos - 1));
+    if (state.photos > 0) {
+      final gone = state.photoPaths.last;
+      state = state.copyWith(photoPaths: state.photoPaths.sublist(0, state.photos - 1), photoFixes: {...state.photoFixes}..remove(gone));
+    }
   }
 
   /// Returns the error map (empty means the form can be sent).
@@ -239,7 +269,7 @@ class TripController extends Notifier<TripState> {
     if (validate().isNotEmpty) return false;
     final w = state.weighed;
     final photos = state.photoPaths;
-    final ok = await _guard(() => _repo.submitVerification(_id, w, photos));
+    final ok = await _guard(() => _repo.submitVerification(_id, w, photos, shots: state.photoFixes));
     if (ok && ref.mounted) state = state.copyWith(weighing: false);
     return ok;
   }
@@ -477,6 +507,14 @@ class _StageView extends ConsumerWidget {
               _InfoRow(Icons.person_outline, pickup.name, bold: true),
               const SizedBox(height: Sp.s2),
               _InfoRow(Icons.place_outlined, live ? pickup.addr : pickup.area),
+              if (live) ...[
+                const SizedBox(height: Sp.s3),
+                SecondaryButton(
+                  label: ref.tg('navBtn'),
+                  icon: Icons.navigation_outlined,
+                  onPressed: () => openDirections(context, ref, lat: pickup.lat, lng: pickup.lng, address: pickup.addr),
+                ),
+              ],
               const SizedBox(height: Sp.s2),
               _InfoRow(Icons.inventory_2_outlined, pickup.items),
             ]),
@@ -504,6 +542,7 @@ class _StageView extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s3, Sp.s4, Sp.s3),
         decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.border))),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (st == PickupStatus.ontheway || st == PickupStatus.verifying) Padding(padding: const EdgeInsets.only(bottom: Sp.s2), child: Text(ref.tg('nearNote', {'m': kNearMetres.round()}), style: context.tt.bodySmall, textAlign: TextAlign.center)),
           ?btn,
           if (st == PickupStatus.disputed) TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup.phone.isEmpty ? kCustomerPhone : pickup.phone)),
           if (live)
@@ -601,7 +640,7 @@ class _TotalsCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: Sp.s1),
             child: Row(children: [
-              Expanded(child: Text('${ref.catName(l.cat)} · ${fmtQty(l.qty)} ${ref.t(l.perPiece ? 'uPc' : 'uKg')} × ₹${l.rate}', style: context.tt.bodyMedium)),
+              Expanded(child: Text('${ref.catName(l.cat)} · ${fmtQty(l.qty)} ${ref.t(unitKey(unitOf(l.cat)))} × ₹${l.rate}', style: context.tt.bodyMedium)),
               Text(rupees(l.total), style: context.tt.bodyMedium),
             ]),
           ),
@@ -722,7 +761,7 @@ class _RowCard extends ConsumerWidget {
     final c = context.c;
     final s = ref.watch(tripProvider);
     final ctl = ref.read(tripProvider.notifier);
-    final unit = ref.t(row.perPiece ? 'uPc' : 'uKg');
+    final unit = ref.t(unitKey(row.unit));
     final q = double.tryParse(row.qty) ?? 0;
     final r = num.tryParse(row.rate) ?? 0;
 
@@ -865,6 +904,7 @@ class _PhotosCard extends ConsumerWidget {
           Text('${s.photos}/$minPhotos', style: context.tt.labelMedium!.copyWith(color: s.photos >= minPhotos ? c.success : c.textMuted)),
         ]),
         Text(ref.t('trPhotosB', {'n': maxPhotos}), style: context.tt.bodySmall),
+        Text(ref.tg('shotNote'), style: context.tt.bodySmall),
         const SizedBox(height: Sp.s3),
         Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
           for (var i = 0; i < s.photos; i++)
@@ -886,8 +926,12 @@ class _PhotosCard extends ConsumerWidget {
             InkWell(
               borderRadius: Rd.mdR,
               onTap: () async {
-                final path = await captureImage(context, ref);
-                if (path != null) ctl.addPhoto(path);
+                final label = 'Scrapwale pickup ${ref.read(tripProvider).pickup?.id ?? ''}';
+                final shot = await captureProofPhoto(context, ref, label: label);
+                if (shot != null) {
+                  ctl.addPhoto(shot.path, shot.fix);
+                  if (context.mounted) showToast(context, ref.tg('shotTaken'));
+                }
               },
               child: Container(
                 width: Sp.s16,

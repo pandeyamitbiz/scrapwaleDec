@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 
 import 'account_data.dart';
 import 'auth_api.dart';
+import 'location_proof.dart';
 import 'models.dart';
 import 'repositories.dart';
 import 'vendor_data.dart';
@@ -251,7 +252,13 @@ class ApiRatesRepository implements RatesRepository {
   ApiRatesRepository(Ref ref) : _api = _Api(ref);
   final _Api _api;
 
-  Future<List<Json>> _prices() async => _list((await _api.get('prices'))['prices']);
+  Future<List<Json>> _prices() async {
+    final rows = _list((await _api.get('prices'))['prices']);
+    for (final p in rows) {
+      subtypeUnits[p['subtypeId'] as String] = p['unit'] as String? ?? 'kg';
+    }
+    return rows;
+  }
 
   /// One row per scrap type in the shop's categories. The server knows which, so `cats` is not sent.
   @override
@@ -301,6 +308,9 @@ String _when(Json p) {
   return '${d.day} ${_months[d.month - 1]}, $h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}';
 }
 
+/// Short unit name for a one-line list; the screens translate their own.
+String _unitName(Object? u) => switch (u) { 'pc' => 'pc', 'ton' => 'tonne', _ => (u as String?) ?? 'kg' };
+
 String _kg(Object? v) {
   final d = (v as num? ?? 0).toDouble();
   return d == d.roundToDouble() ? '${d.toInt()}' : '$d';
@@ -313,11 +323,15 @@ Pickup pickupFromJson(Json p) {
     _ => PickupStatus.values.firstWhere((s) => s.name == stage, orElse: () => PickupStatus.accepted),
   };
   final items = _list(p['items']);
+  for (final i in items) {
+    final id = i['subtypeId'] as String?;
+    if (id != null && i['unit'] != null) subtypeUnits[id] = i['unit'] as String;
+  }
   final area = [p['area'] as String? ?? '', p['pincode'] as String? ?? ''].where((s) => s.isNotEmpty).join(' ');
   final weighed = [
     for (final i in items)
       if (((i['actualKg'] as num?) ?? 0) > 0)
-        WeighedLine(idx: i['idx'] as int, cat: i['subtypeId'] as String? ?? '', perPiece: false, qty: (i['actualKg'] as num).toDouble(), rate: _rupees(i['ratePaise'])),
+        WeighedLine(idx: i['idx'] as int, cat: i['subtypeId'] as String? ?? '', perPiece: isCountUnit(i['unit'] as String? ?? 'kg'), qty: (i['actualKg'] as num).toDouble(), rate: _rupees(i['ratePaise'])),
   ];
   final dispute = p['dispute'] as Json?;
   return Pickup(
@@ -329,13 +343,13 @@ Pickup pickupFromJson(Json p) {
     addr: area,
     lat: (p['lat'] as num?)?.toDouble(),
     lng: (p['lng'] as num?)?.toDouble(),
-    items: items.map((i) => '${i['subtype']} ~${_kg(i['estKg'])} kg').join(', '),
+    items: items.map((i) => '${i['subtype']} ~${_kg(i['estKg'])} ${_unitName(i['unit'])}').join(', '),
     price: rupees(_rupees(p['totalPaise'] ?? p['estimatePaise'])),
     when: _when(p),
     status: status,
     lines: [
       for (final i in items)
-        PickupLine(i['subtypeId'] as String? ?? '', (i['estKg'] as num).toDouble(), idx: i['idx'] as int, rate: _rupees(i['ratePaise'])),
+        PickupLine(i['subtypeId'] as String? ?? '', (i['estKg'] as num).toDouble(), perPiece: isCountUnit(i['unit'] as String? ?? 'kg'), idx: i['idx'] as int, rate: _rupees(i['ratePaise'])),
     ],
     weighed: status == PickupStatus.verifying || status == PickupStatus.disputed || status == PickupStatus.done ? weighed : const [],
     dispute: dispute == null || (dispute['reason'] == '' && dispute['decision'] == null && status != PickupStatus.disputed)
@@ -362,15 +376,17 @@ class ApiOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> transition(String id, PickupStatus to) async => _api.post('pickups/$id/${to == PickupStatus.ontheway ? 'start' : 'arrive'}');
+  Future<void> transition(String id, PickupStatus to, {LocationFix? fix}) async =>
+      _api.post('pickups/$id/${to == PickupStatus.ontheway ? 'start' : 'arrive'}', {if (fix != null) 'location': fix.toJson()});
 
   @override
   Future<void> release(String id) async => _api.post('pickups/$id/release');
 
   @override
-  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos) async {
+  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos, {Map<String, LocationFix> shots = const {}}) async {
     for (final p in photos) {
-      await _api.upload('pickup_photo?assignmentId=$id', p);
+      final q = {'assignmentId': id, ...?shots[p]?.toQuery()};
+      await _api.upload('pickup_photo?${Uri(queryParameters: q).query}', p);
     }
     await _api.post('pickups/$id/verify', {
       'lines': [
@@ -380,7 +396,7 @@ class ApiOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> completePaid(String id) async => _api.post('pickups/$id/paid');
+  Future<void> completePaid(String id, {LocationFix? fix}) async => _api.post('pickups/$id/paid', {if (fix != null) 'location': fix.toJson()});
 
   @override
   Future<void> respondDispute(String id, String reply) async => _api.post('pickups/$id/dispute-reply', {'reply': reply});
@@ -433,7 +449,7 @@ class ApiHomeRepository implements HomeRepository {
       area: '${o['area']} ${o['pincode'] ?? ''}'.trim(),
       distanceKm: (o['distanceKm'] as num?)?.toDouble(),
       estimate: _rupees(o['estimatePaise']),
-      items: _list(o['items']).map((i) => '${i['subtype']} ~${_kg(i['estKg'])} kg').join(', '),
+      items: _list(o['items']).map((i) => '${i['subtype']} ~${_kg(i['estKg'])} ${_unitName(i['unit'])}').join(', '),
       industry: o['segment'] == 'Industry',
       secondsLeft: o['secondsLeft'] as int,
     );

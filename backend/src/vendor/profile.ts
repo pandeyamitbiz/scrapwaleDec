@@ -4,6 +4,7 @@ import { setting } from '../matching.js';
 import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { MAX_FILE_BYTES, saveFile } from './files.js';
+import { nearOrder } from './proof.js';
 import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
 
@@ -147,20 +148,25 @@ export function profileRoutes(app: FastifyInstance) {
     const data = req.body as Buffer;
     if (!Buffer.isBuffer(data) || !data.length) throw bad('Choose a file to upload.');
     let assignmentId: number | null = null;
+    let shot: Awaited<ReturnType<typeof nearOrder>> | null = null;
     if (kind === 'pickup_photo') {
       const v = await requireVendor(pool, req);
       assignmentId = Number((req.query as any).assignmentId);
-      const own = Number.isInteger(assignmentId) && (await pool.query(
-        `select 1 from order_assignments a left join vendor_trips t on t.assignment_id = a.id where a.id = $1 and a.vendor_id = $2 and a.status = 'Accepted' and coalesce(t.stage, 'accepted') = 'arrived'`,
-        [assignmentId, v.id])).rowCount;
+      const own = Number.isInteger(assignmentId) ? (await pool.query(
+        `select o.lat, o.lng from order_assignments a join orders o on o.id = a.order_id left join vendor_trips t on t.assignment_id = a.id
+          where a.id = $1 and a.vendor_id = $2 and a.status = 'Accepted' and coalesce(t.stage, 'accepted') = 'arrived'`,
+        [assignmentId, v.id])).rows[0] : undefined;
       if (!own) throw new HttpError(404, 'Pickup not found.', 'not_found');
+      // Each scrap photo carries where and when it was taken, and must be taken at the customer's address.
+      const q = req.query as any;
+      shot = await nearOrder(pool, { lat: q.lat, lng: q.lng, accuracyM: q.acc, at: q.at, mocked: q.mocked === '1' }, own, 6 * 3600_000);
     } else if (!DOC_KINDS.includes(kind)) throw bad('Unknown document.');
     const recent = (await pool.query(`select count(*)::int as n from vendor_uploads where user_id = $1 and uploaded_at > now() - interval '1 day'`, [req.appUser!.userId])).rows[0].n;
     if (recent >= 100) throw new HttpError(429, 'Too many uploads today. Please try again tomorrow.', 'rate_limited');
     const id = newId('F');
     const f = await saveFile(req.appUser!.userId, id, data);
-    await pool.query('insert into vendor_uploads (id, user_id, kind, assignment_id, file_name, mime, size_kb, path) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [id, req.appUser!.userId, kind, assignmentId, `${kind}.${f.ext}`, f.mime, f.sizeKb, f.path]);
+    await pool.query('insert into vendor_uploads (id, user_id, kind, assignment_id, file_name, mime, size_kb, path, lat, lng, accuracy_m, captured_at, distance_m) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
+      [id, req.appUser!.userId, kind, assignmentId, `${kind}.${f.ext}`, f.mime, f.sizeKb, f.path, shot?.lat ?? null, shot?.lng ?? null, shot?.accuracyM ?? null, shot?.at ?? null, shot?.distanceM ?? null]);
     return { id, kind };
   });
 
@@ -220,7 +226,7 @@ export function profileRoutes(app: FastifyInstance) {
     const zone = (await pool.query(
       `select zone_id from pincodes where pincode = coalesce($2, (select min(pincode) from vendor_service_pincodes where vendor_id = $1))`, [v.id, v.pincode])).rows[0]?.zone_id;
     const { rows } = await pool.query(
-      `select s.id as "subtypeId", s.name as subtype, c.id as "categoryId", c.name as category, pl.paise as "vendorPaise", pr.paise as "ourPaise"
+      `select s.id as "subtypeId", s.name as subtype, s.unit, c.id as "categoryId", c.name as category, pl.paise as "vendorPaise", pr.paise as "ourPaise"
          from vendor_categories vc join categories c on c.id = vc.category_id join subtypes s on s.category_id = c.id and s.active
          left join vendor_price_list pl on pl.vendor_id = vc.vendor_id and pl.subtype_id = s.id
          left join prices pr on pr.subtype_id = s.id and pr.zone_id = $2 and pr.segment = $3

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bad, HttpError, pool, tx, type Db } from '../db.js';
 import { addEvent, matchOrder, respondOffer } from '../matching.js';
+import { nearOrder } from './proof.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 
 const PHOTOS_NEEDED = 2;
@@ -29,7 +30,7 @@ function stageOf(a: any, o: any, t: any): string {
 /** Pickup as the vendor sees it: only their own items. The customer's number is shown while the job is open. */
 async function view(db: Db, a: any, o: any, t: any) {
   const items = (await db.query(
-    `select oi.idx, oi.subtype_id, oi.category, oi.subtype, oi.est_kg, oi.actual_kg, oi.rate_paise, s.category_id
+    `select oi.idx, oi.subtype_id, oi.category, oi.subtype, oi.est_kg, oi.actual_kg, oi.rate_paise, oi.unit, s.category_id
        from order_items oi left join subtypes s on s.id = oi.subtype_id where oi.order_id = $1 and oi.assignment_id = $2 order by oi.idx`, [o.id, a.id])).rows;
   const stage = stageOf(a, o, t);
   const live = !['done', 'cancelled'].includes(stage);
@@ -44,7 +45,7 @@ async function view(db: Db, a: any, o: any, t: any) {
     area: o.area, address: live ? o.address_line ?? null : null, pincode: o.pincode, lat: live ? o.lat : null, lng: live ? o.lng : null,
     slot: o.slot, createdAt: new Date(o.created_at).toISOString(),
     estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0), totalPaise: total,
-    items: items.map((i) => ({ idx: i.idx, subtypeId: i.subtype_id, categoryId: i.category_id, category: i.category, subtype: i.subtype, estKg: i.est_kg, actualKg: weighed ? i.actual_kg : null, ratePaise: i.rate_paise })),
+    items: items.map((i) => ({ idx: i.idx, subtypeId: i.subtype_id, categoryId: i.category_id, category: i.category, subtype: i.subtype, estKg: i.est_kg, actualKg: weighed ? i.actual_kg : null, ratePaise: i.rate_paise, unit: i.unit })),
     dispute: o.status === 'Disputed' || o.resolution ? { reason: o.dispute_reason ?? '', reply: t?.reply ?? null, decision: o.resolution?.note ?? null } : null,
   };
 }
@@ -82,11 +83,11 @@ export function tripRoutes(app: FastifyInstance) {
         where a.vendor_id = $1 and a.status = 'Offered' and a.expires_at > now() order by a.expires_at`, [v.id])).rows;
     const offers = [];
     for (const r of rows) {
-      const items = (await pool.query('select category, subtype, est_kg, rate_paise from order_items where order_id = $1 and assignment_id = $2 order by idx', [r.order_id, r.id])).rows;
+      const items = (await pool.query('select category, subtype, est_kg, rate_paise, unit from order_items where order_id = $1 and assignment_id = $2 order by idx', [r.order_id, r.id])).rows;
       offers.push({
         id: String(r.id), area: r.area, pincode: r.pincode, segment: r.segment, slot: r.slot, distanceKm: r.distance_km, secondsLeft: Math.floor(Number(r.left)),
         estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0),
-        items: items.map((i) => ({ category: i.category, subtype: i.subtype, estKg: i.est_kg })),
+        items: items.map((i) => ({ category: i.category, subtype: i.subtype, estKg: i.est_kg, unit: i.unit })),
       });
     }
     return { offers };
@@ -145,9 +146,12 @@ export function tripRoutes(app: FastifyInstance) {
     await addEvent(db, o.id, `${v.shop} is on the way`, `vendor ${v.id}`);
     await syncOrder(db, o.id);
   });
-  step('arrive', ['ontheway'], async (db, _req, { v, a, o }) => {
+  /** "Reached" only counts when the phone is at the customer's address. Where and when is kept for disputes. */
+  step('arrive', ['ontheway'], async (db, req, { v, a, o }) => {
+    const fix = await nearOrder(db, body(req).location, o);
     await setStage(db, a.id, 'arrived');
-    await addEvent(db, o.id, `${v.shop} reached the pickup`, `vendor ${v.id}`);
+    await db.query('update vendor_trips set arrive_lat=$2, arrive_lng=$3, arrive_acc_m=$4, arrive_at=$5, arrive_dist_m=$6 where assignment_id=$1', [a.id, fix.lat, fix.lng, fix.accuracyM, fix.at, fix.distanceM]);
+    await addEvent(db, o.id, `${v.shop} reached the pickup`, `vendor ${v.id}`, fix.distanceM === null ? 'No customer pin to check against' : `${fix.distanceM} m from the address`);
     await syncOrder(db, o.id);
   });
 
@@ -164,7 +168,7 @@ export function tripRoutes(app: FastifyInstance) {
     for (const l of lines) {
       const qty = Math.round(Number(l?.kg) * 100) / 100;
       if (!(qty > 0) || qty > 100000) throw bad('Every weight must be more than 0.');
-      const s = (await db.query('select s.id, s.name, c.name as cname from subtypes s join categories c on c.id = s.category_id where s.id = $1', [String(l.subtypeId)])).rows[0];
+      const s = (await db.query('select s.id, s.name, s.unit, c.name as cname from subtypes s join categories c on c.id = s.category_id where s.id = $1', [String(l.subtypeId)])).rows[0];
       if (!s) throw bad('That scrap type is not in our list.');
       const item = l.idx === undefined || l.idx === null ? undefined : mine.find((m) => m.idx === Number(l.idx));
       if (l.idx !== undefined && l.idx !== null && (!item || seen.has(item.idx))) throw bad('That item is not on this pickup.');
@@ -174,10 +178,10 @@ export function tripRoutes(app: FastifyInstance) {
       total += Math.round(qty * rate);
       if (item) {
         seen.add(item.idx);
-        await db.query('update order_items set category=$3, subtype=$4, subtype_id=$5, actual_kg=$6, rate_paise=$7 where order_id=$1 and idx=$2', [o.id, item.idx, s.cname, s.name, s.id, qty, rate]);
+        await db.query('update order_items set category=$3, subtype=$4, subtype_id=$5, actual_kg=$6, rate_paise=$7, unit=$8 where order_id=$1 and idx=$2', [o.id, item.idx, s.cname, s.name, s.id, qty, rate, s.unit]);
       } else {
-        await db.query('insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, actual_kg, rate_paise, assignment_id) values ($1,$2,$3,$4,$5,0,$6,$7,$8)',
-          [o.id, next++, s.cname, s.name, s.id, qty, rate, a.id]);
+        await db.query('insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, actual_kg, rate_paise, assignment_id, unit) values ($1,$2,$3,$4,$5,0,$6,$7,$8,$9)',
+          [o.id, next++, s.cname, s.name, s.id, qty, rate, a.id, s.unit]);
       }
     }
     // Listed items the vendor left out were not there.
@@ -188,10 +192,12 @@ export function tripRoutes(app: FastifyInstance) {
   });
 
   /** The vendor paid the customer directly (cash or UPI). Scrapwale takes no part in that money. */
-  step('paid', ['verifying'], async (db, _req, { v, a, o }) => {
+  step('paid', ['verifying'], async (db, req, { v, a, o }) => {
+    const fix = await nearOrder(db, body(req).location, o);
     await setStage(db, a.id, 'done');
+    await db.query('update vendor_trips set paid_lat=$2, paid_lng=$3, paid_acc_m=$4, paid_at=$5, paid_dist_m=$6 where assignment_id=$1', [a.id, fix.lat, fix.lng, fix.accuracyM, fix.at, fix.distanceM]);
     await db.query('update vendors set completed = completed + 1 where id = $1', [v.id]);
-    await addEvent(db, o.id, `${v.shop} paid the customer`, `vendor ${v.id}`);
+    await addEvent(db, o.id, `${v.shop} paid the customer`, `vendor ${v.id}`, fix.distanceM === null ? undefined : `${fix.distanceM} m from the address`);
     await syncOrder(db, o.id);
   });
 

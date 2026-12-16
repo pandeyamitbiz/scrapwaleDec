@@ -4,6 +4,7 @@ import { buildApp } from '../src/app.js';
 import { signAccess } from '../src/appAuth.js';
 import { pool, tx } from '../src/db.js';
 import { releaseScheduled } from '../src/customer/index.js';
+import { escalateStale } from '../src/matching.js';
 import { addVendor, reset } from './fixture.js';
 
 let app: FastifyInstance;
@@ -168,15 +169,16 @@ describe('orders', () => {
     expect((await get(`orders/${o.id}`)).json()).toMatchObject({ status: 'assigned', vendors: ['Shop A'], vendorPhone: '+91 9855555555', canCancel: true, canReschedule: false });
     await vpost(`pickups/${offer.id}/start`, VP);
     expect((await get(`orders/${o.id}`)).json().status).toBe('enroute');
-    await vpost(`pickups/${offer.id}/arrive`, VP);
+    const loc = { location: { lat: 28.5, lng: 77.0, accuracyM: 10, at: new Date().toISOString() } };
+    await vpost(`pickups/${offer.id}/arrive`, VP, loc);
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
-    for (let i = 0; i < 2; i++) await app.inject({ method: 'POST', url: `/v1/vendor/files/pickup_photo?assignmentId=${offer.id}`, headers: { ...auth(VP, 'vendor'), 'content-type': 'image/png' }, payload: png });
+    for (let i = 0; i < 2; i++) await app.inject({ method: 'POST', url: `/v1/vendor/files/pickup_photo?assignmentId=${offer.id}&lat=28.5&lng=77&acc=10&at=${encodeURIComponent(new Date().toISOString())}`, headers: { ...auth(VP, 'vendor'), 'content-type': 'image/png' }, payload: png });
     const v = await vpost(`pickups/${offer.id}/verify`, VP, { lines: [{ idx: 0, subtypeId: 'iron', kg: 4.5 }, { idx: 1, subtypeId: 'news', kg: 3 }] });
     expect(v.statusCode).toBe(200);
     const mid = (await get(`orders/${o.id}`)).json();
     expect(mid).toMatchObject({ status: 'verifying', canCancel: false });
     expect(mid.lines.map((l: any) => l.actualKg)).toEqual([4.5, 3]);
-    await vpost(`pickups/${offer.id}/paid`, VP);
+    await vpost(`pickups/${offer.id}/paid`, VP, loc);
     const done = (await get(`orders/${o.id}`)).json();
     expect(done).toMatchObject({ status: 'completed', totalPaise: 7500 });
     expect((await post(`orders/${o.id}/rate`, { stars: 6 })).statusCode).toBe(400);
@@ -225,7 +227,7 @@ describe('google maps key', () => {
     globalThis.fetch = (async (u: any) => { called = String(u); return new Response(JSON.stringify({ status: 'OK', results: [{ formatted_address: 'Rohini, Delhi 110085', geometry: { location: { lat: 28.7, lng: 77.1 } }, address_components: [{ types: ['postal_code'], long_name: '110085' }] }] })); }) as any;
     try {
       const r = (await get('places?q=rohini sector 8')).json();
-      expect(r.results[0]).toEqual({ label: 'Rohini, Delhi 110085', lat: 28.7, lng: 77.1, pincode: '110085' });
+      expect(r.results[0]).toMatchObject({ label: 'Rohini, Delhi 110085', lat: 28.7, lng: 77.1, pincode: '110085', served: true, servedArea: 'Rohini 8' });
       expect(called).toContain(KEY);
       await user('919866666666');
       const v = await app.inject({ method: 'GET', url: '/v1/vendor/places?q=rohini+sector+8', headers: auth('919866666666', 'vendor') });
@@ -233,5 +235,64 @@ describe('google maps key', () => {
     } finally { globalThis.fetch = real; }
     await registry['secrets.set'].fn(ctx, 'google_maps_key', '');
     expect((await get('places?q=rohini')).json().code).toBe('maps_off');
+  });
+});
+
+describe('units, address details and the wait for a vendor', () => {
+  it('books an item in its own unit, with a decimal quantity, and shows the unit back', async () => {
+    await pool.query(`update subtypes set unit = 'm' where id = 'pet'`);
+    const addr = await household();
+    expect((await get('catalog?segment=Household&pincode=110085')).json().categories.flatMap((c: any) => c.items).find((i: any) => i.id === 'pet').unit).toBe('m');
+    const o = (await post('orders', { segment: 'Household', addressId: addr, items: [{ subtypeId: 'pet', kg: 2.5 }, { subtypeId: 'iron', kg: 4 }] })).json();
+    expect(o.lines.map((l: any) => [l.name, l.kg, l.unit])).toEqual([['PET', 2.5, 'm'], ['Iron', 4, 'kg']]);
+    await pool.query(`update subtypes set unit = 'pc' where id = 'pet'`); // a later change does not touch the order
+    expect((await get(`orders/${o.id}`)).json().lines[0].unit).toBe('m');
+  });
+  it('stores the house, floor, landmark and the pin the customer dropped', async () => {
+    await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
+    const a = (await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Floor 2, Near temple, Gali 3', pincode: '110085', house: 'B-12', floor: '2', landmark: 'Near temple', lat: 28.51, lng: 77.01 })).json();
+    expect(a).toMatchObject({ house: 'B-12', floor: '2', landmark: 'Near temple', lat: 28.51, lng: 77.01 });
+    // A pin far from the pincode is ignored and the pincode's centre is used.
+    const b = (await post('addresses', { segment: 'Household', label: 'Work', line: 'Plot 9, Ring Road', pincode: '110085', lat: 19.07, lng: 72.87 })).json();
+    expect(b).toMatchObject({ lat: 28.5, lng: 77 });
+  });
+  it('reads the address under a pin and says whether we pick up there', async () => {
+    const { registry } = await import('../src/app.js');
+    const ctx = { db: pool as any, actor: 'admin@t.test', perms: [] as any };
+    await user(PHONE);
+    expect((await get('places/reverse?lat=28.5&lng=77.0')).json().code).toBe('maps_off');
+    await registry['secrets.set'].fn(ctx, 'google_maps_key', 'AIzaSyA-1234567890abcdefghijklmnopQRST');
+    expect((await get('places/reverse?lat=0&lng=0')).statusCode).toBe(400);
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ status: 'OK', results: [{
+      formatted_address: 'B-12, Sector 8, Rohini, Delhi 110085', types: ['street_address'], geometry: { location: { lat: 28.5001, lng: 77.0001 } },
+      address_components: [
+        { types: ['street_number'], long_name: 'B-12' }, { types: ['route'], long_name: 'Gali 3' }, { types: ['sublocality_level_1'], long_name: 'Rohini' },
+        { types: ['locality'], long_name: 'Delhi' }, { types: ['postal_code'], long_name: '110085' }],
+    }] }))) as any;
+    try {
+      const r = (await get('places/reverse?lat=28.5&lng=77.0')).json().result;
+      expect(r).toMatchObject({ house: 'B-12', street: 'Gali 3', locality: 'Rohini', city: 'Delhi', pincode: '110085', served: true, lat: 28.5, lng: 77 });
+    } finally { globalThis.fetch = real; await registry['secrets.set'].fn(ctx, 'google_maps_key', ''); }
+  });
+  it('counts down 10 minutes while vendors are asked, then tells the customer the team will assign one', async () => {
+    await addVendor('A');
+    const addr = await household();
+    const o = (await place(addr)).json();
+    expect(o).toMatchObject({ status: 'searching', adminReview: false, waitTotalS: 600 });
+    expect(o.waitLeftS).toBeGreaterThan(590);
+    await pool.query(`update orders set wait_ends_at = now() - interval '1 second' where id = $1`, [o.id]);
+    expect((await get(`orders/${o.id}`)).json()).toMatchObject({ adminReview: true, waitLeftS: 0 });
+    expect(await tx((db) => escalateStale(db))).toBe(1);
+    expect(await tx((db) => escalateStale(db))).toBe(0);
+    const row = (await pool.query('select needs_admin, escalated_at from orders where id = $1', [o.id])).rows[0];
+    expect(row.needs_admin).toBe(true); expect(row.escalated_at).not.toBeNull();
+    expect((await get(`orders/${o.id}`)).json().adminReview).toBe(true);
+  });
+  it('shows the message at once when no vendor is within 10 km', async () => {
+    await addVendor('FAR', { offsetLat: 0.2 }); // about 22 km away
+    const o = (await place(await household())).json();
+    expect(o).toMatchObject({ raw: 'NoVendorFound', adminReview: true });
+    expect((await pool.query('select needs_admin from orders where id = $1', [o.id])).rows[0].needs_admin).toBe(true);
   });
 });

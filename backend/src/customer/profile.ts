@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { MAX_FILE_BYTES, saveFile } from '../vendor/files.js';
+import { km } from '../geo.js';
 import { body, newId, phoneLabel, profilesOf, requireProfile, segmentOf, text } from './common.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
@@ -81,6 +82,8 @@ export function profileRoutes(app: FastifyInstance) {
   // ---- addresses -------------------------------------------------------
   const addressRow = (a: any, segment: string, area: string, city: string) => ({
     id: a.id as string, segment, label: a.label as string, line: a.line as string, pincode: a.pincode as string, area, city, isDefault: a.is_default as boolean,
+    house: (a.house as string | null) ?? null, floor: (a.floor as string | null) ?? null, landmark: (a.landmark as string | null) ?? null,
+    lat: a.lat as number, lng: a.lng as number,
   });
   app.get('/v1/customer/addresses', async (req) => {
     const rows = (await pool.query(
@@ -100,7 +103,12 @@ export function profileRoutes(app: FastifyInstance) {
     if ((await db.query('select count(*)::int as n from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rows[0].n >= 10) throw bad('You can save up to 10 addresses.');
     const first = !(await db.query('select 1 from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rowCount;
     const id = newId('A');
-    await db.query('insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, profile.id, label, line, p.pincode, p.lat, p.lng, first]);
+    // The pin the customer dropped is used when it is in India and near the pincode; otherwise the middle of the pincode.
+    const pinLat = Number(b.lat), pinLng = Number(b.lng);
+    const good = Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98 && km({ lat: pinLat, lng: pinLng }, p) <= 40;
+    await db.query(
+      'insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default, house, floor, landmark) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+      [id, profile.id, label, line, p.pincode, good ? pinLat : p.lat, good ? pinLng : p.lng, first, text(b.house, 60) || null, text(b.floor, 30) || null, text(b.landmark, 80) || null]);
     if (!profile.city) await db.query('update customers set city = $2 where id = $1', [profile.id, p.city]);
     const a = (await db.query('select * from customer_addresses where id = $1', [id])).rows[0];
     return addressRow(a, segment, p.area, p.city);

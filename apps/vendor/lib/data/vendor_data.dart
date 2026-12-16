@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_repositories.dart';
 import 'catalog.dart';
+import 'location_proof.dart';
 import 'models.dart';
 import 'repositories.dart';
 
@@ -71,6 +72,28 @@ const _rdata = <String, List<int>>{
 /// Categories sold by the piece. Everything else is per kg. Backend later: unit column on the category table.
 const perPieceCats = {'ewaste', 'battery', 'parts'};
 bool isPerPiece(String cat) => perPieceCats.contains(cat);
+
+/// The unit each scrap item is priced and counted in, by item id. Filled from what the server sends.
+final subtypeUnits = <String, String>{};
+String unitOf(String cat) => subtypeUnits[cat] ?? (isPerPiece(cat) ? 'pc' : 'kg');
+
+/// Units counted in whole numbers; the others (kg, tonne, metre, foot, litre) can have decimals.
+bool isCountUnit(String unit) => const {'pc', 'nos', 'pair', 'set', 'dozen'}.contains(unit);
+
+/// The i18n key of a unit's name.
+String unitKey(String unit) => switch (unit) {
+      'kg' => 'uKg',
+      'pc' => 'uPc',
+      'ton' => 'uTon',
+      'nos' => 'uNos',
+      'pair' => 'uPair',
+      'set' => 'uSet',
+      'dozen' => 'uDozen',
+      'm' => 'uM',
+      'ft' => 'uFt',
+      'l' => 'uL',
+      _ => 'uKg',
+    };
 
 class MockRatesRepository implements RatesRepository {
   final Map<String, num> _price = {};
@@ -202,17 +225,19 @@ class Pickup {
 abstract class OrdersRepository {
   Future<List<Pickup>> pickups();
   Future<Pickup?> pickup(String id);
-  Future<void> transition(String id, PickupStatus to);
+  /// Moving to [PickupStatus.arrived] sends where the vendor is; the server refuses it away from the customer's address.
+  Future<void> transition(String id, PickupStatus to, {LocationFix? fix});
 
   /// Vendor gives the order back; it returns to matching (cancel count is tracked server-side).
   Future<void> release(String id);
 
   /// Sends the verified scrap (actual types, weights, prices) and photos. Moves the order to
   /// Verifying; the total is what the vendor now owes the customer.
-  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos);
+  /// [shots] holds where and when each photo (by its path) was taken.
+  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos, {Map<String, LocationFix> shots = const {}});
 
   /// Vendor confirms they paid the customer directly. Moves the order to Completed.
-  Future<void> completePaid(String id);
+  Future<void> completePaid(String id, {LocationFix? fix});
 
   /// Vendor's answer to a dispute. Goes to the admin who decides. Backend later: order_disputes.vendor_reply.
   Future<void> respondDispute(String id, String reply);
@@ -275,7 +300,7 @@ class MockOrdersRepository implements OrdersRepository {
   Future<Pickup?> pickup(String id) async => _all.where((p) => p.id == id).firstOrNull;
 
   @override
-  Future<void> transition(String id, PickupStatus to) async {
+  Future<void> transition(String id, PickupStatus to, {LocationFix? fix}) async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     _set(id, (p) => p.copyWith(status: to));
   }
@@ -287,7 +312,7 @@ class MockOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos) async {
+  Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos, {Map<String, LocationFix> shots = const {}}) async {
     await Future<void>.delayed(const Duration(milliseconds: 1200));
     _set(id, (p) => p.copyWith(status: PickupStatus.verifying, price: rupees(lines.fold(0, (a, l) => a + l.total)), weighed: lines));
   }
@@ -299,7 +324,7 @@ class MockOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> completePaid(String id) async {
+  Future<void> completePaid(String id, {LocationFix? fix}) async {
     await Future<void>.delayed(const Duration(milliseconds: 700));
     _set(id, (p) => p.copyWith(status: PickupStatus.done));
   }

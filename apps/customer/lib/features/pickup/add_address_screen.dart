@@ -1,0 +1,796 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/geo/geo_service.dart';
+import '../../core/i18n/strings.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
+import '../../data/models.dart';
+import '../../data/repositories.dart';
+import '../home/common.dart';
+
+/// Where the map starts when the phone has no position yet (New Delhi).
+const _fallbackCenter = LatLng(28.6139, 77.2090);
+
+/// Tiles come from OpenStreetMap, as in the vendor app. Swap this for a paid tile service before heavy traffic.
+const _tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+enum _Phase { map, details }
+
+/// Add a pickup address the way quick-commerce apps do it: a full-screen map with the pin in the middle,
+/// a search bar on top, "use my location", and a sheet that names the spot and whether we pick up there.
+/// After "Confirm location" the customer only adds house number, floor and a landmark.
+/// Pops with the saved [Address].
+class AddAddressScreen extends ConsumerStatefulWidget {
+  const AddAddressScreen({super.key});
+  @override
+  ConsumerState<AddAddressScreen> createState() => _AddAddressScreenState();
+}
+
+class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
+  final _map = MapController();
+  _Phase _phase = _Phase.map;
+  LatLng _center = _fallbackCenter;
+  bool _mapReady = false;
+
+  // What the pin sits on.
+  PlaceHit? _place;
+  bool _moving = false, _resolving = true, _net = false, _mapsOff = false;
+  Timer? _settle;
+  int _seq = 0;
+
+  // Search.
+  final _q = TextEditingController();
+  final _qFocus = FocusNode();
+  Timer? _searchDebounce;
+  bool _searching = false;
+  List<PlaceHit> _hits = [];
+  String _gpsMsg = '';
+  bool _locating = false;
+
+  // Details.
+  final _house = TextEditingController();
+  final _floor = TextEditingController();
+  final _landmark = TextEditingController();
+  final _pin = TextEditingController();
+  final _manual = TextEditingController();
+  int _lab = 0;
+  bool _houseErr = false, _pinErr = false, _manualErr = false, _saving = false;
+  String _failMsg = '';
+  String? _pinStatus; // for a typed pincode when the map could not name the place: served | coming_soon | not_served
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _locate(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _settle?.cancel();
+    _searchDebounce?.cancel();
+    _q.dispose();
+    _qFocus.dispose();
+    _house.dispose();
+    _floor.dispose();
+    _landmark.dispose();
+    _pin.dispose();
+    _manual.dispose();
+    _map.dispose();
+    super.dispose();
+  }
+
+  // ---- map ------------------------------------------------------------
+  void _onMove(MapCamera cam, bool byGesture) {
+    _center = cam.center;
+    if (!_mapReady) return;
+    _settle?.cancel();
+    if (!_moving) setState(() => _moving = true);
+    _settle = Timer(const Duration(milliseconds: 450), () {
+      if (!mounted) return;
+      setState(() => _moving = false);
+      _resolve(_center);
+    });
+  }
+
+  Future<void> _resolve(LatLng p) async {
+    final seq = ++_seq;
+    setState(() {
+      _resolving = true;
+      _net = false;
+    });
+    try {
+      final r = await ref.read(customerApiProvider).get('places/reverse?lat=${p.latitude}&lng=${p.longitude}');
+      if (!mounted || seq != _seq) return;
+      final res = r['result'] as Map<String, dynamic>?;
+      setState(() {
+        _place = res == null ? null : PlaceHit.fromJson(res);
+        _resolving = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _place = null;
+        _resolving = false;
+        _mapsOff = e.code == 'maps_off';
+        _net = e.status == 0;
+      });
+    }
+  }
+
+  void _moveTo(LatLng p, {double zoom = 17}) {
+    _center = p;
+    if (_mapReady) {
+      _map.move(p, zoom);
+    }
+  }
+
+  Future<void> _locate({bool silent = false}) async {
+    setState(() {
+      _locating = true;
+      _gpsMsg = '';
+    });
+    final (res, p) = await currentPosition();
+    if (!mounted) return;
+    setState(() {
+      _locating = false;
+      if (!silent) {
+        _gpsMsg = switch (res) {
+          GpsResult.serviceOff => ref.t('adGpsOff'),
+          GpsResult.denied || GpsResult.deniedForever => ref.t('adGpsDenied'),
+          _ => '',
+        };
+      }
+    });
+    if (p != null) {
+      _moveTo(p);
+    } else if (silent) {
+      // No position: start where the map is and read that spot.
+      _resolve(_center);
+    }
+  }
+
+  // ---- search ---------------------------------------------------------
+  void _onSearch(String v) {
+    _searchDebounce?.cancel();
+    if (v.trim().length < 3) {
+      setState(() {
+        _hits = [];
+        _searching = false;
+      });
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 450), () async {
+      setState(() => _searching = true);
+      try {
+        final r = await ref.read(customerApiProvider).get('places?q=${Uri.encodeQueryComponent(v.trim())}');
+        if (!mounted || _q.text.trim() != v.trim()) return;
+        setState(() => _hits = [for (final h in (r['results'] as List).cast<Map<String, dynamic>>()) PlaceHit.fromJson(h)]);
+      } on ApiException catch (e) {
+        if (mounted && e.code == 'maps_off') setState(() => _mapsOff = true);
+      } finally {
+        if (mounted) setState(() => _searching = false);
+      }
+    });
+  }
+
+  void _pick(PlaceHit h) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _hits = [];
+      _q.text = h.title;
+    });
+    _moveTo(h.point);
+  }
+
+  // ---- details --------------------------------------------------------
+  bool get _servedKnown => _place != null && _place!.pincode.isNotEmpty;
+  bool? get _served => _servedKnown ? _place!.served : (_pinStatus == null ? null : _pinStatus != 'not_served');
+
+  void _toDetails() {
+    HapticFeedback.selectionClick();
+    final p = _place;
+    if (p != null) {
+      _pin.text = p.pincode;
+      if (_house.text.isEmpty && p.house.isNotEmpty) _house.text = p.house;
+    }
+    setState(() {
+      _phase = _Phase.details;
+      _failMsg = '';
+    });
+  }
+
+  Future<void> _checkPin(String v) async {
+    setState(() {
+      _pinErr = false;
+      _pinStatus = null;
+    });
+    if (v.length != 6) return;
+    try {
+      final r = await ref.read(apiSessionProvider).send('GET', '/v1/public/pincode/$v');
+      if (!mounted || _pin.text != v) return;
+      setState(() => _pinStatus = r['status'] as String?);
+    } catch (_) {
+      // Saving checks it again on the server.
+    }
+  }
+
+  String _line() {
+    final p = _place;
+    final fl = _floor.text.trim(), lm = _landmark.text.trim();
+    final parts = <String>[
+      _house.text.trim(),
+      if (fl.isNotEmpty) 'Floor $fl',
+      if (lm.isNotEmpty) 'Near $lm',
+      if (p != null && p.street.isNotEmpty) p.street,
+      if (p != null && p.locality.isNotEmpty) p.locality,
+      if (p == null && _manual.text.trim().isNotEmpty) _manual.text.trim(),
+    ];
+    if (p != null && p.street.isEmpty && p.locality.isEmpty) parts.add(p.label.split(',').take(2).join(',').trim());
+    final s = parts.where((e) => e.isNotEmpty).join(', ');
+    return s.length > 200 ? s.substring(0, 200) : s;
+  }
+
+  Future<void> _save() async {
+    final pin = _pin.text.trim();
+    final badPin = !RegExp(r'^[1-9][0-9]{5}$').hasMatch(pin);
+    final badHouse = _house.text.trim().isEmpty;
+    final badManual = _place == null && _manual.text.trim().length < 3;
+    if (badPin || badHouse || badManual) {
+      setState(() {
+        _pinErr = badPin;
+        _houseErr = badHouse;
+        _manualErr = badManual;
+      });
+      HapticFeedback.mediumImpact();
+      return;
+    }
+    if (_served == false) return;
+    setState(() {
+      _saving = true;
+      _failMsg = '';
+    });
+    final cs = ref.read(customerProvider);
+    const labs = ['rpLHome', 'rpLWork', 'rpLOther'];
+    try {
+      final a = await ref.read(addressesProvider.notifier).add(
+        label: ref.t(labs[_lab]),
+        line: _line(),
+        pincode: pin,
+        profile: cs.active,
+        lat: _center.latitude,
+        lng: _center.longitude,
+        house: _house.text.trim(),
+        floor: _floor.text.trim(),
+        landmark: _landmark.text.trim(),
+      );
+      if (!mounted) return;
+      hapticOk();
+      context.pop(a);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        if (e.code == 'not_served') _pinStatus = 'not_served';
+        _failMsg = e.code == 'not_served' ? '' : ref.t(e.status == 0 ? 'adNet' : 'errT');
+      });
+    }
+  }
+
+  void _back() {
+    if (_phase == _Phase.details) {
+      setState(() => _phase = _Phase.map);
+    } else {
+      context.pop();
+    }
+  }
+
+  // ---- widgets --------------------------------------------------------
+  Widget _round(IconData icon, VoidCallback? onTap, {String? label}) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        color: c.surface,
+        shape: const CircleBorder(),
+        elevation: 4,
+        shadowColor: Colors.black38,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(width: Sp.s12, height: Sp.s12, child: Icon(icon, size: 22, color: c.text)),
+        ),
+      ),
+    );
+  }
+
+  /// The pin: tip on the exact centre of the map, lifted while the map moves.
+  Widget _pinOverlay(double mapH) {
+    final c = context.c;
+    const h = 64.0;
+    return IgnorePointer(
+      child: Stack(
+        children: [
+          Center(
+            child: Container(
+              width: 14,
+              height: 6,
+              decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(7)),
+            ),
+          ),
+          Center(
+            child: AnimatedSlide(
+              duration: Motion.base,
+              curve: Motion.curve,
+              offset: Offset(0, _moving ? -.12 : 0),
+              child: Transform.translate(
+                offset: const Offset(0, -h / 2),
+                child: SizedBox(
+                  height: h,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: Sp.s3, vertical: Sp.s1 + 2),
+                        decoration: BoxDecoration(color: c.secondary, borderRadius: BorderRadius.circular(Rd.sm)),
+                        child: Text(
+                          ref.t('adPickup'),
+                          style: context.tt.labelSmall!.copyWith(color: Colors.white),
+                        ),
+                      ),
+                      Icon(LucideIcons.mapPin, size: 40, color: c.primary),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mapView(bool interactive) => FlutterMap(
+    mapController: _map,
+    options: MapOptions(
+      initialCenter: _center,
+      initialZoom: 17,
+      minZoom: 5,
+      maxZoom: 19,
+      interactionOptions: InteractionOptions(
+        flags: interactive ? InteractiveFlag.all & ~InteractiveFlag.rotate : InteractiveFlag.none,
+      ),
+      onMapReady: () {
+        _mapReady = true;
+      },
+      onPositionChanged: _onMove,
+    ),
+    children: [
+      TileLayer(urlTemplate: _tileUrl, userAgentPackageName: 'com.ameetpandey.thescrapwale'),
+      const RichAttributionWidget(
+        alignment: AttributionAlignment.bottomLeft,
+        attributions: [TextSourceAttribution('© OpenStreetMap contributors')],
+      ),
+    ],
+  );
+
+  Widget _searchBar() {
+    final c = context.c;
+    return Column(
+      children: [
+        Row(
+          children: [
+            _round(LucideIcons.arrowLeft, _back, label: ref.t('back')),
+            const SizedBox(width: Sp.s3),
+            Expanded(
+              child: Material(
+                color: c.surface,
+                elevation: 4,
+                shadowColor: Colors.black38,
+                borderRadius: BorderRadius.circular(Rd.lg),
+                child: SizedBox(
+                  height: Sp.s12,
+                  child: TextField(
+                    controller: _q,
+                    focusNode: _qFocus,
+                    enabled: !_mapsOff,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _onSearch,
+                    style: context.tt.bodyLarge,
+                    decoration: InputDecoration(
+                      hintText: ref.t(_mapsOff ? 'adSearchOff' : 'adSearch'),
+                      hintStyle: context.tt.bodyMedium!.copyWith(color: c.textMuted),
+                      prefixIcon: Icon(LucideIcons.search, size: 20, color: c.primary),
+                      suffixIcon: _q.text.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(LucideIcons.x, size: 18),
+                              onPressed: () => setState(() {
+                                _q.clear();
+                                _hits = [];
+                              }),
+                            ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: const EdgeInsets.symmetric(vertical: Sp.s3),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (_searching || _hits.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(top: Sp.s2, left: Sp.s12 + Sp.s3),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(Rd.lg),
+              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4))],
+            ),
+            child: _searching && _hits.isEmpty
+                ? const Padding(padding: EdgeInsets.all(Sp.s4), child: Skeleton(height: Sp.s6))
+                : Column(
+                    children: [
+                      for (final h in _hits)
+                        InkWell(
+                          onTap: () => _pick(h),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: Sp.s12),
+                            padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s2),
+                            child: Row(
+                              children: [
+                                Icon(LucideIcons.mapPin, size: 18, color: c.textMuted),
+                                const SizedBox(width: Sp.s3),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(h.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelMedium),
+                                      Text(
+                                        h.label,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: context.tt.bodySmall!.copyWith(color: c.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+      ],
+    );
+  }
+
+  /// The bottom sheet on the map: what is under the pin, and the Confirm button.
+  Widget _sheet() {
+    final c = context.c;
+    final p = _place;
+    final busy = _moving || _resolving;
+    final notServed = !busy && p != null && p.pincode.isNotEmpty && !p.served;
+    final canGo = !busy && !notServed;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s4, Sp.s4, Sp.s4),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 20, offset: Offset(0, -4))],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (busy)
+              Row(
+                children: [
+                  SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary)),
+                  const SizedBox(width: Sp.s3),
+                  Text(ref.t(_moving ? 'adMove' : 'adFinding'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
+                ],
+              )
+            else if (_net)
+              Row(
+                children: [
+                  Icon(LucideIcons.wifiOff, size: 20, color: c.danger),
+                  const SizedBox(width: Sp.s3),
+                  Expanded(child: Text(ref.t('adNet'), style: context.tt.bodyMedium)),
+                  TextBtn(label: ref.t('retry'), onPressed: () => _resolve(_center)),
+                ],
+              )
+            else if (p == null)
+              Row(
+                children: [
+                  Icon(LucideIcons.mapPin, size: 22, color: c.textMuted),
+                  const SizedBox(width: Sp.s3),
+                  Expanded(child: Text(ref.t('adNoAddr'), style: context.tt.bodyMedium)),
+                ],
+              )
+            else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(LucideIcons.mapPin, size: 22, color: notServed ? c.danger : c.primary),
+                  const SizedBox(width: Sp.s3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.titleMedium),
+                        const SizedBox(height: 2),
+                        Text(
+                          p.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.tt.bodySmall!.copyWith(color: c.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Sp.s3),
+              if (notServed)
+                MessageBanner(kind: MsgKind.warning, icon: LucideIcons.mapPin, title: ref.t('adNoSvcT'), body: ref.t('adNoSvcB'))
+              else if (p.served)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: Sp.s3, vertical: Sp.s1 + 2),
+                  decoration: BoxDecoration(color: c.successSubtle, borderRadius: BorderRadius.circular(Rd.sm)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(LucideIcons.circleCheck, size: 16, color: c.success),
+                      const SizedBox(width: Sp.s2),
+                      Text(
+                        p.servedArea.isEmpty ? ref.t('adServed') : '${ref.t('adServed')} · ${p.servedArea}',
+                        style: context.tt.labelMedium!.copyWith(color: c.success),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (_gpsMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: Sp.s2), child: FieldMsg(_gpsMsg)),
+            const SizedBox(height: Sp.s4),
+            PrimaryButton(label: ref.t('adConfirm'), onPressed: canGo ? _toDetails : null),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _details() {
+    final c = context.c;
+    final p = _place;
+    final needPin = p == null || p.pincode.isEmpty;
+    const labs = ['rpLHome', 'rpLWork', 'rpLOther'];
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 20, offset: Offset(0, -4))],
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s4, Sp.s4, Sp.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const IconTile(LucideIcons.mapPin, size: 18),
+                      const SizedBox(width: Sp.s3),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(p?.title ?? ref.t('adPickup'), style: context.tt.titleMedium),
+                            if (p != null)
+                              Text(p.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall!.copyWith(color: c.textMuted)),
+                          ],
+                        ),
+                      ),
+                      TextBtn(label: ref.t('adChange'), compact: true, onPressed: _back),
+                    ],
+                  ),
+                  const SizedBox(height: Sp.s4),
+                  LabeledField(
+                    label: ref.t('adHouse'),
+                    controller: _house,
+                    hint: ref.t('rpFlatPh'),
+                    error: _houseErr ? ref.t('adHouseErr') : null,
+                    onChanged: (_) {
+                      if (_houseErr) setState(() => _houseErr = false);
+                    },
+                  ),
+                  const SizedBox(height: Sp.s3),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: LabeledField(label: ref.t('adFloor'), controller: _floor)),
+                      const SizedBox(width: Sp.s3),
+                      Expanded(flex: 2, child: LabeledField(label: ref.t('adLandmark'), controller: _landmark)),
+                    ],
+                  ),
+                  if (p == null) ...[
+                    const SizedBox(height: Sp.s3),
+                    LabeledField(
+                      label: ref.t('adAddrL'),
+                      controller: _manual,
+                      error: _manualErr ? ref.t('rpFlatErr') : null,
+                      onChanged: (_) {
+                        if (_manualErr) setState(() => _manualErr = false);
+                      },
+                    ),
+                  ],
+                  if (needPin) ...[
+                    const SizedBox(height: Sp.s3),
+                    LabeledField(
+                      label: ref.t('rpPin'),
+                      controller: _pin,
+                      hint: ref.t('rpPinPh'),
+                      keyboard: TextInputType.number,
+                      formatters: [FilteringTextInputFormatter.digitsOnly],
+                      maxLength: 6,
+                      error: _pinErr ? ref.t('rpPinErr') : null,
+                      onChanged: _checkPin,
+                    ),
+                    if (_pinStatus == 'not_served')
+                      Padding(
+                        padding: const EdgeInsets.only(top: Sp.s3),
+                        child: MessageBanner(
+                          kind: MsgKind.warning,
+                          icon: LucideIcons.mapPin,
+                          title: ref.t('rpFarT'),
+                          body: ref.t('rpPinNo'),
+                        ),
+                      ),
+                  ],
+                  Padding(
+                    padding: const EdgeInsets.only(top: Sp.s4),
+                    child: Text(ref.t('adSaveAs'), style: context.tt.labelMedium),
+                  ),
+                  const SizedBox(height: Sp.s2),
+                  Wrap(
+                    spacing: Sp.s2,
+                    runSpacing: Sp.s2,
+                    children: [
+                      for (var i = 0; i < labs.length; i++)
+                        ChoiceChipX(label: ref.t(labs[i]), selected: _lab == i, onTap: () => setState(() => _lab = i)),
+                    ],
+                  ),
+                  if (_failMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: Sp.s3), child: FieldMsg(_failMsg)),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s4),
+            child: SafeArea(
+              top: false,
+              child: PrimaryButton(
+                label: ref.t('rpSaveUse'),
+                loading: _saving,
+                onPressed: _served == false ? null : _save,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(langProvider);
+    final c = context.c;
+    final details = _phase == _Phase.details;
+    return PopScope(
+      canPop: !details,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && details) setState(() => _phase = _Phase.map);
+      },
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: LayoutBuilder(
+          builder: (context, box) {
+            final mapH = details ? 220.0 : box.maxHeight;
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: Motion.slow,
+                  curve: Motion.curve,
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: mapH,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(child: _mapView(!details)),
+                      Positioned.fill(child: _pinOverlay(mapH)),
+                    ],
+                  ),
+                ),
+                if (!details) ...[
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(Sp.s3, Sp.s2, Sp.s3, 0),
+                      child: _searchBar(),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: Sp.s3),
+                          child: Center(
+                            child: Material(
+                              color: c.surface,
+                              elevation: 4,
+                              shadowColor: Colors.black38,
+                              borderRadius: BorderRadius.circular(999),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: _locating ? null : _locate,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s3),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _locating
+                                          ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
+                                          : Icon(LucideIcons.locateFixed, size: 18, color: c.primary),
+                                      const SizedBox(width: Sp.s2),
+                                      Text(ref.t('adLocate'), style: context.tt.labelMedium!.copyWith(color: c.primary)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _sheet(),
+                      ],
+                    ),
+                  ),
+                ] else ...[
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(Sp.s3, Sp.s2, 0, 0),
+                      child: Align(alignment: Alignment.topLeft, child: _round(LucideIcons.arrowLeft, _back, label: ref.t('back'))),
+                    ),
+                  ),
+                  Positioned(left: 0, right: 0, top: mapH - 24, bottom: 0, child: _details()),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

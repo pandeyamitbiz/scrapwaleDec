@@ -149,8 +149,10 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
     final name = cs.name.trim();
     final nameShown = name.isEmpty ? '-' : name;
 
-    final profiles = cs.both
-        ? AppCard(
+    // Every customer is a household customer. The business profile is only shown to accounts that already have one.
+    final profiles = !cs.both
+        ? const SizedBox.shrink()
+        : AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -184,46 +186,6 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
                       ),
                     ),
                   ),
-              ],
-            ),
-          )
-        : AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  ref.t(
-                    cs.profiles.contains(Profile.industry)
-                        ? 'acAddH'
-                        : 'acAddI',
-                  ),
-                  style: context.tt.labelMedium,
-                ),
-                const SizedBox(height: Sp.s1),
-                Text(
-                  ref.t(
-                    cs.profiles.contains(Profile.industry) ? 'rb' : 'acAddIB',
-                  ),
-                  style: context.tt.bodyMedium!.copyWith(color: c.textMuted),
-                ),
-                const SizedBox(height: Sp.s3),
-                PrimaryButton(
-                  label: ref.t(
-                    cs.profiles.contains(Profile.industry)
-                        ? 'acAddH'
-                        : 'acAddIA',
-                  ),
-                  onPressed: () async {
-                    if (cs.profiles.contains(Profile.industry)) {
-                      context.push('/name');
-                      return;
-                    }
-                    await ref.read(customerProvider.notifier).createIndustry();
-                    if (context.mounted) {
-                      showToast(context, ref.t('acAddedToast'));
-                    }
-                  },
-                ),
               ],
             ),
           );

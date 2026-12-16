@@ -46,6 +46,8 @@ export interface Repo {
     decideKyc(id: string, decision: 'Approved' | 'Rejected', reason: string): Promise<void>;
     /** Mark one KYC file OK, or "needs a new photo" (note required). Clears the earlier verdict when `ok` is null. */
     reviewDoc(vendorId: string, docId: string, ok: boolean | null, note?: string): Promise<void>;
+    /** Permanently deletes one wrong KYC file so the vendor can upload it again. Reason required, audited. A pending or approved vendor goes back to Rejected. */
+    deleteDoc(vendorId: string, docId: string, reason: string): Promise<void>;
     /** Suspend needs a reason and an Approved vendor. Reinstate needs none. Does not touch the fee plan. */
     setSuspended(id: string, suspended: boolean, reason?: string): Promise<void>;
     /** The pincodes this vendor serves. Matching offers a vendor only orders from these. */
@@ -79,7 +81,7 @@ export interface Repo {
     cities(): string[];
     allCities(): Promise<City[]>;
     saveCategory(c: { id: string; name: string; active?: boolean }): Promise<void>;
-    saveSubtype(catId: string, s: { id: string; name: string; active?: boolean }): Promise<void>;
+    saveSubtype(catId: string, s: { id: string; name: string; active?: boolean; unit?: string }): Promise<void>;
     saveCity(c: City): Promise<void>;
   };
   /** Zones are price groups; each pincode belongs to one. */
@@ -151,7 +153,44 @@ export interface Repo {
   settings: { get(): Promise<Settings>; save(s: Settings): Promise<void> };
   /** Third-party keys. The value is sent once and never comes back; status only says whether a key is set. */
   secrets: { status(): Promise<Record<string, { set: boolean; hint?: string; updatedAt?: string; by?: string }>>; set(name: string, value: string): Promise<void> };
+  prices: {
+    cities(p: ListParams): Promise<Page<CityPriceRow> & { items: number }>;
+    zones(city: string, p: ListParams): Promise<Page<ZonePriceRow> & { items: number }>;
+    zone(zoneId: string, segment: Segment): Promise<ZonePrices>;
+    zoneNames(city: string): Promise<{ id: string; name: string; active: boolean }[]>;
+    copyPreview(from: { zoneId: string; segment: Segment }, to: { zoneId: string; segment: Segment }, overwrite: boolean): Promise<{ add: number; change: number; keep: number }>;
+    bulkPreview(scope: BulkScope, percent: number): Promise<BulkPreview>;
+    bulkApply(scope: BulkScope, percent: number, note: string): Promise<{ changed: number }>;
+  };
+  /** What vendors say they pay, by city then zone then item. Vendors count in a zone when one of their service pincodes is in it. */
+  vrates: {
+    cities(p: ListParams): Promise<Page<CityRateRow>>;
+    zones(city: string, p: ListParams): Promise<Page<ZoneRateRow>>;
+    zone(zoneId: string, segment: Segment): Promise<ZoneRates>;
+    item(zoneId: string, subtypeId: string, p: ListParams): Promise<Page<ItemVendorRate>>;
+  };
+  /** Razorpay. Status returns only the last 4 characters of a key id and whether each secret is set. Switching mode applies on the server at once. */
+  razorpay: {
+    status(): Promise<RazorpayStatus>;
+    setMode(mode: 'test' | 'live'): Promise<void>;
+    setKeys(mode: 'test' | 'live', v: { keyId?: string; keySecret?: string; webhookSecret?: string }): Promise<void>;
+  };
 }
+
+// ---- price pages: city, then zone, then one zone's items. Nothing loads every price at once. ----
+export interface CityPriceRow { id: string; name: string; active: boolean; zones: number; activeZones: number; missing: number }
+export interface ZonePriceRow { id: string; name: string; city: string; active: boolean; pincodes: number; householdSet: number; industrySet: number }
+export interface ZoneQuote { avgPaise: number; minPaise: number; maxPaise: number; vendors: number }
+export interface ZonePrices { zone: { id: string; city: string; name: string; active: boolean }; prices: Record<string, number>; quotes: Record<string, ZoneQuote> }
+export type BulkScope = { kind: 'zone' | 'city' | 'all'; zoneId?: string; city?: string; segment: Segment | 'both'; categoryId?: string };
+export interface BulkPreview { count: number; zones: number; sample: { zone: string; city: string; item: string; segment: Segment; nowPaise: number; nextPaise: number }[] }
+export interface CityRateRow { id: string; name: string; vendors: number; withRates: number }
+export interface ZoneRateRow { id: string; name: string; city: string; vendors: number; withRates: number }
+export interface ZoneRates { zone: { id: string; city: string; name: string }; ours: Record<string, number>; rates: Record<string, ZoneQuote> }
+export interface ItemVendorRate { id: string; shop: string; owner: string; phone: string; kyc: string; sub: string; paise: number; updatedAt: string }
+export type RazorpaySource = 'crm' | 'env' | null;
+export interface RazorpayModeStatus { keyIdHint?: string; keyIdSource: RazorpaySource; secretSet: boolean; secretSource: RazorpaySource; webhookSet: boolean; webhookSource: RazorpaySource; ready: boolean }
+export interface RazorpayStatus { mode: 'test' | 'live'; test: RazorpayModeStatus; live: RazorpayModeStatus; keysUpdatedAt?: string; keysUpdatedBy?: string }
 
 
 // ---- HTTP client for the admin API ----
@@ -192,7 +231,7 @@ export const httpRepo = {
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
-  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'),
+  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), prices: namespace('prices'), vrates: namespace('vrates'),
 } as unknown as Repo;
 
 export const repo: Repo = httpRepo;

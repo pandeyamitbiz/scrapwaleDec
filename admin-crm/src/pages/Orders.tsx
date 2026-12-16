@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
+import { unitShort } from '../data/types';
 import type { CorrectedLine, DisputeOutcome, EligibleVendor, Order, OrderAssignment, PickupPhoto } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
@@ -104,13 +105,13 @@ export function OrderDetailPage() {
           <div className="card">
             <h2>Scrap</h2>
             <table>
-              <thead><tr><th>Item</th><th>Vendor</th><th className="right">Est. kg</th><th className="right">Actual kg</th><th className="right">Rate / kg</th><th className="right">Line</th></tr></thead>
+              <thead><tr><th>Item</th><th>Vendor</th><th className="right">Est. qty</th><th className="right">Actual qty</th><th className="right">Rate / unit</th><th className="right">Line</th></tr></thead>
               <tbody>
                 {o.items.map((it, i) => (
                   <tr key={i}>
                     <td>{it.subtype}<div className="muted small">{it.category}</div></td>
                     <td className="small">{(() => { const a = o.assignments.find((x) => x.id === it.assignmentId); return a ? <>{a.vendor} <span className={`badge ${a.status === 'Accepted' ? 'good' : 'warn'}`}>{a.status}</span></> : <span className="muted">none yet</span>; })()}</td>
-                    <td className="right">{it.estKg}</td><td className="right">{it.actualKg ?? '-'}</td>
+                    <td className="right">{it.estKg} {unitShort(it.unit)}</td><td className="right">{it.actualKg !== undefined ? `${it.actualKg} ${unitShort(it.unit)}` : '-'}</td>
                     <td className="right">{it.ratePaise ? rupees(it.ratePaise) : <span className="muted">no zone price</span>}</td><td className="right">{it.ratePaise ? rupees((it.actualKg ?? it.estKg) * it.ratePaise) : '-'}</td>
                   </tr>
                 ))}
@@ -203,9 +204,9 @@ function RatesDialog({ order, onDone, onClose }: { order: Order; onDone(): Promi
   }
   return (
     <Modal title="Set rates for this order" onClose={onClose}>
-      <div className="hint">This pickup is outside every zone, so there is no zone price. Set the rate per kg for each item. It is saved on this order only and is not added to any zone.</div>
+      <div className="hint">This pickup is outside every zone, so there is no zone price. Set the rate per unit for each item. It is saved on this order only and is not added to any zone.</div>
       {order.items.map((it, i) => (
-        <div className="field" key={i}><label htmlFor={`r${i}`}>{it.subtype}, ₹ per kg ({it.estKg} kg est.)</label>
+        <div className="field" key={i}><label htmlFor={`r${i}`}>{it.subtype}, ₹ per {unitShort(it.unit)} ({it.estKg} {unitShort(it.unit)} est.)</label>
           <input id={`r${i}`} className="input" inputMode="decimal" value={vals[i]} onChange={(e) => setVals(vals.map((v, j) => (j === i ? e.target.value : v)))} /></div>
       ))}
       <div className="field"><label htmlFor="rn">How was this rate agreed? (kept in the order timeline)</label>
@@ -242,7 +243,7 @@ function DispatchDialog({ order, onDone, onClose }: { order: Order; onDone(): Pr
         <div className="field"><label>Items to send to {picked.shop}</label>
           {open.map((i) => (
             <label key={i} className="row small"><input type="checkbox" disabled={!picked.coversIdx.includes(i)} checked={items.includes(i)}
-              onChange={(e) => setItems(e.target.checked ? [...items, i].sort() : items.filter((x) => x !== i))} /> {order.items[i].subtype} ({order.items[i].estKg} kg){!picked.coversIdx.includes(i) && <span className="muted"> not bought by this vendor</span>}</label>
+              onChange={(e) => setItems(e.target.checked ? [...items, i].sort() : items.filter((x) => x !== i))} /> {order.items[i].subtype} ({order.items[i].estKg} {unitShort(order.items[i].unit)}){!picked.coversIdx.includes(i) && <span className="muted"> not bought by this vendor</span>}</label>
           ))}
         </div>
       )}
@@ -284,7 +285,7 @@ function DisputeDialog({ order, onDone, onClose }: { order: Order; onDone(): Pro
       {correcting ? (
         <div className="field">
           <table>
-            <thead><tr><th>Item</th><th className="right">Vendor kg</th><th className="right">Correct kg</th><th className="right">Rate ₹/kg</th><th className="right">Line</th></tr></thead>
+            <thead><tr><th>Item</th><th className="right">Vendor qty</th><th className="right">Correct qty</th><th className="right">Rate ₹/unit</th><th className="right">Line</th></tr></thead>
             <tbody>
               {order.items.map((it, i) => (
                 <tr key={i}>

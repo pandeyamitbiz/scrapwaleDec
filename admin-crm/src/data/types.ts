@@ -7,7 +7,7 @@ export type KycStatus = 'Pending' | 'Approved' | 'Rejected';
 export type SubState = 'Trial' | 'Active' | 'Grace' | 'Expired' | 'Free';
 
 export interface OrderEvent { id: number; type: string; actor: string; at: string; note?: string }
-export interface OrderItem { category: string; subtype: string; subtypeId?: string; estKg: number; actualKg?: number; ratePaise: number; assignmentId?: number }
+export interface OrderItem { category: string; subtype: string; subtypeId?: string; estKg: number; actualKg?: number; ratePaise: number; assignmentId?: number; unit?: string }
 export type AssignmentStatus = 'Offered' | 'Accepted' | 'Declined' | 'Expired' | 'Cancelled';
 /** One vendor's share of an order. A split order has several; each carries its own items and status. */
 export interface OrderAssignment { id: number; vendorId: string; vendor: string; status: AssignmentStatus; source: 'Auto' | 'Admin'; rank: number; distanceKm?: number; offeredAt: string; expiresAt?: string; decidedAt?: string; itemIdx: number[] }
@@ -64,7 +64,15 @@ export interface Customer {
   id: string; name: string; phone: string; segment: Segment; city: string;
   orders: number; kyc: KycStatus | 'NA'; joinedAt: string; status: 'Active' | 'Suspended';
 }
-export interface Subtype { id: string; name: string; active?: boolean }
+export interface Subtype { id: string; name: string; active?: boolean; unit?: string }
+/** Units an item can be priced and counted in. */
+export const UNITS: { code: string; label: string; short: string }[] = [
+  { code: 'kg', label: 'Kilogram', short: 'kg' }, { code: 'ton', label: 'Tonne', short: 'tonne' }, { code: 'pc', label: 'Piece', short: 'pc' },
+  { code: 'nos', label: 'Nos', short: 'nos' }, { code: 'pair', label: 'Pair', short: 'pair' }, { code: 'set', label: 'Set', short: 'set' },
+  { code: 'dozen', label: 'Dozen', short: 'dozen' }, { code: 'm', label: 'Metre', short: 'm' }, { code: 'ft', label: 'Foot', short: 'ft' },
+  { code: 'l', label: 'Litre', short: 'l' },
+];
+export const unitShort = (u?: string) => UNITS.find((x) => x.code === (u ?? 'kg'))?.short ?? 'kg';
 export interface Category { id: string; name: string; subtypes: Subtype[]; active?: boolean }
 export interface City { id: string; name: string; active: boolean }
 /** A price group inside a city. Every pincode belongs to exactly one zone; prices are set per zone. */

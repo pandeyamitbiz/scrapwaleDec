@@ -262,7 +262,7 @@ class _RateRowState extends ConsumerState<_RateRow> {
   Widget build(BuildContext context) {
     final c = context.c;
     final i = widget.item;
-    final unit = ref.t(i.perPiece ? 'uPc' : 'uKg');
+    final unit = ref.t(unitKey(unitOf(i.cat)));
     final server = ref.watch(catalogProvider).server;
     final name = ref.catName(i.cat);
     final edited = widget.value.trim() != _shown(i.price);
@@ -288,7 +288,7 @@ class _RateRowState extends ConsumerState<_RateRow> {
               Text(name, style: context.tt.labelMedium),
               Text(
                   server
-                      ? (i.areaLow > 0 ? ref.ta('ourRate', {'a': rupees(i.areaLow)}) : ref.ta('noOurRate'))
+                      ? (i.areaLow > 0 ? ref.ta('ourRate', {'a': rupees(i.areaLow), 'u': unit}) : ref.ta('noOurRate'))
                       : ref.t('rArea', {'a': i.areaLow, 'b': i.areaHigh, 'u': unit}),
                   style: context.tt.bodySmall),
               const SizedBox(height: Sp.s1),

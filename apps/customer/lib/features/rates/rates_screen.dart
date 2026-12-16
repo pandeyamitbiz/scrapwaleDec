@@ -158,7 +158,7 @@ class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
                                       style: context.tt.labelMedium,
                                     ),
                                     Text(
-                                      '${s.priceText} ${ref.t('rkKg')}',
+                                      '${s.priceText}/${ref.t(unitKey(s.unit))}',
                                       style: context.tt.bodyMedium!.copyWith(
                                         color: c.textMuted,
                                       ),

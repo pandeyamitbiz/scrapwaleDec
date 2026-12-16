@@ -2,7 +2,7 @@ import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
 import { loadVendors, ratingFromRow } from '../views.js';
 import { setting } from '../matching.js';
-import { dataUrl } from '../vendor/files.js';
+import { dataUrl, removeFile } from '../vendor/files.js';
 import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
 
 const getVendor = async (db: any, id: string): Promise<Vendor> => { const [v] = await loadVendors(db, 'v.id = $1', [id]); if (!v) throw notFound(id); return v; };
@@ -100,6 +100,25 @@ export const vendors: Record<string, Handler> = {
          left join vendor_price_list pl on pl.vendor_id = $1 and pl.subtype_id = s.id
         order by c.sort, s.sort`, [id]);
     return rows.map((r) => ({ subtypeId: r.id, category: r.category, subtype: r.subtype, vendorPaise: r.vendor_paise ?? undefined, ourPaise: r.our_paise ?? undefined }));
+  }),
+  /**
+   * Permanently removes one KYC file (wrong or unreadable upload). The vendor's app then shows it as missing and they upload it again.
+   * The matching app upload row goes too, otherwise the next submit would copy the same wrong file back. A pending or approved vendor
+   * goes back to Rejected with the reason, so they can fix and resubmit.
+   */
+  'vendors.deleteDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string, reason: string) => {
+    const v = await getVendor(ctx.db, vendorId);
+    const d = v.kycDocs.find((x) => x.id === docId);
+    need(d, 'That file is not on this vendor.');
+    need(reason?.trim(), 'Write why you are deleting this file. The vendor sees it.');
+    const file = (await ctx.db.query('select path from vendor_kyc_docs where id = $1', [docId])).rows[0];
+    await ctx.db.query('delete from vendor_kyc_docs where id = $1', [docId]);
+    if (file?.path) await ctx.db.query('delete from vendor_uploads where path = $1', [file.path]);
+    if (v.kyc !== 'Rejected') {
+      await ctx.db.query(`update vendors set kyc = 'Rejected', kyc_reason = $2, online = false where id = $1`, [vendorId, `${d!.kind}: ${reason.trim()}. Please upload it again and submit.`]);
+    }
+    await audit(ctx.db, ctx.actor, 'KYC file deleted', `${vendorId} ${d!.kind} (${d!.fileName}): ${reason.trim()}`);
+    if (file?.path) await removeFile(file.path);
   }),
   'vendors.openDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string) => {
     const v = await getVendor(ctx.db, vendorId);

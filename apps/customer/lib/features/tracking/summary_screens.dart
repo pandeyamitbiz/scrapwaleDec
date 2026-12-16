@@ -233,7 +233,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
                               Text(
                                 ref.t('smAt', {
                                   'q':
-                                      '${l.qty == l.qty.roundToDouble() ? l.qty.toInt() : l.qty.toStringAsFixed(1)} ${ref.t('rpUnitKg')}',
+                                      '${l.qty == l.qty.roundToDouble() ? l.qty.toInt() : l.qty.toStringAsFixed(1)} ${ref.t(unitKey(l.unit))}',
                                   'r': fmtRate(l.rate),
                                 }),
                                 style: context.tt.bodySmall!.copyWith(

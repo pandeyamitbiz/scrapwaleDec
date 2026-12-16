@@ -9,7 +9,7 @@ import '../../data/auth_api.dart';
 import '../../data/repositories.dart';
 
 /// Silently checks the session and routes:
-/// first launch -> onboarding, no session -> login, session + no profile -> role, else home.
+/// first launch -> onboarding, no session -> login, session + no profile -> name, else home.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
   @override
@@ -38,7 +38,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
       if (!mounted) return;
       final dest = !signedIn
           ? (seen ? '/login' : '/onboarding')
-          : (ref.read(customerProvider).hasProfile ? '/home' : '/role');
+          : (ref.read(customerProvider).hasProfile ? '/home' : '/name');
       context.go(dest);
     } catch (e) {
       if (!mounted) return;

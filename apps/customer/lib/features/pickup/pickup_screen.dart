@@ -10,7 +10,6 @@ import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
-import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
@@ -29,7 +28,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   _Step _step = _Step.scrap;
   bool _loading = true;
   String _err = '';
-  final Map<String, int> _qty = {};
+  final Map<String, double> _qty = {};
   final Map<String, TextEditingController> _ctrls = {};
   String? _addrId;
   bool _sched = false;
@@ -95,26 +94,25 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   List<ScrapType> get _types =>
       ref.read(catalogProvider).of(ref.read(customerProvider).active);
   int _amt(ScrapType s) => (s.mid * (_qty[s.id] ?? 0)).round();
+  String _fmtQ(double q) => q == q.roundToDouble() ? '${q.toInt()}' : q.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
   List<ScrapType> get _picked =>
       _types.where((s) => _qty.containsKey(s.id)).toList();
   int get _sub => _picked.fold(0, (a, s) => a + _amt(s));
   int get _tot => _sub;
 
-  int _stepSize(ScrapType s) => s.piece ? 1 : (_ind ? 10 : 1);
-  int _def(ScrapType s) => s.piece ? (_ind ? 10 : 2) : (_ind ? 100 : 5);
+  double _stepSize(ScrapType s) => s.piece ? 1 : (_ind ? 10 : 1);
 
   String _dayL(int i) => dayLabel(ref, i);
   String _dayFull(int i) => dayFull(ref, i);
   String _slotL(int i) => slotLabel(ref, i);
   String _whenTxt() =>
       _sched ? '${_dayFull(_day)}, ${_slotL(_slot)}' : ref.t('rpNow');
-  String _qtyU(ScrapType s, int q) =>
-      '$q ${ref.t(s.piece ? 'rpUnitPc' : 'rpUnitKg')}';
+  String _qtyU(ScrapType s, double q) => '${_fmtQ(q)} ${ref.t(unitKey(s.unit))}';
 
   TextEditingController _ctrl(String k) => _ctrls.putIfAbsent(
     k,
     () => TextEditingController(
-      text: _qty[k] == null || _qty[k] == 0 ? '' : '${_qty[k]}',
+      text: _qty[k] == null || _qty[k] == 0 ? '' : _fmtQ(_qty[k]!),
     ),
   );
 
@@ -142,7 +140,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         case _Step.scrap:
           if (_qty.isEmpty) {
             _err = 'none';
-          } else if (_qty.values.any((q) => q < 1)) {
+          } else if (_qty.values.any((q) => q <= 0)) {
             _err = 'qty';
           } else {
             _err = '';
@@ -206,7 +204,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
             profile: cs.active,
             lines: [
               for (final s in _picked)
-                OrderLine(s.id, s.name, _qty[s.id]!.toDouble()),
+                OrderLine(s.id, s.name, _qty[s.id]!, unit: s.unit),
             ],
             address: addr,
             requestId: _requestId,
@@ -347,7 +345,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
     final c = context.c;
     final on = _qty.containsKey(s.id);
     final q = _qty[s.id] ?? 0;
-    final bad = _err == 'qty' && q < 1;
+    final bad = _err == 'qty' && q <= 0;
     Widget circle(IconData i, String label, VoidCallback f) => Semantics(
       button: true,
       label: label,
@@ -365,13 +363,13 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         ),
       ),
     );
-    void set(int v) {
-      final nv = v.clamp(0, 9999);
+    void set(double v) {
+      final nv = v.clamp(0, 9999).toDouble();
       setState(() {
         _qty[s.id] = nv;
         _err = '';
       });
-      _ctrl(s.id).text = nv == 0 ? '' : '$nv';
+      _ctrl(s.id).text = nv == 0 ? '' : _fmtQ(nv);
     }
 
     return Padding(
@@ -382,14 +380,15 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         iconSize: 16,
         icon: LucideIcons.package,
         title: s.name,
-        subtitle: '${s.priceText} ${ref.t('rkKg')}',
+        subtitle: '${s.priceText}/${ref.t(unitKey(s.unit))}',
         onTap: () {
           setState(() {
             if (on) {
               _qty.remove(s.id);
               _ctrls.remove(s.id)?.dispose();
             } else {
-              _qty[s.id] = _def(s);
+              // No quantity is guessed: the customer types how much they have.
+              _qty[s.id] = 0;
             }
             _err = '';
           });
@@ -410,18 +409,23 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
                       height: Sp.s12,
                       child: TextField(
                         controller: _ctrl(s.id),
-                        keyboardType: TextInputType.number,
+                        keyboardType: s.piece
+                            ? TextInputType.number
+                            : const TextInputType.numberWithOptions(decimal: true),
                         textAlign: TextAlign.center,
                         inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(4),
+                          s.piece
+                              ? FilteringTextInputFormatter.digitsOnly
+                              : FilteringTextInputFormatter.allow(RegExp(r'^\d{0,4}\.?\d{0,2}')),
+                          LengthLimitingTextInputFormatter(7),
                         ],
                         style: context.tt.bodyLarge,
                         onChanged: (v) => setState(() {
-                          _qty[s.id] = int.tryParse(v) ?? 0;
+                          _qty[s.id] = double.tryParse(v) ?? 0;
                           _err = '';
                         }),
                         decoration: InputDecoration(
+                          hintText: ref.t('rpQtyHint'),
                           contentPadding: EdgeInsets.zero,
                           enabledBorder: OutlineInputBorder(
                             borderRadius: Rd.mdR,
@@ -448,7 +452,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
                     ),
                     const SizedBox(width: Sp.s2),
                     Text(
-                      ref.t(s.piece ? 'rpUnitPc' : 'rpUnitKg'),
+                      ref.t(unitKey(s.unit)),
                       style: context.tt.bodyMedium!.copyWith(
                         color: c.textMuted,
                       ),
@@ -806,293 +810,6 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
       progress: n * .25,
       body: body,
       footer: foot,
-    );
-  }
-}
-
-// ===================================================================
-// Add address: map picker then details. Pops with the saved Address.
-// ===================================================================
-
-/// A new pickup address: the pincode decides the zone and price, so it is checked with the server before saving.
-class AddAddressScreen extends ConsumerStatefulWidget {
-  const AddAddressScreen({super.key});
-  @override
-  ConsumerState<AddAddressScreen> createState() => _AddAddressScreenState();
-}
-
-class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
-  bool _saving = false, _derr = false, _perr = false, _checking = false;
-  int _lab = 0;
-  final _pin = TextEditingController();
-  final _flat = TextEditingController();
-
-  /// null until six digits are typed, then what the server says: served | coming_soon | not_served.
-  String? _status;
-  String _where = '';
-  String _failMsg = '';
-
-  // Address search (Google, through our server). Hidden when the server has no key.
-  final _q = TextEditingController();
-  Timer? _debounce;
-  bool _searchOff = false, _searching = false;
-  List<Json> _hits = [];
-
-  void _onSearch(String v) {
-    _debounce?.cancel();
-    if (v.trim().length < 3) {
-      setState(() => _hits = []);
-      return;
-    }
-    _debounce = Timer(const Duration(milliseconds: 450), () async {
-      setState(() => _searching = true);
-      try {
-        final r = await ref.read(customerApiProvider).get('places?q=${Uri.encodeQueryComponent(v.trim())}');
-        if (!mounted || _q.text.trim() != v.trim()) return;
-        setState(() => _hits = (r['results'] as List).cast<Json>());
-      } on ApiException catch (e) {
-        if (mounted && e.code == 'maps_off') setState(() => _searchOff = true);
-      } finally {
-        if (mounted) setState(() => _searching = false);
-      }
-    });
-  }
-
-  void _pick(Json h) {
-    final pin = h['pincode'] as String?;
-    setState(() {
-      _hits = [];
-      _q.text = h['label'] as String;
-      if (pin != null) _pin.text = pin;
-    });
-    FocusScope.of(context).unfocus();
-    if (pin != null) _check(pin);
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _q.dispose();
-    _pin.dispose();
-    _flat.dispose();
-    super.dispose();
-  }
-
-  Future<void> _check(String v) async {
-    setState(() {
-      _perr = false;
-      _failMsg = '';
-      _status = null;
-    });
-    if (v.length != 6) return;
-    setState(() => _checking = true);
-    try {
-      final r = await ref.read(apiSessionProvider).send('GET', '/v1/public/pincode/$v');
-      if (!mounted || _pin.text != v) return;
-      setState(() {
-        _status = r['status'] as String?;
-        _where = [r['area'], r['city']].whereType<String>().join(', ');
-      });
-    } catch (_) {
-      // Offline or busy: saving checks it again on the server.
-    } finally {
-      if (mounted) setState(() => _checking = false);
-    }
-  }
-
-  Future<void> _save() async {
-    final badPin = !RegExp(r'^[1-9][0-9]{5}$').hasMatch(_pin.text);
-    final badFlat = _flat.text.trim().length < 3;
-    if (badPin || badFlat) {
-      setState(() {
-        _perr = badPin;
-        _derr = badFlat;
-      });
-      return;
-    }
-    if (_status == 'not_served') return;
-    setState(() {
-      _saving = true;
-      _failMsg = '';
-    });
-    final cs = ref.read(customerProvider);
-    final labs = cs.active == Profile.industry
-        ? ['rpLWh', 'rpLOff', 'rpLOther']
-        : ['rpLHome', 'rpLWork', 'rpLOther'];
-    try {
-      final a = await ref
-          .read(addressesProvider.notifier)
-          .add(
-            label: ref.t(labs[_lab]),
-            line: _flat.text.trim(),
-            pincode: _pin.text,
-            profile: cs.active,
-          );
-      if (!mounted) return;
-      hapticOk();
-      context.pop(a);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _saving = false;
-        if (e.code == 'not_served') _status = 'not_served';
-        _failMsg = e.code == 'not_served' ? '' : ref.t('errT');
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.watch(langProvider);
-    final c = context.c;
-    final ind = ref.read(customerProvider).active == Profile.industry;
-    final labs = ind
-        ? ['rpLWh', 'rpLOff', 'rpLOther']
-        : ['rpLHome', 'rpLWork', 'rpLOther'];
-    return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(ref.t('rpDetT'), style: context.tt.titleLarge),
-          const SizedBox(height: Sp.s1),
-          Text(
-            ref.t('rpDetB'),
-            style: context.tt.bodyLarge!.copyWith(color: c.textMuted),
-          ),
-          if (!_searchOff) ...[
-            const SizedBox(height: Sp.s4),
-            LabeledField(
-              label: '',
-              controller: _q,
-              hint: ref.t('rpSrch'),
-              prefixIcon: LucideIcons.search,
-              onChanged: _onSearch,
-            ),
-            if (_searching)
-              const Padding(padding: EdgeInsets.only(top: Sp.s2), child: Skeleton(height: Sp.s6))
-            else if (_hits.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.only(top: Sp.s2),
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: Rd.mdR,
-                  border: Border.all(color: c.border),
-                ),
-                child: Column(
-                  children: [
-                    for (final h in _hits)
-                      InkWell(
-                        onTap: () => _pick(h),
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: Sp.s12),
-                          padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s2),
-                          child: Row(
-                            children: [
-                              const Icon(LucideIcons.mapPin, size: 16),
-                              const SizedBox(width: Sp.s2),
-                              Expanded(child: Text(h['label'] as String, style: context.tt.bodyMedium)),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-          ],
-          const SizedBox(height: Sp.s4),
-          LabeledField(
-            label: ref.t('rpPin'),
-            controller: _pin,
-            hint: ref.t('rpPinPh'),
-            keyboard: TextInputType.number,
-            formatters: [FilteringTextInputFormatter.digitsOnly],
-            maxLength: 6,
-            error: _perr ? ref.t('rpPinErr') : null,
-            onChanged: _check,
-          ),
-          if (_checking)
-            const Padding(
-              padding: EdgeInsets.only(top: Sp.s2),
-              child: Skeleton(height: Sp.s6),
-            )
-          else if (_status == 'not_served')
-            Padding(
-              padding: const EdgeInsets.only(top: Sp.s3),
-              child: MessageBanner(
-                kind: MsgKind.warning,
-                icon: LucideIcons.mapPin,
-                title: ref.t('rpFarT'),
-                body: ref.t('rpPinNo'),
-              ),
-            )
-          else if (_status == 'served' || _status == 'coming_soon')
-            Padding(
-              padding: const EdgeInsets.only(top: Sp.s3),
-              child: AppCard(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const IconTile(LucideIcons.mapPin, size: 16),
-                    const SizedBox(width: Sp.s3),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(_where, style: context.tt.bodyMedium),
-                          if (_status == 'coming_soon')
-                            Text(
-                              ref.t('rpPinSoon'),
-                              style: context.tt.bodySmall!.copyWith(
-                                color: c.textMuted,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: Sp.s4),
-          LabeledField(
-            label: ref.t('rpFlat'),
-            controller: _flat,
-            hint: ref.t('rpFlatPh'),
-            error: _derr ? ref.t('rpFlatErr') : null,
-            onChanged: (_) {
-              if (_derr) setState(() => _derr = false);
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: Sp.s4),
-            child: Text(ref.t('rpLabel'), style: context.tt.labelMedium),
-          ),
-          const SizedBox(height: Sp.s2),
-          Wrap(
-            spacing: Sp.s2,
-            runSpacing: Sp.s2,
-            children: [
-              for (var i = 0; i < labs.length; i++)
-                ChoiceChipX(
-                  label: ref.t(labs[i]),
-                  selected: _lab == i,
-                  onTap: () => setState(() => _lab = i),
-                ),
-            ],
-          ),
-          if (_failMsg.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: Sp.s3),
-              child: FieldMsg(_failMsg),
-            ),
-        ],
-      ),
-      footer: PrimaryButton(
-        label: ref.t('rpSaveUse'),
-        loading: _saving,
-        onPressed: _status == 'not_served' ? null : _save,
-      ),
     );
   }
 }

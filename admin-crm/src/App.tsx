@@ -10,7 +10,9 @@ import { DashboardPage } from './pages/Dashboard';
 import { OrderDetailPage, OrdersPage } from './pages/Orders';
 import { VendorDetailPage, VendorsPage } from './pages/Vendors';
 import { AuditPage, CustomersPage, DeletionsPage, LeadsPage, PaymentsPage } from './pages/Lists';
-import { FeePlansPage, PriceMatrixPage } from './pages/Pricing';
+import { FeePlansPage } from './pages/Pricing';
+import { PriceCitiesPage, PriceZonesPage, ZonePricesPage } from './pages/PriceExplorer';
+import { RateCitiesPage, RateZonePage, RateZonesPage } from './pages/VendorRates';
 import { SubscriptionsPage } from './pages/Subscriptions';
 import { CatalogPage, CitiesPage } from './pages/Catalog';
 import { PincodesPage } from './pages/Pincodes';
@@ -30,6 +32,7 @@ const NAV: NavItem[] = [
   { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog' },
   { to: '/pincodes', label: 'Pincodes and zones', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
+  { to: '/vendor-rates', label: 'Vendor rates', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Catalog' },
   { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
   { to: '/subscriptions', label: 'Vendor subscriptions', perm: 'plans.edit', group: 'Money' },
@@ -117,7 +120,12 @@ export function App() {
               <Route path="roles" element={<Guard perm="roles.edit"><RolesPage /></Guard>} />
               <Route path="pincodes" element={<Guard perm="pricing.edit"><PincodesPage /></Guard>} />
               <Route path="coupons" element={<Guard perm="coupons.manage"><CouponsPage /></Guard>} />
-              <Route path="prices" element={<Guard perm="pricing.edit"><PriceMatrixPage /></Guard>} />
+              <Route path="prices" element={<Guard perm="pricing.edit"><PriceCitiesPage /></Guard>} />
+              <Route path="prices/:city" element={<Guard perm="pricing.edit"><PriceZonesPage /></Guard>} />
+              <Route path="prices/:city/:zoneId" element={<Guard perm="pricing.edit"><ZonePricesPage /></Guard>} />
+              <Route path="vendor-rates" element={<Guard perm="pricing.edit"><RateCitiesPage /></Guard>} />
+              <Route path="vendor-rates/:city" element={<Guard perm="pricing.edit"><RateZonesPage /></Guard>} />
+              <Route path="vendor-rates/:city/:zoneId" element={<Guard perm="pricing.edit"><RateZonePage /></Guard>} />
               <Route path="plans" element={<Guard perm="plans.edit"><FeePlansPage /></Guard>} />
               <Route path="subscriptions" element={<Guard perm="plans.edit"><SubscriptionsPage /></Guard>} />
               <Route path="payments" element={<Guard perm="payments.view"><PaymentsPage /></Guard>} />

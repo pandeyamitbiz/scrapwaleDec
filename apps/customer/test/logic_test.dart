@@ -198,4 +198,45 @@ void main() {
       expect(calls.contains('POST /v1/customer/kyc'), isFalse);
     });
   });
+
+  group('units and the wait for a vendor', () {
+    test('a catalog item counted in pieces is a count unit; kg and metre are not', () {
+      expect(isCountUnit('pc'), isTrue);
+      expect(isCountUnit('nos'), isTrue);
+      expect(isCountUnit('kg'), isFalse);
+      expect(isCountUnit('m'), isFalse);
+      expect(const ScrapType('w', 'Wire', 'e', 'E-waste', 10, 10, 0, unit: 'm').piece, isFalse);
+      expect(const ScrapType('b', 'Battery', 'e', 'E-waste', 75, 75, 0, unit: 'pc').piece, isTrue);
+      expect(unitKey('nos'), 'un_nos');
+      expect(unitKey('nonsense'), 'un_kg');
+    });
+
+    Map<String, dynamic> json({int? left, bool review = false}) => {
+      'id': 'SW-9', 'segment': 'Household', 'status': 'searching', 'slot': null, 'slotAt': null,
+      'createdAt': '2026-12-16T10:00:00.000Z',
+      'address': {'id': 'A1', 'label': 'Home', 'line': 'B-12', 'area': 'Rohini', 'pincode': '110085'},
+      'vendors': <String>[], 'vendorPhone': null, 'canCancel': true, 'canReschedule': false, 'unassigned': 1, 'needsRates': false,
+      'lines': [
+        {'subtypeId': 'cable', 'name': 'Cable', 'category': 'E-waste', 'kg': 12.5, 'unit': 'm', 'ratePaise': 1000, 'actualKg': null},
+      ],
+      'totalPaise': null, 'rating': null, 'cancelReason': null,
+      'waitLeftS': left, 'waitTotalS': 600, 'adminReview': review,
+    };
+
+    test('an order line keeps its unit and a decimal quantity', () {
+      final o = Order.fromJson(json(left: 600));
+      expect(o.lines.single.unit, 'm');
+      expect(o.lines.single.qty, 12.5);
+    });
+
+    test('the countdown starts at what the server said and never goes below zero', () {
+      final o = Order.fromJson(json(left: 600));
+      final at = o.fetchedAt!;
+      expect(o.waitLeftNow(at), 600);
+      expect(o.waitLeftNow(at.add(const Duration(seconds: 61))), 539);
+      expect(o.waitLeftNow(at.add(const Duration(minutes: 30))), 0);
+      expect(Order.fromJson(json()).waitLeftNow(), isNull);
+      expect(Order.fromJson(json(left: 0, review: true)).adminReview, isTrue);
+    });
+  });
 }

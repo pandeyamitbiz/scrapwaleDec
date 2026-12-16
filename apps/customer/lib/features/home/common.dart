@@ -87,7 +87,7 @@ String qtyLabel(WidgetRef ref, OrderLine l) {
   final n = l.qty == l.qty.roundToDouble()
       ? l.qty.toInt().toString()
       : l.qty.toStringAsFixed(1);
-  return ref.t('coKg', {'n': n});
+  return '$n ${ref.t(unitKey(l.unit))}';
 }
 
 String dateLabel(DateTime d) {

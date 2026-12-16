@@ -20,6 +20,7 @@ class FlowScaffold extends StatelessWidget {
     this.progress,
     this.topPad = 0,
     this.scroll = true,
+    this.center = false,
   });
   final Widget body;
   final Widget? footer;
@@ -28,6 +29,9 @@ class FlowScaffold extends StatelessWidget {
   final double? progress;
   final double topPad;
   final bool scroll;
+
+  /// Puts the body in the middle of the free space instead of at the top.
+  final bool center;
 
   @override
   Widget build(BuildContext context) {
@@ -75,10 +79,17 @@ class FlowScaffold extends StatelessWidget {
               ),
             Expanded(
               child: scroll
-                  ? SingleChildScrollView(
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      child: content,
+                  ? LayoutBuilder(
+                      builder: (context, box) => SingleChildScrollView(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        child: center
+                            ? ConstrainedBox(
+                                constraints: BoxConstraints(minHeight: box.maxHeight),
+                                child: Center(child: content),
+                              )
+                            : content,
+                      ),
                     )
                   : content,
             ),
@@ -965,13 +976,15 @@ class OtpInputState extends State<OtpInput> {
       borderRadius: Rd.mdR,
       borderSide: BorderSide(color: col, width: w),
     );
-    return Row(
+    return LayoutBuilder(builder: (context, box) {
+      final w = ((box.maxWidth - 5 * Sp.s2) / 6).clamp(36.0, Sp.s12).toDouble();
+      return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: List.generate(6, (i) {
         return Padding(
           padding: EdgeInsets.only(left: i == 0 ? 0 : Sp.s2),
           child: SizedBox(
-            width: Sp.s12,
+            width: w,
             height: Sp.s12,
             child: KeyboardListener(
               focusNode: FocusNode(skipTraversal: true),
@@ -1028,6 +1041,7 @@ class OtpInputState extends State<OtpInput> {
         );
       }),
     );
+    });
   }
 }
 

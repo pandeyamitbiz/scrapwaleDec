@@ -118,3 +118,27 @@ describe('pincode matching', () => {
     await expect(tx((db) => adminAssign(db, id, 'PAPER', [], 'ops@t.test'))).rejects.toThrow(/no longer take/);
   });
 });
+
+describe('radius', () => {
+  it('automatic matching only offers to vendors within the radius, and moves to the next one inside it', async () => {
+    await addVendor('NEAR', { offsetLat: 0.02 }); // 2.2 km
+    await addVendor('EDGE', { offsetLat: 0.08 }); // 8.9 km
+    await addVendor('OUT', { offsetLat: 0.15 });  // 16.7 km
+    const id = await place(['news']);
+    expect((await asg(id))[0].vendor_id).toBe('NEAR');
+    await tx((db) => respondOffer(db, 1, false, 'Vendor'));
+    expect((await asg(id)).map((x) => [x.vendor_id, x.status])).toEqual([['NEAR', 'Declined'], ['EDGE', 'Offered']]);
+    await tx((db) => respondOffer(db, 2, false, 'Vendor'));
+    expect((await order(id))).toMatchObject({ status: 'NoVendorFound', needs_admin: true }); // OUT is too far
+  });
+  it('the radius is a setting, and an admin can still hand the order to a far vendor', async () => {
+    await addVendor('OUT', { offsetLat: 0.15 });
+    await pool.query(`insert into settings (key, value) values ('match_radius_km', '20') on conflict (key) do update set value = excluded.value`);
+    expect((await asg(await place(['news'])))[0].vendor_id).toBe('OUT');
+    await pool.query(`update settings set value = '5' where key = 'match_radius_km'`);
+    const id = await place(['news']);
+    expect((await order(id)).status).toBe('NoVendorFound');
+    await tx((db) => adminAssign(db, id, 'OUT', [], 'admin@t.test'));
+    expect((await order(id)).status).toBe('Assigned');
+  });
+});

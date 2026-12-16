@@ -259,6 +259,7 @@ class CatalogController extends Notifier<CatalogState> {
             rupees(i['lowPaise']),
             rupees(i['highPaise']),
             rupees(i['changePaise']),
+            unit: i['unit'] as String? ?? 'kg',
           ),
     ];
     rememberScrapTypes(types);
@@ -287,6 +288,9 @@ class AddressesController extends Notifier<List<Address>> {
     pincode: a['pincode'] as String,
     profile: a['segment'] == 'Industry' ? Profile.industry : Profile.household,
     isDefault: a['isDefault'] == true,
+    house: a['house'] as String? ?? '',
+    floor: a['floor'] as String? ?? '',
+    landmark: a['landmark'] as String? ?? '',
   );
 
   Future<void> load() async {
@@ -300,12 +304,22 @@ class AddressesController extends Notifier<List<Address>> {
     required String line,
     required String pincode,
     required Profile profile,
+    double? lat,
+    double? lng,
+    String house = '',
+    String floor = '',
+    String landmark = '',
   }) async {
     final a = _from(await _api.post('addresses', {
       'segment': profile == Profile.industry ? 'Industry' : 'Household',
       'label': label,
       'line': line,
       'pincode': pincode,
+      'lat': ?lat,
+      'lng': ?lng,
+      if (house.isNotEmpty) 'house': house,
+      if (floor.isNotEmpty) 'floor': floor,
+      if (landmark.isNotEmpty) 'landmark': landmark,
     }));
     state = [...state, a];
     return a;
@@ -355,7 +369,8 @@ class OrdersController extends Notifier<List<Order>> {
   void _schedule() {
     _poll?.cancel();
     if (!state.any((o) => o.isActive)) return;
-    _poll = Timer(const Duration(seconds: 8), () async {
+    final searching = state.any((o) => o.status == OrderStatus.searching && o.slot == null);
+    _poll = Timer(Duration(seconds: searching ? 4 : 8), () async {
       try {
         await refresh();
       } catch (_) {

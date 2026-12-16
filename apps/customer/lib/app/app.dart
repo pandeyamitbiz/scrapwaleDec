@@ -16,6 +16,7 @@ import '../features/auth/auth_screens.dart';
 import '../features/home/home_screen.dart';
 import '../features/kyc/kyc_screens.dart';
 import '../features/onboarding/onboarding_screens.dart';
+import '../features/pickup/add_address_screen.dart';
 import '../features/pickup/pickup_screen.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/tracking/summary_screens.dart';
@@ -55,7 +56,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/login', (_) => const LoginScreen()),
       r('/phone', (_) => const PhoneScreen()),
       r('/otp', (_) => const OtpScreen()),
-      r('/role', (_) => const RoleScreen()),
       r('/name', (_) => const NameScreen()),
       r('/home', (_) => const HomeShell()),
       r('/pickup', (_) => const PickupScreen()),

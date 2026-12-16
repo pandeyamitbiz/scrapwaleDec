@@ -212,7 +212,7 @@ function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(
               <td><Link to={`/orders/${r.orderId}`} className="mono">{r.orderId}</Link></td><td>{r.fromName}</td><td>{'★'.repeat(r.stars)}{'☆'.repeat(5 - r.stars)}</td>
               <td>{r.status === 'Visible' ? r.comment : <span className="muted">Hidden</span>}</td><td>{r.status}</td></tr>)}</tbody></>}
           {active === 'pricelist' && <>
-            <thead><tr><th>Item</th><th className="right">Vendor's own price / kg</th><th className="right">Our price / kg (vendor pays the customer)</th><th>Difference</th></tr></thead>
+            <thead><tr><th>Item</th><th className="right">Vendor's own price / unit</th><th className="right">Our price / unit (vendor pays the customer)</th><th>Difference</th></tr></thead>
             <tbody>{plist.data?.map((r) => <tr key={r.subtypeId}>
               <td>{r.subtype}<div className="muted small">{r.category}</div></td>
               <td className="right">{r.vendorPaise ? rupees(r.vendorPaise) : <span className="muted">not set</span>}</td>
@@ -237,6 +237,7 @@ export function VendorDetailPage() {
   const [dlg, setDlg] = useState<'approve' | 'reject' | 'suspend' | 'reinstate' | 'plan' | 'trial' | null>(null);
   const [doc, setDoc] = useState<KycDoc | null>(null);
   const [flag, setFlag] = useState<KycDoc | null>(null);
+  const [del, setDel] = useState<KycDoc | null>(null);
   const [rowErr, setRowErr] = useState('');
   const [svcOpen, setSvcOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('orders');
@@ -295,6 +296,7 @@ export function VendorDetailPage() {
                         <button className="btn sm" disabled={d.review?.ok === true} onClick={() => review(d, true)} aria-label={`Mark ${d.kind} OK`}>OK</button>
                         <button className="btn sm danger" onClick={() => setFlag(d)} aria-label={`Mark ${d.kind} as needing a new photo`}>New photo</button>
                         {d.review && <button className="btn sm" onClick={() => review(d, null)} aria-label={`Clear review of ${d.kind}`}>Clear</button>}
+                        <button className="btn sm danger" onClick={() => setDel(d)} aria-label={`Delete ${d.kind} permanently`}>Delete</button>
                       </div>
                     : <span className="muted small">Needs KYC permission</span>}</td>
                 </tr>
@@ -330,6 +332,10 @@ export function VendorDetailPage() {
       {dlg === 'approve' && <ConfirmDialog title="Approve this vendor?" confirmLabel="Approve" body={`${v.shop} can go online and receive orders once their fee plan is in order.`}
         onConfirm={async () => { await repo.vendors.decideKyc(v.id, 'Approved', ''); await done(); }} onClose={() => setDlg(null)} />}
       {flag && <FlagDialog doc={flag} onSave={(note) => repo.vendors.reviewDoc(v.id, flag.id, false, note).then(done)} onClose={() => setFlag(null)} />}
+      {del && <ConfirmDialog title={`Delete ${del.kind} permanently?`} danger confirmLabel="Delete file"
+        body={<>The file <b>{del.fileName}</b> is erased and cannot be recovered. The vendor will see {del.kind} as missing and upload it again.{v.kyc !== 'Rejected' && ' Their KYC goes back to Rejected until they resubmit.'}</>}
+        reasonLabel="Why is it being deleted? (the vendor sees this, and it is kept in the audit log)" reasonRequired
+        onConfirm={async (r) => { await repo.vendors.deleteDoc(v.id, del.id, r); await done(); }} onClose={() => setDel(null)} />}
       {dlg === 'reject' && <RejectDialog vendor={v} draft={draftReason}
         onConfirm={async (r) => { await repo.vendors.decideKyc(v.id, 'Rejected', r); await done(); }} onClose={() => setDlg(null)} />}
       {dlg === 'suspend' && <ConfirmDialog title="Suspend this vendor?" danger confirmLabel="Suspend" body="They go offline now and stop getting orders. Their history and fee plan stay as they are."

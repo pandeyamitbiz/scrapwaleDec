@@ -53,7 +53,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     children: [
                       ExcludeSemantics(
                         child: HeroBox(
-                          height: Sp.s16 * 3 + Sp.s4,
+                          height: Sp.s16 * 3 + Sp.s10,
                           child: Center(child: mocks[_i]),
                         ),
                       ),
@@ -105,8 +105,8 @@ class _Mock1 extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(ref.t('m1a'), style: context.tt.labelMedium),
-                  Text(ref.t('m1c'), style: context.tt.bodySmall),
+                  Text(ref.t('m1a'), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelMedium),
+                  Text(ref.t('m1c'), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
                 ],
               ),
             ),
@@ -132,7 +132,7 @@ class _Mock2 extends ConsumerWidget {
           ('n_plastic', '14–16', '+₹1', false),
         ])
           ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: Sp.s12),
+            constraints: const BoxConstraints(minHeight: Sp.s10),
             child: Row(
               children: [
                 IconTile(LucideIcons.indianRupee, size: 16, box: 28),
@@ -142,14 +142,22 @@ class _Mock2 extends ConsumerWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(ref.t(r.$1), style: context.tt.labelMedium),
+                      Text(
+                        ref.t(r.$1),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.tt.labelMedium,
+                      ),
                       Text(
                         '${ref.t('est')} ₹${r.$2}${ref.t('rkKg')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: context.tt.bodySmall,
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: Sp.s2),
                 DeltaChip(
                   label: r.$3.isEmpty ? ref.t('same') : r.$3,
                   up: !r.$4,

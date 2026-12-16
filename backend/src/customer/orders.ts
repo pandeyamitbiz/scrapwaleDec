@@ -18,13 +18,19 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
   const vendors = [...new Set(accepted.map((r) => r.shop as string))];
   // The vendor's number is shared only while the pickup is under way.
   const vendorPhone = ['Assigned', 'Enroute', 'Arrived', 'Verifying'].includes(o.status) ? accepted[0]?.phone ?? null : null;
+  // The 10 minute wait for a vendor. Only a pickup for right now has one, and only while no admin has taken it over.
+  const searching = ['Searching', 'NoVendorFound'].includes(o.status) && !o.slot_at;
+  const adminReview = searching && (!!o.needs_admin || !!o.escalated_at);
+  const left = searching && !adminReview && o.wait_ends_at ? Math.max(0, Math.ceil((new Date(o.wait_ends_at).getTime() - Date.now()) / 1000)) : null;
+  const total = o.wait_ends_at ? Math.round((new Date(o.wait_ends_at).getTime() - new Date(o.created_at).getTime()) / 1000) : null;
   return {
     id: o.id, segment: o.segment, status: appStatus(o.status), raw: o.status,
+    waitLeftS: left, waitTotalS: total, adminReview: adminReview || (searching && left === 0),
     slot: o.slot === 'ASAP' ? null : o.slot, slotAt: o.slot_at ? new Date(o.slot_at).toISOString() : null,
     createdAt: new Date(o.created_at).toISOString(),
     address: { id: o.address_id ?? '', label: o.address_label ?? '', line: o.address_line ?? '', area: o.area, pincode: o.pincode ?? '' },
     vendors, vendorPhone, canReschedule: o.status === 'Scheduled', unassigned, needsRates: o.handled_by === 'Admin' && OPEN_STATES.includes(o.status),
-    lines: items.map((i) => ({ subtypeId: i.subtype_id, name: i.subtype, category: i.category, kg: i.est_kg, ratePaise: i.rate_paise, actualKg: weighed ? i.actual_kg : null })),
+    lines: items.map((i) => ({ subtypeId: i.subtype_id, name: i.subtype, category: i.category, kg: i.est_kg, ratePaise: i.rate_paise, unit: i.unit ?? 'kg', actualKg: weighed ? i.actual_kg : null })),
     estimatePaise: o.estimate_paise, totalPaise: done ? o.total_paise : null,
     canCancel: canCancel(o.status, cancelUntil),
     cancelReason: o.cancel_reason ?? null, rating: stars,

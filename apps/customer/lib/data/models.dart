@@ -21,6 +21,12 @@ enum OrderStatus {
   cancelled,
 }
 
+/// Units counted in whole numbers. The others (kg, tonne, metre, foot, litre) can have decimals.
+bool isCountUnit(String unit) => const {'pc', 'nos', 'pair', 'set', 'dozen'}.contains(unit);
+
+/// The i18n key of a unit's name.
+String unitKey(String unit) => 'un_${const {'kg', 'ton', 'pc', 'nos', 'pair', 'set', 'dozen', 'm', 'ft', 'l'}.contains(unit) ? unit : 'kg'}';
+
 /// One scrap type in the rate list, from the server catalog. Rupees per kg: `low` and `high` are the same
 /// number for a pincode (our price in that zone) and a range when no pincode is known yet.
 class ScrapType {
@@ -31,11 +37,15 @@ class ScrapType {
     this.groupName,
     this.low,
     this.high,
-    this.change,
-  );
+    this.change, {
+    this.unit = 'kg',
+  });
   final String id, name, group, groupName;
   final double low, high, change;
-  bool get piece => false;
+
+  /// What the price and the quantity are counted in: kg, pc, nos, m...
+  final String unit;
+  bool get piece => isCountUnit(unit);
   double get mid => (low + high) / 2;
 
   /// "₹28" for one price, "₹28–34" for a range.
@@ -85,17 +95,26 @@ class Address {
     required this.profile,
     this.isDefault = false,
     this.pincode = '',
+    this.house = '',
+    this.floor = '',
+    this.landmark = '',
   });
   final String id, label, line, area, pincode;
+
+  /// What the customer typed on top of the map pin.
+  final String house, floor, landmark;
   final Profile profile;
   final bool isDefault;
 }
 
 class OrderLine {
-  const OrderLine(this.typeId, this.name, this.qty, {this.rate = 0, this.actual});
+  const OrderLine(this.typeId, this.name, this.qty, {this.rate = 0, this.actual, this.unit = 'kg'});
   final String typeId, name;
 
-  /// Kilograms the customer asked for.
+  /// What the quantity is counted in (kg, pc, metre...).
+  final String unit;
+
+  /// How much the customer asked for, in `unit`.
   final double qty;
 
   /// Our price per kg for the order's zone, fixed when the order was placed.
@@ -126,6 +145,10 @@ class Order {
     this.totalPaid,
     this.vendorPhone,
     this.canReschedule = false,
+    this.waitLeftS,
+    this.waitTotalS,
+    this.adminReview = false,
+    this.fetchedAt,
   });
   final String id;
   final Profile profile;
@@ -159,11 +182,28 @@ class Order {
   /// A scheduled pickup that has not gone to vendors yet.
   final bool canReschedule;
 
+  /// Seconds left of the wait for a vendor when the phone last heard from the server (null when there is no wait),
+  /// and the length of the whole wait. Use [waitLeftNow] for the live number.
+  final int? waitLeftS, waitTotalS;
+
+  /// Our team has taken the pickup over: nobody accepted it in time, or no vendor is near.
+  final bool adminReview;
+  final DateTime? fetchedAt;
+
+  /// Seconds left right now, counted from when the server last said. Null when there is no wait.
+  int? waitLeftNow([DateTime? now]) {
+    final left = waitLeftS;
+    if (left == null) return null;
+    final at = fetchedAt;
+    final gone = at == null ? 0 : (now ?? DateTime.now()).difference(at).inSeconds;
+    return (left - gone).clamp(0, left);
+  }
+
   /// Lines as weighed by the vendor, once they have been.
   List<OrderLine> get weighed => [
     for (final l in lines)
       if (l.actual != null)
-        OrderLine(l.typeId, l.name, l.actual!, rate: l.rate),
+        OrderLine(l.typeId, l.name, l.actual!, rate: l.rate, unit: l.unit),
   ];
 
   double get estimate => lines.fold(0, (a, e) => a + e.estimate);
@@ -191,6 +231,7 @@ class Order {
             (l['kg'] as num).toDouble(),
             rate: rupeesOf(l['ratePaise']).toDouble(),
             actual: (l['actualKg'] as num?)?.toDouble(),
+            unit: l['unit'] as String? ?? 'kg',
           ),
       ],
       address: Address(
@@ -218,6 +259,10 @@ class Order {
       needsRates: j['needsRates'] == true,
       vendorPhone: j['vendorPhone'] as String?,
       canReschedule: j['canReschedule'] == true,
+      waitLeftS: j['waitLeftS'] as int?,
+      waitTotalS: j['waitTotalS'] as int?,
+      adminReview: j['adminReview'] == true,
+      fetchedAt: DateTime.now(),
       totalPaid: j['totalPaise'] == null
           ? null
           : rupeesOf(j['totalPaise']).toDouble(),

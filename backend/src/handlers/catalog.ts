@@ -5,11 +5,12 @@ import { km } from '../geo.js';
 import { CAN_RECEIVE, setting } from '../matching.js';
 import type { Category, Zone, ZoneResolution } from '../../../admin-crm/src/data/types.js';
 
+const UNITS = ['kg', 'ton', 'pc', 'nos', 'pair', 'set', 'dozen', 'm', 'ft', 'l'];
 const key = (s: string, z: string, seg: string) => `${s}|${z}|${seg}`;
 /** New price after a percent change. Rounded to 50 paise (the step prices use), never below 50. */
-const applyPercent = (paise: number, percent: number) => Math.max(50, Math.round((paise * (1 + percent / 100)) / 50) * 50);
+export const applyPercent = (paise: number, percent: number) => Math.max(50, Math.round((paise * (1 + percent / 100)) / 50) * 50);
 
-async function setCell(ctx: Ctx, sub: string, zone: string, seg: string, paise: number, how: string, note?: string) {
+export async function setCell(ctx: Ctx, sub: string, zone: string, seg: string, paise: number, how: string, note?: string) {
   const old = (await ctx.db.query('select paise from prices where subtype_id=$1 and zone_id=$2 and segment=$3', [sub, zone, seg])).rows[0]?.paise as number | undefined;
   await ctx.db.query(
     `insert into prices (subtype_id, zone_id, segment, paise) values ($1,$2,$3,$4) on conflict (subtype_id, zone_id, segment) do update set paise = excluded.paise`, [sub, zone, seg, paise]);
@@ -26,7 +27,7 @@ async function zoneList(ctx: Ctx): Promise<Zone[]> {
 export const catalog: Record<string, Handler> = {
   'catalog.categories': h(['catalog.edit', 'pricing.edit', 'vendors.kyc'], async (ctx): Promise<Category[]> => {
     const cs = (await ctx.db.query('select * from categories order by sort')).rows, ss = (await ctx.db.query('select * from subtypes order by sort')).rows;
-    return cs.map((c) => ({ id: c.id, name: c.name, active: c.active, subtypes: ss.filter((s) => s.category_id === c.id).map((s) => ({ id: s.id, name: s.name, active: s.active })) }));
+    return cs.map((c) => ({ id: c.id, name: c.name, active: c.active, subtypes: ss.filter((s) => s.category_id === c.id).map((s) => ({ id: s.id, name: s.name, active: s.active, unit: s.unit })) }));
   }),
   'catalog.prices': h('pricing.edit', async (ctx) => {
     const out: Record<string, number> = {};
@@ -91,13 +92,14 @@ export const catalog: Record<string, Handler> = {
     else await ctx.db.query('insert into categories (id, name) values ($1,$2)', [c.id, name]);
     await audit(ctx.db, ctx.actor, had ? 'Category edited' : 'Category added', name);
   }),
-  'catalog.saveSubtype': h('catalog.edit', async (ctx, catId: string, s: { id: string; name: string; active?: boolean }) => {
+  'catalog.saveSubtype': h('catalog.edit', async (ctx, catId: string, s: { id: string; name: string; active?: boolean; unit?: string }) => {
     const cat = (await ctx.db.query('select * from categories where id = $1', [catId])).rows[0]; if (!cat) throw notFound(catId);
     const name = s.name?.trim(); need(name, 'Give the item a name.');
     need(!(await ctx.db.query('select 1 from subtypes where category_id = $1 and id <> $2 and lower(name) = lower($3)', [catId, s.id, name])).rowCount, 'This item already exists in the category.');
+    const unit = s.unit ?? 'kg'; need(UNITS.includes(unit), 'Pick a unit from the list.');
     const had = (await ctx.db.query('select 1 from subtypes where id = $1', [s.id])).rowCount;
-    if (had) await ctx.db.query('update subtypes set name = $2, active = $3 where id = $1', [s.id, name, s.active ?? true]);
-    else await ctx.db.query('insert into subtypes (id, category_id, name) values ($1,$2,$3)', [s.id, catId, name]);
+    if (had) await ctx.db.query('update subtypes set name = $2, active = $3, unit = $4 where id = $1', [s.id, name, s.active ?? true, unit]);
+    else await ctx.db.query('insert into subtypes (id, category_id, name, unit) values ($1,$2,$3,$4)', [s.id, catId, name, unit]);
     await audit(ctx.db, ctx.actor, had ? 'Scrap item edited' : 'Scrap item added', `${cat.name} / ${name}`);
   }),
   'catalog.saveCity': h('catalog.edit', async (ctx, c: { id: string; name: string; active: boolean }) => {
