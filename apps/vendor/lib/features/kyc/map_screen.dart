@@ -6,6 +6,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
 import 'package:latlong2/latlong.dart';
 
 import '../../core/i18n/strings.dart';
@@ -36,9 +37,14 @@ class MapScreen extends ConsumerStatefulWidget {
 }
 
 class _MapScreenState extends ConsumerState<MapScreen> {
+  /// True when the build was given a Google Maps key (`--dart-define=MAPS_KEY_PRESENT=true`, see android/maps.properties.example).
+  /// Without it the screen falls back to OpenStreetMap tiles.
+  static const _google = bool.fromEnvironment('MAPS_KEY_PRESENT');
   static const _defaultCenter = LatLng(28.6139, 77.2090);
 
   final _map = MapController();
+  gm.GoogleMapController? _gmap;
+  bool _programmatic = false;
   final _q = TextEditingController();
   final _pin = TextEditingController();
   final _detail = TextEditingController();
@@ -75,6 +81,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     _detail.dispose();
     _qFocus.dispose();
     _map.dispose();
+    _gmap?.dispose();
     super.dispose();
   }
 
@@ -183,7 +190,31 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   void _moveTo(LatLng p, [double zoom = 17.5]) {
-    if (_ready) _map.move(p, zoom);
+    if (_google) {
+      _programmatic = true;
+      _gmap?.animateCamera(gm.CameraUpdate.newLatLngZoom(gm.LatLng(p.latitude, p.longitude), zoom));
+    } else if (_ready) {
+      _map.move(p, zoom);
+    }
+  }
+
+  // Google Maps camera callbacks: the pin follows the camera centre exactly like the OSM version.
+  void _gStart() {
+    if (_programmatic) return;
+    if (!_moving) setState(() => _moving = true);
+    _revDebounce?.cancel();
+  }
+
+  void _gMove(gm.CameraPosition c) => _center = LatLng(c.target.latitude, c.target.longitude);
+
+  void _gIdle() {
+    if (_programmatic) {
+      _programmatic = false;
+      return;
+    }
+    if (!_moving) return;
+    setState(() => _moving = false);
+    _resolve(_center);
   }
 
   Future<void> _locate({bool first = false}) async {
@@ -217,6 +248,29 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     context.pop();
   }
 
+  Widget _googleMap() => gm.GoogleMap(
+        initialCameraPosition: gm.CameraPosition(target: gm.LatLng(_center.latitude, _center.longitude), zoom: 17),
+        minMaxZoomPreference: const gm.MinMaxZoomPreference(4, 20),
+        myLocationEnabled: false,
+        myLocationButtonEnabled: false,
+        zoomControlsEnabled: false,
+        mapToolbarEnabled: false,
+        rotateGesturesEnabled: false,
+        tiltGesturesEnabled: false,
+        circles: {
+          if (_me != null) gm.Circle(circleId: const gm.CircleId('acc'), center: gm.LatLng(_me!.latitude, _me!.longitude), radius: _meAcc.clamp(8, 400).toDouble(), fillColor: const Color(0x222F80ED), strokeColor: const Color(0x552F80ED), strokeWidth: 1),
+          if (_me != null) gm.Circle(circleId: const gm.CircleId('me'), center: gm.LatLng(_me!.latitude, _me!.longitude), radius: 4, fillColor: const Color(0xFF2F80ED), strokeColor: Colors.white, strokeWidth: 2),
+        },
+        onMapCreated: (c) {
+          _gmap = c;
+          if (_me != null) _moveTo(_me!, 17.5);
+        },
+        onCameraMoveStarted: _gStart,
+        onCameraMove: _gMove,
+        onCameraIdle: _gIdle,
+        onTap: (_) => FocusScope.of(context).unfocus(),
+      );
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -240,7 +294,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         Expanded(
           child: Stack(children: [
             Positioned.fill(
-              child: FlutterMap(
+              child: _google ? _googleMap() : FlutterMap(
                 mapController: _map,
                 options: MapOptions(
                   initialCenter: _center,

@@ -43,3 +43,4 @@ backend/uploads/
 # Key files and release archives
 *.env
 *.tgz
+**/android/maps.properties
