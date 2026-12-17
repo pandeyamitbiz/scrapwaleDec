@@ -6,7 +6,7 @@
 Written from `admin-crm/src/data/repo.ts`, the interface the CRM already uses. The backend builds to this; a later `httpRepo` replaces `mockRepo` with no page changes. Paths are a proposal for review, not yet agreed. It extends `docs/BACKEND_SPEC.md` §3.2 (Admin row).
 
 ## Rules for every endpoint
-- Base `https://api.thescrapwale.com/v1/admin`. Staff JWT only. Permission is read from the database on every call (`has_permission`), never from the token or body.
+- Base `https://api.scrapwale.tech/v1/admin`. Staff JWT only. Permission is read from the database on every call (`has_permission`), never from the token or body.
 - Every write goes in `audit_log` in the same transaction. The `actor` argument in `Repo` is **not** sent: the server takes it from the JWT.
 - Money is integer paise. Times are ISO 8601 UTC. IDs are strings.
 - Errors: `{ code, message_key, message, details }`. The CRM shows `message` as is, so write it for staff ("Give a reason so the vendor knows what to fix.").

@@ -1,4 +1,4 @@
-# Scrapwale landing site (thescrapwale.com)
+# Scrapwale landing site (scrapwale.tech)
 
 Static Astro site, English and Hindi (`/hi/`). Deployed on its own: the build output `dist/` is what Caddy serves for the main domain. Admin CRM is `admin.`, API is `api.` (see `../deploy/Caddyfile`).
 
@@ -19,7 +19,7 @@ All text is in `src/i18n/copy.ts` (English and Hindi, same keys). Routes are in 
 ## API it calls (public, no login)
 - `GET  {API}/v1/public/pincode/:pin` returns `{status: served | coming_soon | not_served, area, city}`.
 - `POST {API}/v1/public/vendor-interest` with `{name, phone, city, scrapTypes, website}` creates a Vendor lead (shows under Leads in the Admin CRM). `website` is a honeypot, leave it empty.
-Both live in `backend/src/public.ts`. In production set `PUBLIC_ORIGINS=https://thescrapwale.com` on the API so the browser may call it.
+Both live in `backend/src/public.ts`. In production set `PUBLIC_ORIGINS=https://scrapwale.tech` on the API so the browser may call it.
 
 ## Product rules the copy follows
 Customers pay Scrapwale nothing and there are no customer coupons or bonuses. The vendor pays the customer directly (cash or UPI). Vendors pay a subscription only, no commission. Prices are estimates until weighed.

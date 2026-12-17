@@ -1,6 +1,6 @@
 # Landing site, Play Store pages and VPS hosting: scope (v1.1, 2026-11-12)
 
-Domains: **thescrapwale.com** (landing site), **admin.thescrapwale.com** (Admin CRM), **api.thescrapwale.com** (backend API and WebSocket, used by both apps, the CRM and the landing forms). Host: Ubuntu 24.04 LTS VPS. Database: **plain PostgreSQL only**. Realtime: **LISTEN / NOTIFY**. No Supabase, no Redis, no message broker.
+Domains: **scrapwale.tech** (landing site), **admin.scrapwale.tech** (Admin CRM), **api.scrapwale.tech** (backend API and WebSocket, used by both apps, the CRM and the landing forms). Host: Ubuntu 24.04 LTS VPS. Database: **plain PostgreSQL only**. Realtime: **LISTEN / NOTIFY**. No Supabase, no Redis, no message broker.
 
 v1.1 replaces v1 of this file (which assumed self-hosted Supabase). Where this file disagrees with `ARCHITECTURE.md` or `BACKEND_SPEC.md`, this file wins; §8 lists what to rewrite there.
 
@@ -22,7 +22,7 @@ v1.1 replaces v1 of this file (which assumed self-hosted Supabase). Where this f
 
 ---
 
-## 1. Landing site: scope (thescrapwale.com)
+## 1. Landing site: scope (scrapwale.tech)
 
 **Job:** make a first-time visitor trust Scrapwale, get the Customer App from Play Store, and let vendors apply. It is not a web ordering app in v1.
 
@@ -68,10 +68,10 @@ Customer login on web, web ordering, blog, payments on the landing site, live ch
 
 | Play Console field | What to give | Where |
 |---|---|---|
-| Privacy policy (per app) | Public HTML page, not a PDF, no login, names the app and developer | `thescrapwale.com/privacy` |
+| Privacy policy (per app) | Public HTML page, not a PDF, no login, names the app and developer | `scrapwale.tech/privacy` |
 | Account deletion URL (per app) | Page that names the app, shows the steps, lets someone request deletion without the app | `/delete-account`, `/vendors/delete-account` |
-| Developer website | Landing home | `thescrapwale.com` |
-| Developer contact email | Mailbox you read | `support@thescrapwale.com` |
+| Developer website | Landing home | `scrapwale.tech` |
+| Developer contact email | Mailbox you read | `support@scrapwale.tech` |
 | Support / grievance contact | Named person, email, response time | `/contact` |
 | Terms | Linked in listing and in-app | `/terms`, `/vendors/terms` |
 
@@ -106,7 +106,7 @@ Customer login on web, web ordering, blog, payments on the landing site, live ch
 
 ### 2.5 Risk to settle before the Vendor App is submitted
 Play requires Google Play Billing for digital services bought inside an app. A vendor fee plan unlocks leads inside the Vendor App, which may count.
-- **A (recommended):** vendors pay on the web (`thescrapwale.com/vendors/pay`, Razorpay); the app only shows plan status. Check the current external-payment wording and any India programme on the day.
+- **A (recommended):** vendors pay on the web (`scrapwale.tech/vendors/pay`, Razorpay); the app only shows plan status. Check the current external-payment wording and any India programme on the day.
 - **B:** Play Billing for the plan, and pay Google's fee.
 - **C:** Razorpay inside the app, accepting review risk.
 
@@ -116,9 +116,9 @@ Play requires Google Play Billing for digital services bought inside an app. A v
 
 | Record | Points to | Notes |
 |---|---|---|
-| `thescrapwale.com` A/AAAA | VPS IP | Landing. `www` redirects to apex. |
-| `admin.thescrapwale.com` | VPS IP | CRM, `noindex`. |
-| `api.thescrapwale.com` | VPS IP | API and WebSocket. |
+| `scrapwale.tech` A/AAAA | VPS IP | Landing. `www` redirects to apex. |
+| `admin.scrapwale.tech` | VPS IP | CRM, `noindex`. |
+| `api.scrapwale.tech` | VPS IP | API and WebSocket. |
 | `staging.`, `admin-staging.`, `api-staging.` | Staging VPS | Same layout. |
 | MX, SPF, DKIM, DMARC | Mail provider | So `support@` mail reaches inboxes. |
 | CAA | Let's Encrypt | Limits who can issue certificates. |
@@ -135,9 +135,9 @@ If Cloudflare proxies the domain, leave the WhatsApp and Razorpay webhook paths 
 flowchart TB
   Internet((Internet)) -->|80, 443| CADDY[Caddy<br/>TLS, routing, rate limit, cache]
   subgraph VPS[Ubuntu 24.04 VPS]
-    CADDY -->|thescrapwale.com| LAND[/var/www/landing/]
-    CADDY -->|admin.thescrapwale.com| CRMF[/var/www/admin/]
-    CADDY -->|api.thescrapwale.com<br/>REST + wss| API[API service x2<br/>Fastify, systemd]
+    CADDY -->|scrapwale.tech| LAND[/var/www/landing/]
+    CADDY -->|admin.scrapwale.tech| CRMF[/var/www/admin/]
+    CADDY -->|api.scrapwale.tech<br/>REST + wss| API[API service x2<br/>Fastify, systemd]
     API -->|queries, RPC| PG[(PostgreSQL 16<br/>PostGIS, pg_cron<br/>127.0.0.1)]
     PG -. NOTIFY .-> API
     WORKER[Worker service<br/>jobs, matching, push] -->|SKIP LOCKED| PG
