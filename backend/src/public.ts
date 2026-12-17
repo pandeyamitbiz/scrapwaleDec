@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { HttpError, pool } from './db.js';
 import { CAN_RECEIVE } from './matching.js';
 
-/** Public, no-login endpoints used by the landing site (thescrapwale.com). Read-only except the vendor interest form. */
+/** Public, no-login endpoints used by the landing site (scrapwale.tech). Read-only except the vendor interest form. */
 const hits = new Map<string, number[]>();
 function limit(key: string, max: number, windowMs: number) {
   const now = Date.now();

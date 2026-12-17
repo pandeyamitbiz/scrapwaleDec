@@ -84,7 +84,7 @@ function Shell({ children }: { children: ReactNode }) {
       </aside>
       <div className="main">
         <header className="top">
-          <span className="muted small">admin.thescrapwale.com</span>
+          <span className="muted small">admin.scrapwale.tech</span>
           <span className="row small">{staff?.name} <span className="muted">({staff?.role})</span>
             <button className="btn sm" onClick={() => setPw(true)}>Change my password</button>
             <button className="btn sm" onClick={() => void signOut()}>Sign out</button></span>

@@ -103,7 +103,7 @@ GiST indexes on vendor shop point and addresses; radius search with `ST_DWithin`
 
 ## 3. API service
 
-Base URL `https://api.thescrapwale.com/v1`. JSON over HTTPS, one OpenAPI file in Git, Dart client generated for the apps and TypeScript client for the CRM, inputs validated with Zod. Errors are typed (`code`, `message_key`, `details`) so apps show localised text.
+Base URL `https://api.scrapwale.tech/v1`. JSON over HTTPS, one OpenAPI file in Git, Dart client generated for the apps and TypeScript client for the CRM, inputs validated with Zod. Errors are typed (`code`, `message_key`, `details`) so apps show localised text.
 
 ### 3.1 Auth
 - **Customer and vendor:** `POST /auth/otp/request` (phone, purpose) → hashed code stored in `otp_challenges`, WhatsApp job queued (template, English or Hindi), SMS fallback on WhatsApp failure or "not on WhatsApp". `POST /auth/otp/verify` → access JWT (15 min) + refresh token (rotating, hashed in DB). `POST /auth/google` verifies a Google ID token. `POST /auth/refresh`, `POST /auth/logout`.
@@ -218,7 +218,7 @@ Firebase is **not** used for auth or data. Project pair `scrapwale-dev` and `scr
 | Android | Channels `orders` (high), `offers` (high, sound, vendor only), `account` (default), `promo` (low, unused). Android 13+ notification permission asked at a meaningful moment (S17 in the Customer App) |
 | Payload | Data message with `type`, `order_id`, `deep_link`; the app builds the visible text so Hindi and English both work |
 | Offers | High priority with countdown; tap opens the offer card. If the vendor has not acknowledged by half the timeout and enabled WhatsApp, send a WhatsApp message |
-| Deep links | `scrapwale://order/{id}` etc.; exact screen from foreground, background and terminated states. App Links file at `thescrapwale.com/.well-known/assetlinks.json` |
+| Deep links | `scrapwale://order/{id}` etc.; exact screen from foreground, background and terminated states. App Links file at `scrapwale.tech/.well-known/assetlinks.json` |
 | Tokens | Saved on login and refresh to `device_tokens`; deleted on logout and on FCM "unregistered" |
 | Crashlytics | On in both apps; symbols uploaded in release builds; no personal data in logs |
 | Analytics | Funnel events only, no personal data: sign-up, profile created, pickup requested, pickup completed, vendor subscribed |
@@ -231,7 +231,7 @@ Notification text comes from bilingual CRM templates per event type; copy follow
 
 ## 8. Store and compliance
 
-- **Account deletion:** in both apps (Account → Delete account) and public web pages `thescrapwale.com/delete-account` and `/vendors/delete-account` (Play requirement). Web requests are OTP-verified by WhatsApp. Deletion removes or anonymises profile, addresses, device tokens, KYC files; orders needed for accounting or disputes are kept in anonymised form for a stated period; the user is told exactly what is kept. Target 30 days.
+- **Account deletion:** in both apps (Account → Delete account) and public web pages `scrapwale.tech/delete-account` and `/vendors/delete-account` (Play requirement). Web requests are OTP-verified by WhatsApp. Deletion removes or anonymises profile, addresses, device tokens, KYC files; orders needed for accounting or disputes are kept in anonymised form for a stated period; the user is told exactly what is kept. Target 30 days.
 - **Privacy policy and Terms** on the landing site, linked in both apps and store listings; acceptance stored in `consents` with version.
 - **Data safety form:** declare location, phone number, photos, documents, device ID, crash and analytics data; must match the privacy policy and SDKs.
 - **Permissions:** location only while needed, camera/photos via pickers, notifications at a good moment; reason strings in English and Hindi. Vendor location only during an active trip, as a foreground service.

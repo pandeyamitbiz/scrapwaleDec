@@ -2,11 +2,11 @@ const env = process.env;
 export const config = {
   port: Number(env.PORT ?? 8787),
   databaseUrl: env.DATABASE_URL ?? 'postgres://localhost:5432/scrapwale',
-  /** Origins allowed to call the API with cookies. In production: https://admin.thescrapwale.com */
+  /** Origins allowed to call the API with cookies. In production: https://admin.scrapwale.tech */
   adminOrigins: (env.ADMIN_ORIGINS ?? 'http://localhost:5174').split(',').map((s) => s.trim()),
-  /** Landing site origins that may call /v1/public/*. In production: https://thescrapwale.com */
+  /** Landing site origins that may call /v1/public/*. In production: https://scrapwale.tech */
   publicOrigins: (env.PUBLIC_ORIGINS ?? 'http://localhost:4321').split(',').map((s) => s.trim()),
-  /** Set to .thescrapwale.com in production so the cookie works between admin.* and api.* */
+  /** Set to .scrapwale.tech in production so the cookie works between admin.* and api.* */
   cookieDomain: env.COOKIE_DOMAIN || undefined,
   production: env.NODE_ENV === 'production',
   sessionSecret: env.SESSION_SECRET ?? 'dev-only-secret-change-me',

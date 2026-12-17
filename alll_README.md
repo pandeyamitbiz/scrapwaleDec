@@ -4,7 +4,7 @@ Scrapwale is a three-sided scrap-pickup marketplace. Customers request pickups, 
 
 This README summarises every document produced so far, the decisions locked in, what supersedes what, and the order to build in.
 
-> **Update 2026-11-12 (read first).** Current authoritative docs: `docs/ARCHITECTURE.md` v2, `docs/BACKEND_SPEC.md` v2, `docs/LANDING_AND_HOSTING_SCOPE.md`, `docs/design-system.md`, `docs/brand-guidelines.md`, `PLAN.md`. Changes since the text below was written: **no Supabase** (plain PostgreSQL on an Ubuntu 24.04 VPS, own API service, LISTEN/NOTIFY realtime); **the vendor pays the customer for scrap, and Scrapwale earns only vendor fees** (so Customer Fee Rules, Vendor Commission Rules, the wallet and wallet coupons below are removed); Android only in v1; domains thescrapwale.com, admin.thescrapwale.com, api.thescrapwale.com; the landing site is in scope. Read "Supabase", "Edge Function" and "Vault" below as API service, worker job and server secret file.
+> **Update 2026-11-12 (read first).** Current authoritative docs: `docs/ARCHITECTURE.md` v2, `docs/BACKEND_SPEC.md` v2, `docs/LANDING_AND_HOSTING_SCOPE.md`, `docs/design-system.md`, `docs/brand-guidelines.md`, `PLAN.md`. Changes since the text below was written: **no Supabase** (plain PostgreSQL on an Ubuntu 24.04 VPS, own API service, LISTEN/NOTIFY realtime); **the vendor pays the customer for scrap, and Scrapwale earns only vendor fees** (so Customer Fee Rules, Vendor Commission Rules, the wallet and wallet coupons below are removed); Android only in v1; domains scrapwale.tech, admin.scrapwale.tech, api.scrapwale.tech; the landing site is in scope. Read "Supabase", "Edge Function" and "Vault" below as API service, worker job and server secret file.
 
 ---
 
@@ -15,7 +15,7 @@ This README summarises every document produced so far, the decisions locked in, 
 | Admin CRM | React (Lovable, or Claude Code/Antigravity) | Super Admin, Ops, Finance, Support | **Email + password only** |
 | Vendor App (`Vendor TS`, `com.ameetpandey.thescrapwalevendor`) | Flutter | Scrap shop owners | Google **or** WhatsApp OTP |
 | Customer App (`The Scrapwale`, `com.ameetpandey.thescrapwale`: confirmed) | Flutter | Household and Industry sellers | Google **or** WhatsApp OTP |
-| Landing website | Astro static, thescrapwale.com (specced in `docs/LANDING_AND_HOSTING_SCOPE.md`) | Public | n/a |
+| Landing website | Astro static, scrapwale.tech (specced in `docs/LANDING_AND_HOSTING_SCOPE.md`) | Public | n/a |
 | Backend | PostgreSQL 16 + PostGIS on an Ubuntu 24.04 VPS, own API service + worker (TypeScript), LISTEN/NOTIFY over WebSocket (was Supabase) | All | Own OTP / Google / staff login |
 | Other services | Google Maps/Places/Geocoding/Directions, Firebase Cloud Messaging, WhatsApp Cloud API | n/a | n/a |
 

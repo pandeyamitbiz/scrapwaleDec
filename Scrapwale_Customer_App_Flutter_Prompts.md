@@ -3,7 +3,7 @@
 **App name (confirmed):** The Scrapwale
 **Package name (confirmed):** `com.ameetpandey.thescrapwale`
 
-Same tool target and style as the Vendor App sequence: written for a coding agent (Claude Code, Antigravity) working directly in the repo. Paste in order, one at a time. This targets the **Customer App only**, talks to the Scrapwale API (`https://api.thescrapwale.com/v1`) through the generated Dart client, not to the database directly.
+Same tool target and style as the Vendor App sequence: written for a coding agent (Claude Code, Antigravity) working directly in the repo. Paste in order, one at a time. This targets the **Customer App only**, talks to the Scrapwale API (`https://api.scrapwale.tech/v1`) through the generated Dart client, not to the database directly.
 
 > **Update 2026-11-12 (read first).** This file predates three decisions. (1) **No Supabase:** the backend is plain PostgreSQL + our own API; realtime is a WebSocket fed by LISTEN/NOTIFY with event replay; auth is our own (WhatsApp OTP or Google, JWT + refresh token). Read "Supabase", "supabase_flutter" and "Supabase Realtime" below as "API client", "generated API client" and "the app's WebSocket". (2) **Money:** the vendor pays the customer for scrap in cash or UPI; the customer pays no fees, so remove fee lines and the coupon field from Request Pickup (coupons deferred). (3) **Design:** build only from `docs/design-system.md`, and follow the S01 to S34 screen map (value before sign-up, sign-in at booking, permissions last, delete account at S34, "no vendor nearby" state). Tables, endpoints and flows are in `docs/BACKEND_SPEC.md` v2 and `docs/ARCHITECTURE.md` v2. Where a prompt below conflicts, those documents win.
 

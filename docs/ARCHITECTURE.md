@@ -16,7 +16,7 @@ Replaces v1 (Supabase). Covers the PostgreSQL database, API service and worker, 
 | Payment gateway | Razorpay. Payment route (web vs in-app) pending the Play Billing decision |
 | Vendor serves Household and Industry | Yes, per-vendor toggles |
 | iOS | Android only for both apps in v1. Flutter keeps iOS possible later |
-| Domains | `thescrapwale.com` (landing), `admin.thescrapwale.com` (CRM), `api.thescrapwale.com` (API + WebSocket) |
+| Domains | `scrapwale.tech` (landing), `admin.scrapwale.tech` (CRM), `api.scrapwale.tech` (API + WebSocket) |
 | Mail | Hosted by a mail provider, not the VPS |
 
 ---
@@ -137,7 +137,7 @@ Android only: app bundle, Play App Signing, internal → closed → production t
 
 ---
 
-## 4. Admin CRM (React) at admin.thescrapwale.com
+## 4. Admin CRM (React) at admin.scrapwale.tech
 
 - **Stack:** Vite + React + TypeScript, TanStack Router/Query/Table/Form, Tailwind with tokens (`density-compact`), shadcn-style components, generated TypeScript API client.
 - **Auth:** staff email + password + TOTP (recommended). The API refuses CRM access for anyone without a staff role.
@@ -152,7 +152,7 @@ Android only: app bundle, Play App Signing, internal → closed → production t
 
 ## 5. Landing site
 
-Astro static site at `thescrapwale.com`, English and Hindi. Pages, behaviour, Play Store and Razorpay requirements are in `LANDING_AND_HOSTING_SCOPE.md` §1 and §2. Forms post to `POST /v1/public/forms`; rates come from `GET /v1/public/rates`.
+Astro static site at `scrapwale.tech`, English and Hindi. Pages, behaviour, Play Store and Razorpay requirements are in `LANDING_AND_HOSTING_SCOPE.md` §1 and §2. Forms post to `POST /v1/public/forms`; rates come from `GET /v1/public/rates`.
 
 ---
 
