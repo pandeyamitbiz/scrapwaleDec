@@ -44,3 +44,9 @@ backend/uploads/
 *.env
 *.tgz
 **/android/maps.properties
+
+# SSH keys (never commit)
+/thescrapewale
+/thescrapewale.pub
+deploy_key
+deploy_key.pub

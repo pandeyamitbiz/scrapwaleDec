@@ -1,0 +1,147 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scrapwale_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/scrapwale_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            admin-crm/package-lock.json
+            landing/package-lock.json
+      - name: Backend typecheck + tests
+        working-directory: backend
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Admin CRM build
+        working-directory: admin-crm
+        run: |
+          npm ci
+          npm run build
+      - name: Landing build
+        working-directory: landing
+        run: |
+          npm ci
+          npm run build
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+      API_URL: https://api.scrapwale.tech
+    steps:
+      - name: Check deploy secrets
+        id: gate
+        run: |
+          if [ -z "$VPS_SSH_KEY" ] || [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_KNOWN_HOSTS" ]; then
+            echo "::notice title=Deploy skipped::VPS_* secrets are not set yet. Follow deploy/CICD.md, then re-run this workflow."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.ready == 'true'
+        with:
+          fetch-depth: 2
+      - name: What changed
+        id: changes
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ] || ! git rev-parse HEAD~1 >/dev/null 2>&1; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "admin=true" >> "$GITHUB_OUTPUT"; echo "landing=true" >> "$GITHUB_OUTPUT"
+          else
+            B="${{ github.event.before }}"
+            git cat-file -e "$B^{commit}" 2>/dev/null || B=HEAD~1
+            git diff --name-only "$B" HEAD > changed.txt
+            for p in "backend:backend/" "admin:admin-crm/" "landing:landing/"; do
+              k="${p%%:*}"; d="${p#*:}"
+              if grep -q "^$d" changed.txt; then echo "$k=true" >> "$GITHUB_OUTPUT"; else echo "$k=false" >> "$GITHUB_OUTPUT"; fi
+            done
+          fi
+          cat "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.ready == 'true'
+        with:
+          node-version: 22
+      - name: Build admin-crm
+        if: steps.gate.outputs.ready == 'true' && steps.changes.outputs.admin == 'true'
+        working-directory: admin-crm
+        run: npm ci && VITE_API_URL="$API_URL" npm run build
+      - name: Build landing
+        if: steps.gate.outputs.ready == 'true' && steps.changes.outputs.landing == 'true'
+        working-directory: landing
+        run: npm ci && npm run build
+      - name: Configure SSH (pinned host key)
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key; chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vps
+            HostName $VPS_HOST
+            User $VPS_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+          EOF
+          chmod 600 ~/.ssh/config
+          ssh vps 'echo connected as $(whoami)'
+      - name: Upload release script
+        if: steps.gate.outputs.ready == 'true'
+        run: rsync -e ssh deploy/server/release.sh vps:release.sh && ssh vps 'chmod 700 release.sh'
+      - name: Deploy backend
+        if: steps.gate.outputs.ready == 'true' && steps.changes.outputs.backend == 'true'
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          ssh vps "mkdir -p /opt/scrapwale/releases/$SHA/backend"
+          rsync -az --delete -e ssh --exclude node_modules --exclude test --exclude '.env*' backend/ "vps:/opt/scrapwale/releases/$SHA/backend/"
+          ssh vps "./release.sh backend $SHA"
+      - name: Deploy admin-crm
+        if: steps.gate.outputs.ready == 'true' && steps.changes.outputs.admin == 'true'
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          ssh vps "mkdir -p /var/www/releases/admin-crm/$SHA"
+          rsync -az --delete -e ssh admin-crm/dist/ "vps:/var/www/releases/admin-crm/$SHA/"
+          ssh vps "./release.sh static admin-crm $SHA"
+      - name: Deploy landing
+        if: steps.gate.outputs.ready == 'true' && steps.changes.outputs.landing == 'true'
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          ssh vps "mkdir -p /var/www/releases/landing/$SHA"
+          rsync -az --delete -e ssh landing/dist/ "vps:/var/www/releases/landing/$SHA/"
+          ssh vps "./release.sh static landing $SHA"
