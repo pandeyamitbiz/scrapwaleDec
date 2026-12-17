@@ -21,6 +21,35 @@ async function signIn(email = 'admin@t.test') {
 }
 const rpc = (cookie: string, name: string, ...args: unknown[]) => app.inject({ method: 'POST', url: `/v1/admin/rpc/${name}`, headers: { ...H, cookie }, payload: { args } });
 
+describe('super admin is hidden from other staff', () => {
+  async function setup() {
+    await pool.query(`insert into roles (id, name) values ('admin-role','Admin')`);
+    for (const perm of ['roles.edit', 'orders.view']) await pool.query('insert into role_permissions (role_id, permission) values ($1,$2)', ['admin-role', perm]);
+    await pool.query(`update staff set role_id = 'admin-role' where email = 'ops@t.test'`);
+    return { sup: await signIn(), adm: await signIn('ops@t.test') };
+  }
+  it('omits super admins from staff and role lists, but a super admin still sees them', async () => {
+    const { sup, adm } = await setup();
+    const a = (await rpc(adm, 'staff.list')).json().result.map((s: any) => s.email);
+    expect(a).toContain('ops@t.test'); expect(a).not.toContain('admin@t.test');
+    expect((await rpc(adm, 'roles.list')).json().result.map((r: any) => r.name)).not.toContain('Super Admin');
+    expect((await rpc(sup, 'staff.list')).json().result.map((s: any) => s.email)).toContain('admin@t.test');
+    expect((await rpc(sup, 'roles.list')).json().result.map((r: any) => r.name)).toContain('Super Admin');
+  });
+  it('rejects every change aimed at a super admin, and cannot make anyone a super admin', async () => {
+    const { adm } = await setup();
+    const t = 'admin@t.test';
+    for (const [name, args] of [['staff.save', [{ email: t, name: 'X', role: 'Admin' }]], ['staff.save', [{ email: t, name: 'X', role: 'Super Admin' }]],
+      ['staff.setActive', [t, false]], ['staff.resetPassword', [t]], ['staff.resetAuthenticator', [t]]] as [string, unknown[]][])
+      expect((await rpc(adm, name, ...args)).statusCode, name).toBe(404);
+    expect((await rpc(adm, 'staff.save', { email: 'new@t.test', name: 'N', role: 'Super Admin' })).statusCode).toBe(400);
+    expect((await rpc(adm, 'staff.save', { email: 'mkt@t.test', name: 'Mkt', role: 'Super Admin' })).statusCode).toBe(400);
+    expect((await rpc(adm, 'staff.save', { email: 'mkt@t.test', name: 'Mkt', role: 'Admin' })).statusCode).toBe(200);
+    expect((await pool.query(`select a.name, r.locked from staff a join roles r on r.id = a.role_id where email = $1`, [t])).rows[0]).toMatchObject({ name: 'Admin', locked: true });
+    expect((await pool.query(`select active from staff where email = $1`, [t])).rows[0].active).toBe(true);
+  });
+});
+
 describe('auth', () => {
   it('changes your own password only with the current one, and signs out your other sessions', async () => {
     const a = await signIn(), b = await signIn();

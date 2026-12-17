@@ -11,6 +11,8 @@ const ALL_PERMS: Permission[] = ['orders.view', 'orders.dispatch', 'orders.dispu
   'templates.edit', 'plans.edit', 'coupons.manage', 'payments.view', 'payments.refund', 'leads.view', 'deletions.manage', 'audit.view', 'health.view', 'settings.edit', 'roles.edit'];
 
 const activeSupers = async (ctx: Ctx) => (await ctx.db.query(`select s.email from staff s join roles r on r.id = s.role_id where r.locked and s.active`)).rows.map((r) => r.email as string);
+/** Super Admin = the locked role. Only a Super Admin may see or touch other Super Admins. */
+const isSuperActor = async (ctx: Ctx) => !!(await ctx.db.query('select 1 from staff s join roles r on r.id = s.role_id where s.email = $1 and r.locked', [ctx.actor])).rowCount;
 const tplFrom = (r: any): NotificationTemplate => ({ id: r.id, event: r.event, audience: r.audience, channel: r.channel, variables: r.variables, titleEn: r.title_en, bodyEn: r.body_en, titleHi: r.title_hi, bodyHi: r.body_hi, active: r.active, updatedAt: iso(r.updated_at)!, updatedBy: r.updated_by });
 const auditFilters = (p: any) => {
   const where: string[] = [], params: unknown[] = []; const f = p.filters ?? {};
@@ -127,7 +129,8 @@ export const system: Record<string, Handler> = {
   }),
 
   'roles.list': h('roles.edit', async (ctx): Promise<Role[]> => {
-    const rs = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as members from roles r order by r.locked desc, r.name')).rows;
+    const sup = await isSuperActor(ctx);
+    const rs = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as members from roles r order by r.locked desc, r.name')).rows.filter((r) => sup || !r.locked);
     const ps = (await ctx.db.query('select * from role_permissions')).rows;
     return rs.map((r) => ({ id: r.id, name: r.name, locked: r.locked, members: r.members, permissions: r.locked ? [...ALL_PERMS] : ps.filter((p) => p.role_id === r.id).map((p) => p.permission) }));
   }),
@@ -149,14 +152,17 @@ export const system: Record<string, Handler> = {
     await ctx.db.query('delete from roles where id = $1', [id]);
     await audit(ctx.db, ctx.actor, 'Role deleted', r.name);
   }),
-  'staff.list': h('roles.edit', async (ctx) => (await ctx.db.query('select s.*, r.name as role from staff s join roles r on r.id = s.role_id order by s.added_at, s.email')).rows.map((s) => ({
+  'staff.list': h('roles.edit', async (ctx) => (await ctx.db.query('select s.*, r.name as role from staff s join roles r on r.id = s.role_id where $1 or not r.locked order by s.added_at, s.email', [await isSuperActor(ctx)])).rows.map((s) => ({
     email: s.email, name: s.name, role: s.role, active: s.active, addedAt: iso(s.added_at)!, authenticatorResetAt: iso(s.authenticator_reset_at) }))),
   /** New staff get a one-time password, shown once. They set up their authenticator app at first sign-in. */
   'staff.save': h('roles.edit', async (ctx, s: { email: string; name: string; role: string }): Promise<{ tempPassword?: string }> => {
     const mail = (s.email ?? '').trim().toLowerCase(), nm = (s.name ?? '').trim();
     need(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail), 'Enter a valid work email.'); need(nm, "Enter the staff member's name.");
     const role = (await ctx.db.query('select * from roles where name = $1', [s.role])).rows[0]; need(role, 'Pick a role from the list.');
+    const sup = await isSuperActor(ctx);
+    need(sup || !role.locked, 'Only a Super Admin can give the Super Admin role.');
     const cur = (await ctx.db.query('select s.*, r.name as role, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [mail])).rows[0];
+    if (cur?.locked && !sup) throw notFound(mail);
     if (!cur) {
       const pw = newToken().slice(0, 12);
       await ctx.db.query('insert into staff (email, name, role_id, password_hash) values ($1,$2,$3,$4)', [mail, nm, role.id, await hashPassword(pw)]);
@@ -174,7 +180,7 @@ export const system: Record<string, Handler> = {
     return {};
   }),
   'staff.setActive': h('roles.edit', async (ctx, email: string, active: boolean) => {
-    const cur = (await ctx.db.query('select s.*, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0]; if (!cur) throw notFound(email);
+    const cur = (await ctx.db.query('select s.*, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0]; if (!cur || (cur.locked && !(await isSuperActor(ctx)))) throw notFound(email);
     if (!active) {
       need(cur.email !== ctx.actor, 'You cannot disable your own account.');
       need(!(cur.locked && cur.active && (await activeSupers(ctx)).length <= 1), 'This is the last Super Admin. Make another person a Super Admin first.');
@@ -185,7 +191,7 @@ export const system: Record<string, Handler> = {
   }),
   /** For someone who forgot their password. Shown once. The authenticator stays as it is. */
   'staff.resetPassword': h('roles.edit', async (ctx, email: string): Promise<{ tempPassword: string }> => {
-    const cur = (await ctx.db.query('select s.email, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0]; if (!cur) throw notFound(email);
+    const cur = (await ctx.db.query('select s.email, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0]; if (!cur || (cur.locked && !(await isSuperActor(ctx)))) throw notFound(email);
     need(cur.email !== ctx.actor, 'Use "Change my password" for your own account.');
     if (cur.locked) need((await ctx.db.query('select 1 from staff s join roles r on r.id = s.role_id where email = $1 and r.locked', [ctx.actor])).rowCount, 'Only a Super Admin can reset a Super Admin password.');
     const pw = newToken().slice(0, 12);
@@ -195,7 +201,8 @@ export const system: Record<string, Handler> = {
     return { tempPassword: pw };
   }),
   'staff.resetAuthenticator': h('roles.edit', async (ctx, email: string) => {
-    const cur = (await ctx.db.query('select email from staff where email = $1', [email])).rows[0]; if (!cur) throw notFound(email);
+    const cur = (await ctx.db.query('select s.email, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0];
+    if (!cur || (cur.locked && !(await isSuperActor(ctx)))) throw notFound(email);
     await ctx.db.query('update staff set totp_secret = null, authenticator_reset_at = now() where email = $1', [email]);
     await ctx.db.query('delete from sessions where email = $1', [email]);
     await audit(ctx.db, ctx.actor, 'Authenticator reset', `${cur.email}. They set up a new one at next sign-in.`);
