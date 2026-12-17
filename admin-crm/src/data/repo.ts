@@ -9,7 +9,7 @@ import type { OrderProof, PickupPhoto,
  * No method takes an actor: the server knows who is calling from the session cookie.
  */
 export interface Repo {
-  login(email: string, password: string): Promise<{ needsTotp: true; enroll?: { secret: string; otpauth: string } }>;
+  login(email: string, password: string): Promise<{ needsTotp: true; enroll?: { secret: string; otpauth: string } } | { needsTotp: false; staff: Staff }>;
   /** Finishes sign-in. The repo then holds the session The session is an httpOnly cookie set by the server. */
   verifyTotp(email: string, code: string): Promise<Staff>;
   /** Who is signed in and what they may do right now. Permissions always come from here, never from browser storage. */

@@ -59,6 +59,17 @@ describe('auth', () => {
     expect(ok.statusCode).toBe(200);
     expect((await pool.query(`select totp_secret from staff where email='ops@t.test'`)).rows[0].totp_secret).toBe(secret);
   });
+  it('with ADMIN_REQUIRE_TOTP off, a password alone signs in and no code step exists', async () => {
+    process.env.ADMIN_REQUIRE_TOTP = 'false';
+    try {
+      const l = await app.inject({ method: 'POST', url: '/v1/admin/auth/login', headers: H, payload: { email: 'admin@t.test', password: 'pw-pw-pw-pw' } });
+      expect(l.statusCode).toBe(200);
+      expect(l.json().needsTotp).toBe(false);
+      expect((await rpc(cookies(l), 'roles.list')).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/v1/admin/auth/login', headers: H, payload: { email: 'admin@t.test', password: 'wrong' } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: '/v1/admin/auth/totp', headers: { ...H, cookie: cookies(l) }, payload: { email: 'admin@t.test', code: '123456' } })).statusCode).toBe(400);
+    } finally { process.env.ADMIN_REQUIRE_TOTP = 'true'; }
+  });
   it('checks permissions from the database on every call', async () => {
     const c = await signIn('ops@t.test');
     expect((await rpc(c, 'roles.list')).statusCode).toBe(403);

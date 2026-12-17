@@ -17,7 +17,9 @@ export function Login() {
   async function submit(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (step === 'password') { const r = await repo.login(email, password); setEnroll(r.enroll ?? null); setStep('totp'); }
+      if (step === 'password') { const r = await repo.login(email, password);
+        if (!r.needsTotp) { signIn(r.staff); nav('/', { replace: true }); }
+        else { setEnroll(r.enroll ?? null); setStep('totp'); } }
       else { signIn(await repo.verifyTotp(email, code)); nav('/', { replace: true }); }
     } catch (x) { setErr((x as Error).message); }
     finally { setBusy(false); }

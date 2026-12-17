@@ -27,13 +27,25 @@ export async function login(req: FastifyRequest, reply: FastifyReply, email: str
   }
   if (!s.active) throw new HttpError(403, 'This account has been disabled. Ask a Super Admin.', 'disabled');
   await pool.query('update staff set failed_logins = 0, locked_until = null where email = $1', [email]);
+  if (!config.requireTotp) return { needsTotp: false as const, staff: await startSession(reply, email) };
   const enroll = s.totp_secret ? undefined : newTotpSecret();
   const payload = JSON.stringify({ e: email, x: Date.now() + 5 * 60000, n: enroll ?? null });
   reply.setCookie(CHALLENGE, sign(Buffer.from(payload).toString('base64url'), config.sessionSecret), cookieOpts(300));
   return { needsTotp: true as const, enroll: enroll ? { secret: enroll, otpauth: `otpauth://totp/Scrapwale%20Admin:${encodeURIComponent(email)}?secret=${enroll}&issuer=Scrapwale%20Admin` } : undefined };
 }
 
+/** Creates the session row and cookie for an authenticated staff member. */
+async function startSession(reply: FastifyReply, email: string): Promise<Staff> {
+  const token = newToken();
+  await pool.query('insert into sessions (token_hash, email, expires_at) values ($1,$2,now() + ($3 || \' hours\')::interval)', [sha256(token), email, String(config.sessionHours)]);
+  reply.setCookie(SESSION, token, cookieOpts(config.sessionHours * 3600));
+  reply.clearCookie(CHALLENGE, { path: '/', domain: config.cookieDomain });
+  const st = await staffWithPerms(email);
+  return { email: st!.email, name: st!.name, role: st!.role, permissions: st!.permissions };
+}
+
 export async function verifyTotpStep(req: FastifyRequest, reply: FastifyReply, email: string, code: string): Promise<Staff> {
+  if (!config.requireTotp) throw new HttpError(400, 'Authenticator codes are turned off. Sign in with your password.', 'totp_off');
   email = (email ?? '').trim().toLowerCase();
   const raw = unsign(req.cookies[CHALLENGE], config.sessionSecret);
   const ch = raw ? JSON.parse(Buffer.from(raw, 'base64url').toString()) : null;
@@ -49,12 +61,7 @@ export async function verifyTotpStep(req: FastifyRequest, reply: FastifyReply, e
   }
   if (!s.totp_secret) await pool.query('update staff set totp_secret = $2 where email = $1', [email, secret]);
   await pool.query('update staff set failed_logins = 0, locked_until = null where email = $1', [email]);
-  const token = newToken();
-  await pool.query('insert into sessions (token_hash, email, expires_at) values ($1,$2,now() + ($3 || \' hours\')::interval)', [sha256(token), email, String(config.sessionHours)]);
-  reply.setCookie(SESSION, token, cookieOpts(config.sessionHours * 3600));
-  reply.clearCookie(CHALLENGE, { path: '/', domain: config.cookieDomain });
-  const st = await staffWithPerms(email);
-  return { email: st!.email, name: st!.name, role: st!.role, permissions: st!.permissions };
+  return startSession(reply, email);
 }
 
 /** Who is calling. Permissions are read from the database on every call, never from the cookie. */
