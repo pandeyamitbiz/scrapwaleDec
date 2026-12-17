@@ -1,5 +1,6 @@
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
+import { radiusM } from '../vendor/proof.js';
 import { dataUrl } from '../vendor/files.js';
 import { loadOrders, loadVendors, iso } from '../views.js';
 import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, refreshOrder } from '../matching.js';
@@ -29,6 +30,16 @@ export const orders: Record<string, Handler> = {
     // Where and when the photo was taken, and how far that was from the customer's address.
     lat: r.lat, lng: r.lng, accuracyM: r.accuracy_m, capturedAt: r.captured_at ? new Date(r.captured_at).toISOString() : null, distanceM: r.distance_m,
   }))),
+  /** Where the vendor was when they marked "reached" and "paid", against the customer's pin. `allowedM` is the pickup radius in force. */
+  'orders.proof': h('orders.view', async (ctx, id: string) => {
+    const t = (await ctx.db.query(
+      `select v.shop, t.* from vendor_trips t join order_assignments a on a.id = t.assignment_id join vendors v on v.id = a.vendor_id
+        where a.order_id = $1 and a.status = 'Accepted' order by a.decided_at`, [id])).rows;
+    const fix = (r: any, p: 'arrive' | 'paid') => r[`${p}_at`] ? {
+      lat: r[`${p}_lat`], lng: r[`${p}_lng`], accuracyM: r[`${p}_acc_m`], at: new Date(r[`${p}_at`]).toISOString(), distanceM: r[`${p}_dist_m`],
+    } : null;
+    return { allowedM: await radiusM(ctx.db), trips: t.map((r) => ({ vendor: r.shop, reached: fix(r, 'arrive'), paid: fix(r, 'paid') })) };
+  }),
   'orders.openPhoto': h('orders.view', async (ctx, orderId: string, photoId: string) => {
     // Only this order's pickup photos: the same table holds identity documents, which need vendors.kyc.
     const r = (await ctx.db.query(

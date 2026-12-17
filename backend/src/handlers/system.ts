@@ -3,6 +3,7 @@ import { keyValue, keysFor, loadRazorpay, razorpayMode, razorpaySecretName, type
 import { audit, notFound } from '../db.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
+import { waPhone } from '../whatsapp.js';
 import { hashPassword, newToken } from '../security.js';
 import type { AuditEntry, Lead, NotificationTemplate, Permission, Role } from '../../../admin-crm/src/data/types.js';
 
@@ -59,6 +60,7 @@ export const system: Record<string, Handler> = {
     for (const k of ['match_radius_km', 'customer_wait_s']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]) && +s[k] > 0, `${k.replaceAll('_', ' ')} must be a whole number above 0.`);
     need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
     need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
+    if (s.admin_whatsapp !== undefined) s.admin_whatsapp = s.admin_whatsapp.trim() ? waPhone(s.admin_whatsapp) : '';
     for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_')) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
     await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
   }),

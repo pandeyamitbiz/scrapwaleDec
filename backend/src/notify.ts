@@ -26,6 +26,30 @@ export async function notifyUtility(phone: string, name: UtilityTemplate, params
   return true;
 }
 
+/**
+ * Tells the Admin WhatsApp number (CRM Settings) about orders that need a vendor picked by hand. Run from a worker tick.
+ * Each order is claimed once (admin_alerted_at) before sending, so a slow or failing send never repeats. Returns how many were sent.
+ */
+export async function alertAdminNoVendor(): Promise<number> {
+  const phone = ((await pool.query(`select value from settings where key = 'admin_whatsapp'`)).rows[0]?.value ?? '').trim();
+  if (!phone) return 0;
+  const claimed = (await pool.query(
+    `update orders set admin_alerted_at = now() where id in (
+       select id from orders where needs_admin and admin_alerted_at is null and status in ('Searching','NoVendorFound','Scheduled')
+          and created_at > now() - interval '1 day' order by created_at limit 10)
+     returning id, area, pincode, city`)).rows;
+  let sent = 0;
+  for (const o of claimed) {
+    try {
+      if (await notifyUtility(phone, 'admin_order_needs_vendor', [o.id, [o.area, o.pincode].filter(Boolean).join(' ') || o.city || 'unknown'])) sent++;
+    } catch (e) {
+      console.error('alertAdminNoVendor', o.id, e instanceof Error ? e.message : e);
+      await pool.query(`insert into order_events (order_id, type, actor) values ($1,$2,'System')`, [o.id, 'Could not WhatsApp the admin about this order']).catch(() => {});
+    }
+  }
+  return sent;
+}
+
 const rank = (col: string) => `case ${col} when 'sent' then 1 when 'failed' then 1 when 'delivered' then 2 when 'read' then 3 else 0 end`;
 
 /** Meta can repeat statuses and deliver them out of order, so a row only ever moves forward. */

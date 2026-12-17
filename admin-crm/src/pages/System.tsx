@@ -58,6 +58,7 @@ const FIELDS: { key: string; label: string; hint: string; group: string }[] = [
   { key: 'customer_wait_s', label: 'Customer wait (seconds)', hint: 'How long the customer app counts down while we find a vendor. After this the pickup goes to an admin. 600 is 10 minutes.', group: 'Matching' },
   { key: 'radius_steps_km', label: 'Radius steps (km)', hint: 'Comma separated, widest last.', group: 'Matching' },
   { key: 'max_offers_per_step', label: 'Max offers per step', hint: '', group: 'Matching' },
+  { key: 'admin_whatsapp', label: 'Admin WhatsApp number', hint: 'Gets a WhatsApp message when an order has no available vendor and needs you to assign one. Indian mobile, 10 digits. Leave empty to turn off. Needs the approved template admin_order_needs_vendor.', group: 'Alerts' },
   { key: 'maintenance_banner', label: 'Maintenance banner', hint: 'Shown in both apps when not empty.', group: 'Apps' },
 ];
 

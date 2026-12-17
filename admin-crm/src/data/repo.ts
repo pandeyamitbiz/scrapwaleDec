@@ -1,4 +1,4 @@
-import type { PickupPhoto,
+import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
   Vendor, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption,
@@ -20,6 +20,7 @@ export interface Repo {
   dashboard(): Promise<Dashboard>;
   orders: {
     photos(orderId: string): Promise<PickupPhoto[]>;
+    proof(orderId: string): Promise<OrderProof>;
     openPhoto(orderId: string, photoId: string): Promise<{ url: string; mime: string }>;
     list(p: ListParams): Promise<Page<Order>>;
     get(id: string): Promise<Order>;

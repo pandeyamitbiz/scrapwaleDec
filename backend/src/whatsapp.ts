@@ -92,7 +92,7 @@ export const sendOtp = (phone: string, code: string, lang: Lang = 'en') =>
     { type: 'button', sub_type: 'url', index: '0', parameters: [text(code)] },
   ]);
 
-export type UtilityTemplate = 'vendor_docs_received' | 'vendor_approved' | 'vendor_action_needed';
+export type UtilityTemplate = 'vendor_docs_received' | 'vendor_approved' | 'vendor_action_needed' | 'admin_order_needs_vendor';
 
 /** params fill {{1}}, {{2}}, ... in the approved template body, in order. */
 export const sendUtility = (phone: string, name: UtilityTemplate, params: string[], lang: Lang = 'en') =>

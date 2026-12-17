@@ -26,7 +26,14 @@ export interface Order {
   resolution?: DisputeResolution;
 }
 /** A photo the vendor took of the scrap while weighing it. */
-export interface PickupPhoto { id: string; vendor: string; uploadedAt: string }
+export interface PickupPhoto {
+  id: string; vendor: string; uploadedAt: string;
+  /** Where and when the phone took it, and how far that was from the customer's pin (metres). Null on older photos. */
+  lat?: number | null; lng?: number | null; accuracyM?: number | null; capturedAt?: string | null; distanceM?: number | null;
+}
+/** The vendor's phone position at one step of the pickup. */
+export interface ProofFix { lat: number; lng: number; accuracyM: number | null; at: string; distanceM: number | null }
+export interface OrderProof { allowedM: number; trips: { vendor: string; reached: ProofFix | null; paid: ProofFix | null }[] }
 export type DisputeOutcome = 'Accept vendor weights' | 'Accept customer claim' | 'Set corrected weights';
 export interface DisputeResolution { outcome: DisputeOutcome; note: string; by: string; at: string; totalBeforePaise?: number; totalPaise: number }
 /** One corrected order line: actual kg and rate per kg (paise), in the same order as `Order.items`. */

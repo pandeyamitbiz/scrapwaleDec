@@ -120,3 +120,36 @@ describe('price pages that scale', () => {
     expect(who.rows.map((r: any) => r.id)).toEqual(['V2', 'V1']);
   });
 });
+
+describe('admin WhatsApp alert and location proof', () => {
+  it('stores the admin number as 91 plus ten digits and refuses a bad one', async () => {
+    const c = await signIn();
+    const cur = (await rpc(c, 'settings.get')).json().result;
+    expect((await rpc(c, 'settings.save', { ...cur, admin_whatsapp: '98765 43210' })).statusCode).toBe(200);
+    expect((await rpc(c, 'settings.get')).json().result.admin_whatsapp).toBe('919876543210');
+    expect((await rpc(c, 'settings.save', { ...cur, admin_whatsapp: '12345' })).statusCode).toBe(400);
+  });
+  it('alerts once per order that needs an admin, only when a number is set, and again after it relapses', async () => {
+    const { tx } = await import('../src/db.js');
+    const { createOrder } = await import('../src/matching.js');
+    const { alertAdminNoVendor } = await import('../src/notify.js');
+    const id = await tx((db) => createOrder(db, { customerId: 'C1', items: [{ subtypeId: 'news', estKg: 10 }], pincode: '110085', lat: 28.5, lng: 77.0 }));
+    await pool.query('update orders set needs_admin = true where id = $1', [id]);
+    await alertAdminNoVendor();
+    expect((await pool.query('select admin_alerted_at from orders where id = $1', [id])).rows[0].admin_alerted_at).toBeNull(); // no number yet
+    await pool.query(`insert into settings (key, value) values ('admin_whatsapp', '919876543210') on conflict (key) do update set value = excluded.value`);
+    await alertAdminNoVendor(); // the send fails in tests (no token), but the order is claimed so it is not retried every tick
+    const first = (await pool.query('select admin_alerted_at from orders where id = $1', [id])).rows[0].admin_alerted_at;
+    expect(first).not.toBeNull();
+    await alertAdminNoVendor();
+    expect((await pool.query('select admin_alerted_at from orders where id = $1', [id])).rows[0].admin_alerted_at).toEqual(first);
+    await pool.query('update orders set needs_admin = false where id = $1', [id]);
+    expect((await pool.query('select admin_alerted_at from orders where id = $1', [id])).rows[0].admin_alerted_at).toBeNull();
+  });
+  it('returns the location checks of an order', async () => {
+    const c = await signIn();
+    const r = (await rpc(c, 'orders.proof', 'NOPE')).json().result;
+    expect(r.trips).toEqual([]);
+    expect(r.allowedM).toBeGreaterThan(0);
+  });
+});

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
 import { unitShort } from '../data/types';
-import type { CorrectedLine, DisputeOutcome, EligibleVendor, Order, OrderAssignment, PickupPhoto } from '../data/types';
+import type { CorrectedLine, DisputeOutcome, EligibleVendor, Order, OrderAssignment, PickupPhoto, ProofFix } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, ConfirmDialog, ErrorBox, Modal, OrderBadge, PageHead, Skeleton } from '../components/ui';
@@ -135,6 +135,7 @@ export function OrderDetailPage() {
             </ul>
           )}
         </div>
+        <LocationChecks orderId={o.id} />
         <PickupPhotos orderId={o.id} />
         <div className="card">
           <h2>Timeline</h2>
@@ -174,8 +175,60 @@ function PickupPhotos({ orderId }: { orderId: string }) {
       {error ? <ErrorBox error={error} retry={() => refetch()} />
         : !data ? <Skeleton n={2} />
         : data.length === 0 ? <div className="muted small">No photos yet. The vendor adds them when weighing the scrap.</div>
-        : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{data.map((p) => <Thumb key={p.id} orderId={orderId} photo={p} onOpen={setBig} />)}</div>}
+        : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{data.map((p) => (
+          <div key={p.id} style={{ width: 120 }}>
+            <Thumb orderId={orderId} photo={p} onOpen={setBig} />
+            <Stamp photo={p} />
+          </div>))}</div>}
       {big && <Modal title={`Photo from ${big.vendor}`} onClose={() => setBig(null)}><img src={big.url} alt={`Scrap photographed by ${big.vendor}`} style={{ maxWidth: '100%', maxHeight: '70vh' }} /></Modal>}
+    </div>
+  );
+}
+
+const mapLink = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
+const metres = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`);
+
+/** The time and place stamped on a photo by the phone, with how far it was from the customer's address. */
+function Stamp({ photo }: { photo: PickupPhoto }) {
+  if (photo.lat == null || photo.lng == null) return <div className="muted small">No location saved</div>;
+  return (
+    <div className="small">
+      <div>{when(photo.capturedAt ?? photo.uploadedAt)}</div>
+      <div className="muted">{photo.distanceM != null ? `${metres(photo.distanceM)} from address` : 'Distance unknown'}</div>
+      <a href={mapLink(photo.lat, photo.lng)} target="_blank" rel="noreferrer">{photo.lat.toFixed(5)}, {photo.lng.toFixed(5)}</a>
+    </div>
+  );
+}
+
+function FixRow({ label, fix, allowedM }: { label: string; fix: ProofFix | null; allowedM: number }) {
+  if (!fix) return <tr><td>{label}</td><td colSpan={3} className="muted">Not recorded yet</td></tr>;
+  const ok = fix.distanceM != null && fix.distanceM - (fix.accuracyM ?? 0) <= allowedM;
+  return (
+    <tr>
+      <td>{label}</td><td>{when(fix.at)}</td>
+      <td>{fix.distanceM == null ? <span className="muted">No pin to compare</span> : <><Badge tone={ok ? 'good' : 'warn'}>{ok ? 'At address' : 'Away from address'}</Badge> {metres(fix.distanceM)}</>}</td>
+      <td><a href={mapLink(fix.lat, fix.lng)} target="_blank" rel="noreferrer">Map</a>{fix.accuracyM != null && <span className="muted small"> ±{Math.round(fix.accuracyM)} m</span>}</td>
+    </tr>
+  );
+}
+
+/** Where the vendor's phone was when they tapped Reached and Paid. */
+function LocationChecks({ orderId }: { orderId: string }) {
+  const { data, error, refetch } = useQuery({ queryKey: ['proof', orderId], queryFn: () => repo.orders.proof(orderId) });
+  return (
+    <div className="card">
+      <h2>Location checks</h2>
+      {error ? <ErrorBox error={error} retry={() => refetch()} />
+        : !data ? <Skeleton n={2} />
+        : data.trips.length === 0 ? <div className="muted small">No vendor has started this pickup yet.</div>
+        : data.trips.map((t, i) => (
+          <div key={i} style={{ marginBottom: 8 }}>
+            <div><strong>{t.vendor}</strong> <span className="muted small">allowed within {metres(data.allowedM)}</span></div>
+            <table className="table"><tbody>
+              <FixRow label="Reached" fix={t.reached} allowedM={data.allowedM} />
+              <FixRow label="Paid" fix={t.paid} allowedM={data.allowedM} />
+            </tbody></table>
+          </div>))}
     </div>
   );
 }

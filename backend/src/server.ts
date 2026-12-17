@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { pool, tx } from './db.js';
 import { migrate } from './migrate.js';
 import { escalateStale, expireOffers } from './matching.js';
+import { alertAdminNoVendor } from './notify.js';
 import { loadRazorpay } from './razorpay.js';
 import { releaseScheduled } from './customer/index.js';
 
@@ -11,6 +12,7 @@ if (!process.env.SKIP_MIGRATE) await migrate();
 await loadRazorpay(pool);
 const app = await buildApp();
 // Offer timeouts. One process runs this; with several API instances move it to the worker.
+setInterval(() => { alertAdminNoVendor().catch((e) => console.error('alertAdminNoVendor', e)); }, 15000).unref();
 setInterval(() => { tx((db) => escalateStale(db)).catch((e) => console.error('escalateStale', e)); }, 15000).unref();
 setInterval(() => { tx((db) => expireOffers(db)).catch((e) => console.error('expireOffers', e)); }, 15000).unref();
 setInterval(() => { loadRazorpay(pool).catch((e) => console.error('loadRazorpay', e)); }, 60000).unref();
