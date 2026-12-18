@@ -14,6 +14,7 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
 import '../orders/orders_screen.dart';
+import 'pin_card.dart';
 
 // TODO(backend): use the assigned vendor's real number from the order. Placeholder until then.
 
@@ -570,7 +571,14 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
         );
     }
 
-    return FlowScaffold(leading: bar, footer: foot, body: hero);
+    // The PIN is shown while a vendor is on the job: they ask for it after paying.
+    final pin = ref.watch(customerProvider).pin;
+    final showPin = pin != null && const [OrderStatus.assigned, OrderStatus.enroute, OrderStatus.arrived, OrderStatus.verifying].contains(st);
+    return FlowScaffold(
+      leading: bar,
+      footer: foot,
+      body: showPin ? Column(children: [PinCard(pin: pin), hero]) : hero,
+    );
   }
 }
 

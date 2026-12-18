@@ -82,8 +82,12 @@ class CustomerState {
     this.active = Profile.household,
     this.kyc = KycStatus.none,
     this.kycReason,
+    this.pin,
   });
   final bool loaded;
+
+  /// The fixed 4-digit PIN the customer gives the vendor after being paid. Null until the profile exists.
+  final String? pin;
   final String name;
   final Set<Profile> profiles;
   final Profile active;
@@ -104,6 +108,7 @@ class CustomerState {
     Profile? active,
     KycStatus? kyc,
     String? kycReason,
+    String? pin,
   }) => CustomerState(
     loaded: loaded ?? this.loaded,
     name: name ?? this.name,
@@ -111,6 +116,7 @@ class CustomerState {
     active: active ?? this.active,
     kyc: kyc ?? this.kyc,
     kycReason: kycReason ?? this.kycReason,
+    pin: pin ?? this.pin,
   );
 }
 
@@ -138,6 +144,7 @@ class CustomerController extends Notifier<CustomerState> {
       active: profiles.contains(want) ? want : (profiles.isEmpty ? Profile.household : profiles.first),
       kyc: kyc,
       kycReason: ind?['kycReason'] as String?,
+      pin: me['pin'] as String?,
     );
   }
 

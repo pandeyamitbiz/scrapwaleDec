@@ -17,6 +17,7 @@ import '../../data/repositories.dart';
 String _sendError(Object e) => switch (e) {
       ApiException(code: 'rate_limited') => 'sRate',
       ApiException(code: 'not_on_whatsapp') => 'noWaB',
+      ApiException(code: 'number_in_use') => 'noVend',
       _ => 'sErrB',
     };
 
@@ -281,10 +282,10 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         case OtpResult.locked:
           setState(() => _state = _OtpState.locked);
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         _otp.currentState?.clear();
-        showToast(context, ref.t('errT'));
+        showToast(context, ref.t(e is ApiException && e.code == 'number_in_use' ? 'noVend' : 'errT'));
       }
     } finally {
       if (mounted) setState(() => _verifying = false);
