@@ -1,9 +1,11 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import { bad } from '../db.js';
+import { bad, HttpError } from '../db.js';
 
 export const UPLOAD_DIR = resolve(process.env.UPLOAD_DIR ?? 'uploads');
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** The apps shrink every picture to under 100 KB before upload. This is the safety net (default 300 KB) for anything that skips that. PDFs keep MAX_FILE_BYTES. */
+export const MAX_IMAGE_BYTES = Math.max(100, Number(process.env.MAX_IMAGE_KB) || 300) * 1024;
 
 /** The type is read from the file itself, never from what the caller claims. */
 export function sniff(b: Buffer): { mime: string; ext: string } | null {
@@ -17,6 +19,7 @@ export function sniff(b: Buffer): { mime: string; ext: string } | null {
 export async function saveFile(userId: string, id: string, data: Buffer) {
   const type = sniff(data);
   if (!type) throw bad('Use a JPG, PNG or PDF file.');
+  if (type.mime.startsWith('image/') && data.length > MAX_IMAGE_BYTES) throw new HttpError(413, `That picture is too large (limit ${Math.round(MAX_IMAGE_BYTES / 1024)} KB). Please update the app and try again.`, 'too_large');
   const dir = userId.replace(/[^A-Za-z0-9_-]/g, '');
   await mkdir(join(UPLOAD_DIR, dir), { recursive: true });
   const path = `${dir}/${id}.${type.ext}`;

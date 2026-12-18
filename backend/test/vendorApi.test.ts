@@ -72,6 +72,14 @@ describe('sign-up', () => {
     await user(PHONE);
     expect((await upload('selfie', Buffer.from('<script>alert(1)</script>'))).statusCode).toBe(400);
   });
+  it('refuses a picture over the size cap but takes one under 100 KB', async () => {
+    await user(PHONE);
+    const big = Buffer.concat([JPG, Buffer.alloc(400 * 1024)]);
+    const r = await upload('selfie', big);
+    expect(r.statusCode).toBe(413);
+    expect(r.json().code).toBe('too_large');
+    expect((await upload('selfie', Buffer.concat([JPG, Buffer.alloc(90 * 1024)]))).statusCode).toBe(200);
+  });
   it('makes a rejected vendor replace the file the reviewer turned down', async () => {
     await user(PHONE);
     for (const k of ['selfie', 'id_proof', 'shop_photo']) await upload(k);

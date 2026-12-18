@@ -49,7 +49,7 @@ class _Api {
   /// A file goes up as the raw request body; the server reads the type from the bytes.
   Future<void> upload(String path, String filePath) => _guard(() async {
         final bytes = await File(filePath).readAsBytes();
-        if (bytes.length > 5 * 1024 * 1024) throw const ApiException(413, 'too_large', 'That file is larger than 5 MB.');
+        if (bytes.length > 300 * 1024) throw const ApiException(413, 'too_large', 'That picture is too large. Please take it again.');
         for (var attempt = 0;; attempt++) {
           // Same keystore entry ApiSession writes the access token to.
           final token = await session.read('vendor_access');

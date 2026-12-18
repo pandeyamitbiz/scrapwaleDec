@@ -65,7 +65,7 @@ class CustomerApi {
       _guard(() => _session.call('POST', '/v1/customer/$path', body ?? const <String, Object>{}));
   Future<void> upload(String kind, String filePath) => _guard(() async {
     final bytes = await File(filePath).readAsBytes();
-    if (bytes.length > 5 * 1024 * 1024) throw const ApiException(413, 'too_large', 'That file is larger than 5 MB.');
+    if (bytes.length > 300 * 1024) throw const ApiException(413, 'too_large', 'That picture is too large. Please take it again.');
     await _session.upload('/v1/customer/files/$kind', bytes);
   });
 }
