@@ -45,8 +45,9 @@ create table phone_conflicts (
   phone10 text primary key, customer_ids text[] not null, vendor_ids text[] not null, found_at timestamptz not null default now()
 );
 insert into phone_conflicts (phone10, customer_ids, vendor_ids)
-  select phone10(c.phone), array_agg(distinct c.id), (select array_agg(v.id) from vendors v where phone10(v.phone) = phone10(c.phone))
-    from customers c where exists (select 1 from vendors v where phone10(v.phone) = phone10(c.phone)) group by phone10(c.phone);
+  select cp.p, cp.ids, vp.ids
+    from (select phone10(phone) p, array_agg(distinct id) ids from customers group by 1) cp
+    join (select phone10(phone) p, array_agg(distinct id) ids from vendors group by 1) vp on vp.p = cp.p;
 
 create function guard_phone_role() returns trigger language plpgsql as $$
 begin
