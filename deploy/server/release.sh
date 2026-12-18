@@ -40,6 +40,7 @@ backend_release() {
   local prev; prev=$(readlink -f "$API_LINK")
   echo "previous: $prev"
   (cd "$rel/backend" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+  chgrp -R scrapwale "$rel"   # the service user (scrapwale) must read the release; deploy is a member of that group
   chmod -R g+rX,o-rwx "$rel"
   echo "--- migrations (forward-only; abort here leaves the old release running)"
   sudo /usr/local/sbin/scrapwale-migrate "$sha"

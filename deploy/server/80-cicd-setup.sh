@@ -49,9 +49,9 @@ SHA="${1:?sha}"; [[ "$SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "bad sha"; exit 2; }
 DIR="/opt/scrapwale/releases/$SHA/backend"; [ -d "$DIR" ] || { echo "no $DIR"; exit 1; }
 . /etc/scrapwale/db.secrets
 SESSION_SECRET="$(grep ^SESSION_SECRET= /etc/scrapwale/api.env | cut -d= -f2-)"
-if ls "$DIR/migrations"/*.sql >/dev/null 2>&1 && command -v scrapwale-backup >/dev/null; then scrapwale-backup || echo "backup failed (continuing)"; fi
+if ls "$DIR/migrations"/*.sql >/dev/null 2>&1 && command -v scrapwale-backup >/dev/null; then sudo -u postgres scrapwale-backup || echo "backup failed (continuing)"; fi
 cd "$DIR"
-sudo -u scrapwale env NODE_ENV=production SESSION_SECRET="$SESSION_SECRET" \
+sudo -u scrapwale env HOME=/tmp npm_config_cache=/tmp/scrapwale-npm NODE_ENV=production SESSION_SECRET="$SESSION_SECRET" \
   DATABASE_URL="postgres://scrapwale_owner:${OWNER_PW}@127.0.0.1:5432/scrapwale" npm run migrate
 sudo -u postgres psql -d scrapwale -v ON_ERROR_STOP=1 <<'SQL'
 grant select, insert, update, delete on all tables in schema public to scrapwale_api;
