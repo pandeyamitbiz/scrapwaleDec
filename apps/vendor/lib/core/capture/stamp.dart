@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:image/image.dart' as img;
 
+import 'compress.dart';
+
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /// "16 Dec 2026, 07:42:10 PM (UTC+05:30)" in the phone's own time zone.
@@ -20,15 +22,24 @@ String stampTime(DateTime t) {
 Uint8List stampBytes(Uint8List bytes, {required List<String> lines}) {
   final src = img.decodeImage(bytes);
   if (src == null) return bytes;
-  final im = img.bakeOrientation(src);
-  final font = im.width > 900 ? img.arial48 : img.arial24;
-  final pad = font.lineHeight ~/ 3, lineH = font.lineHeight + 4;
-  final h = lines.length * lineH + pad * 2;
-  img.fillRect(im, x1: 0, y1: im.height - h, x2: im.width, y2: im.height, color: img.ColorRgba8(0, 0, 0, 170));
-  for (var i = 0; i < lines.length; i++) {
-    img.drawString(im, lines[i], font: font, x: pad * 2, y: im.height - h + pad + i * lineH, color: img.ColorRgb8(255, 255, 255));
+  final base = img.bakeOrientation(src);
+  Uint8List? out;
+  // The stamp is drawn after resizing, so it stays sharp. If quality alone cannot reach 100 KB, redo it a size smaller.
+  for (final maxSide in const [1024, 820, 656, 524, 420]) {
+    final im = (base.width > maxSide || base.height > maxSide)
+        ? img.copyResize(base, width: base.width >= base.height ? maxSide : null, height: base.height > base.width ? maxSide : null, interpolation: img.Interpolation.average)
+        : img.Image.from(base);
+    final font = im.width > 900 ? img.arial48 : img.arial24;
+    final pad = font.lineHeight ~/ 3, lineH = font.lineHeight + 4;
+    final h = lines.length * lineH + pad * 2;
+    img.fillRect(im, x1: 0, y1: im.height - h, x2: im.width, y2: im.height, color: img.ColorRgba8(0, 0, 0, 170));
+    for (var i = 0; i < lines.length; i++) {
+      img.drawString(im, lines[i], font: font, x: pad * 2, y: im.height - h + pad + i * lineH, color: img.ColorRgb8(255, 255, 255));
+    }
+    out = encodeUnderLimit(im, allowShrink: false);
+    if (out.length <= kMaxImageBytes) break;
   }
-  return Uint8List.fromList(img.encodeJpg(im, quality: 84));
+  return out!;
 }
 
 Uint8List _stamp(Map<String, Object> a) => stampBytes(a['bytes']! as Uint8List, lines: (a['lines']! as List).cast<String>());
