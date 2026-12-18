@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { OPEN_STATES, addEvent, createOrder, matchOrder } from '../matching.js';
+import { emitToVendor } from '../notifications/emit.js';
 import { body, appStatus, canCancel, requireProfile, segmentOf, text } from './common.js';
 
 const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
@@ -115,7 +116,9 @@ export function orderRoutes(app: FastifyInstance) {
     const until = await cancelUntil(db);
     if (o.status === 'Cancelled') return orderView(db, o, until);
     if (!canCancel(o.status, until)) throw new HttpError(409, 'This pickup can no longer be cancelled. Please contact support.', 'cannot_cancel');
+    const held = (await db.query(`select id, vendor_id from order_assignments where order_id = $1 and status in ('Offered','Accepted')`, [o.id])).rows;
     await db.query(`update order_assignments set status = 'Cancelled', decided_at = now() where order_id = $1 and status in ('Offered','Accepted')`, [o.id]);
+    for (const a of held) await emitToVendor(db, a.vendor_id, 'order.cancelled_vendor', `cancelled:${a.id}`, { vars: { order: o.id }, data: { orderId: o.id, assignmentId: String(a.id) } });
     await db.query(`update orders set status = 'Cancelled', needs_admin = false, cancel_reason = $2 where id = $1`, [o.id, text(body(req).reason, 200) || null]);
     await addEvent(db, o.id, 'Cancelled by customer', 'Customer', text(body(req).reason, 200) || undefined);
     return orderView(db, (await db.query('select * from orders where id = $1', [o.id])).rows[0], until);

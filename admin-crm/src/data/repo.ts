@@ -170,6 +170,11 @@ export interface Repo {
     zone(zoneId: string, segment: Segment): Promise<ZoneRates>;
     item(zoneId: string, subtypeId: string, p: ListParams): Promise<Page<ItemVendorRate>>;
   };
+  /** Push notifications. Status never includes the key; testPush sends a test to the app signed in with that phone. */
+  notifications: {
+    status(): Promise<{ configured: boolean; project: string | null; devices: number; queued: number; sent24h: number; failed24h: number }>;
+    testPush(phone: string): Promise<{ sent: number }>;
+  };
   /** Razorpay. Status returns only the last 4 characters of a key id and whether each secret is set. Switching mode applies on the server at once. */
   razorpay: {
     status(): Promise<RazorpayStatus>;
@@ -232,7 +237,7 @@ export const httpRepo = {
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
-  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), prices: namespace('prices'), vrates: namespace('vrates'),
+  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), prices: namespace('prices'), vrates: namespace('vrates'),
 } as unknown as Repo;
 
 export const repo: Repo = httpRepo;

@@ -1,6 +1,8 @@
+import { parseServiceAccount, loadFcm, pushClient, pushProject } from '../notifications/fcm.js';
+import { emit } from '../notifications/emit.js';
 import { SECRET_NAMES, getSecret, setSecret, type SecretName } from '../secrets.js';
 import { keyValue, keysFor, loadRazorpay, razorpayMode, razorpaySecretName, type KeyField, type Mode } from '../razorpay.js';
-import { audit, notFound } from '../db.js';
+import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
 import { waPhone } from '../whatsapp.js';
@@ -72,7 +74,7 @@ export const system: Record<string, Handler> = {
     for (const n of SECRET_NAMES) {
       const row = (await ctx.db.query('select updated_at, updated_by from app_secrets where name = $1', [n])).rows[0];
       const v = row ? await getSecret(ctx.db, n) : null;
-      out[n] = v ? { set: true, hint: v.slice(-4), updatedAt: new Date(row.updated_at).toISOString(), by: row.updated_by } : { set: false };
+      out[n] = v ? { set: true, hint: n === 'fcm_service_account' ? (() => { try { return parseServiceAccount(v).project_id; } catch { return 'invalid'; } })() : v.slice(-4), updatedAt: new Date(row.updated_at).toISOString(), by: row.updated_by } : { set: false };
     }
     return out;
   }),
@@ -80,9 +82,35 @@ export const system: Record<string, Handler> = {
   'secrets.set': h('settings.edit', async (ctx, name: string, value: string) => {
     need((SECRET_NAMES as readonly string[]).includes(name), 'Unknown key.');
     const v = String(value ?? '').trim();
-    need(v === '' || /^[A-Za-z0-9_\-]{20,128}$/.test(v), 'That does not look like a Google API key. Paste only the key.');
+    if (name === 'fcm_service_account') {
+      if (v) { try { parseServiceAccount(v); } catch (e) { throw bad((e as Error).message); } }
+    } else need(v === '' || /^[A-Za-z0-9_\-]{20,128}$/.test(v), 'That does not look like a Google API key. Paste only the key.');
     await setSecret(ctx.db, name as SecretName, v || null, ctx.actor);
     await audit(ctx.db, ctx.actor, v ? 'Secret set' : 'Secret removed', name);
+  }),
+  /** Is push set up, and how is it doing. Never returns the key. */
+  'notifications.status': h('settings.edit', async (ctx) => {
+    await loadFcm(ctx.db);
+    const n = async (sql: string) => (await ctx.db.query(sql)).rows[0].n as number;
+    return {
+      configured: !!pushClient(), project: pushProject(),
+      devices: await n(`select count(*)::int n from device_tokens where revoked_at is null`),
+      queued: await n(`select count(*)::int n from push_outbox where status in ('queued','sending')`),
+      sent24h: await n(`select count(*)::int n from push_outbox where status = 'sent' and updated_at > now() - interval '1 day'`),
+      failed24h: await n(`select count(*)::int n from push_outbox where status in ('failed','dropped') and updated_at > now() - interval '1 day'`),
+    };
+  }),
+  /** Sends a test notification to the app signed in with this phone number (10 digits), on whichever app has registered a device. */
+  'notifications.testPush': h('settings.edit', async (ctx, phone: string) => {
+    const digits = String(phone ?? '').replace(/\D/g, '').slice(-10);
+    need(/^[6-9]\d{9}$/.test(digits), 'Enter a 10 digit Indian mobile number.');
+    const u = (await ctx.db.query(`select id from users where right(phone, 10) = $1`, [digits])).rows[0];
+    need(u, 'No app user has signed in with this number.');
+    const dev = (await ctx.db.query(`select distinct app from device_tokens where user_id = $1 and revoked_at is null and push_enabled`, [u.id])).rows;
+    need(dev.length, 'This phone has not registered for notifications yet. Open the app and allow notifications.');
+    for (const d of dev) await emit(ctx.db, { type: 'test', userId: u.id, app: d.app, dedupe: `test:${Date.now()}:${d.app}` });
+    await audit(ctx.db, ctx.actor, 'Sent test notification', `+91 ${digits.slice(0, 2)}xxxxxx${digits.slice(-2)}`);
+    return { sent: dev.length };
   }),
   /** Razorpay state for the Settings page. Only the last 4 characters of an id are ever returned; secrets are only reported as set or not. */
   'razorpay.status': h('settings.edit', async (ctx) => {

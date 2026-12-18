@@ -2,6 +2,7 @@ import type { Db } from './db.js';
 import { HttpError, bad } from './db.js';
 import { km } from './geo.js';
 import type { PoolClient } from 'pg';
+import { emitToCustomerOf, emitToVendor } from './notifications/emit.js';
 
 /** Plan states where an order may still be matched or dispatched. */
 export const OPEN_STATES = ['Searching', 'NoVendorFound', 'Scheduled'];
@@ -90,6 +91,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
   if (!pin || !pin.pa || !pin.za) {
     await db.query(`update orders set status = 'NoVendorFound', handled_by = 'Admin', needs_admin = true where id = $1`, [orderId]);
     await addEvent(db, orderId, 'Pincode not served. Waiting for an admin', actor);
+    await emitToCustomerOf(db, orderId, 'order.no_vendor', 'none');
     return { offered: 0, unassigned: pending };
   }
   if (o.handled_by === 'Admin') {
@@ -132,6 +134,8 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
       `insert into order_assignments (order_id, vendor_id, status, source, rank, distance_km, expires_at)
        values ($1,$2,'Offered','Auto',$3,$4, now() + ($5 || ' seconds')::interval) returning id`, [orderId, p.c.vendorId, rank, p.c.km, String(timeout)])).rows[0];
     await db.query('update order_items set assignment_id = $2 where order_id = $1 and idx = any($3)', [orderId, a.id, p.idx]);
+    await emitToVendor(db, p.c.vendorId, 'offer.new', `offer:${a.id}`, {
+      vars: { area: o.area || o.city, km: p.c.km }, data: { orderId, assignmentId: String(a.id) }, expiresAt: new Date(Date.now() + timeout * 1000) });
     await addEvent(db, orderId, `Offer sent to ${p.c.shop}`, actor,
       plan.length > 1 ? `Split pickup: items ${p.idx.map((i) => i + 1).join(', ')}, ${p.c.km} km away` : `${p.c.km} km away${p.idx.length ? '' : ''}`);
   }
@@ -140,6 +144,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
   if (!plan.length) {
     await db.query(`update orders set status = 'NoVendorFound' where id = $1`, [orderId]);
     await addEvent(db, orderId, 'No vendor found for this pincode', actor);
+    await emitToCustomerOf(db, orderId, 'order.no_vendor', 'none');
   } else {
     await db.query(`update orders set status = 'Searching' where id = $1`, [orderId]);
     if (unassigned.length) await addEvent(db, orderId, 'Some items have no vendor. Waiting for an admin', actor, `Items ${unassigned.map((i) => i + 1).join(', ')}`);
@@ -158,11 +163,13 @@ export async function respondOffer(db: Db, assignmentId: number, accept: boolean
   if (accept) {
     await db.query(`update order_assignments set status = 'Accepted', decided_at = now() where id = $1`, [assignmentId]);
     await addEvent(db, a.order_id, `${a.shop} accepted`, actor);
+    await emitToCustomerOf(db, a.order_id, 'order.accepted', String(assignmentId), { shop: a.shop });
     await refreshOrder(db, a.order_id);
   } else {
     await db.query(`update order_assignments set status = $2, decided_at = now() where id = $1`, [assignmentId, timedOut ? 'Expired' : 'Declined']);
     await db.query('update order_items set assignment_id = null where assignment_id = $1', [assignmentId]);
     await addEvent(db, a.order_id, timedOut ? `${a.shop} did not answer in time` : `${a.shop} declined`, actor);
+    if (timedOut) await emitToVendor(db, a.vendor_id, 'offer.expired', `offer-expired:${assignmentId}`, { data: { orderId: a.order_id, assignmentId: String(assignmentId) } });
     await matchOrder(db, a.order_id);
   }
 }
@@ -199,6 +206,9 @@ export async function adminAssign(db: Db, orderId: string, vendorId: string, ite
     [orderId, vendorId, rank, cand.km])).rows[0];
   await db.query('update order_items set assignment_id = $2 where order_id = $1 and idx = any($3)', [orderId, a.id, idxs]);
   await addEvent(db, orderId, `Manual dispatch to ${cand.shop}`, actor, `Items ${idxs.map((i) => i + 1).join(', ')}`);
+  const area = (await db.query('select area, city from orders where id = $1', [orderId])).rows[0];
+  await emitToVendor(db, vendorId, 'order.assigned', `assigned:${a.id}`, { vars: { order: orderId, area: area?.area || area?.city }, data: { orderId, assignmentId: String(a.id) } });
+  await emitToCustomerOf(db, orderId, 'order.accepted', String(a.id), { shop: cand.shop });
   await refreshOrder(db, orderId);
   return cand.shop;
 }

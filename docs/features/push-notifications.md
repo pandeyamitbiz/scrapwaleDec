@@ -1,0 +1,23 @@
+# Push and in-app notifications (backend core)
+
+Plan: `plans/firebase-notifications.md` (branch `plan-notifications`). Status: backend + CRM key upload built on branch `notifications-backend`; **not deployed, DB tests not run** (no PostgreSQL on the dev PC). Apps not built yet.
+
+## What exists
+- Migration `018_notifications.sql`: `device_tokens`, `notifications` (inbox, en+hi text, dedupe per user), `push_outbox`.
+- `backend/src/notifications/`: `emit.ts` (event texts en/hi, `emit`/`emitSafe`, order/vendor helpers), `fcm.ts` (FCM HTTP v1 with no SDK, service account from `app_secrets` name `fcm_service_account`, reloaded every 60 s), `sender.ts` (worker tick every 2 s, skip-locked claim, backoff 15 s/1 m/5 m/30 m, 5 tries, dead tokens revoked, nightly-ish cleanup), `routes.ts`.
+- API (customer and vendor, same code): `POST /v1/{app}/devices`, `DELETE /v1/{app}/devices/:deviceId`, `GET /v1/{app}/notifications?after&before&limit&lang`, `GET .../unread-count`, `POST .../read {ids|all}`, `POST .../ack {ids}`.
+- Hooks: offer sent, accepted (auto or admin), offer expired, enroute/arrived/verifying/completed, vendor released, no vendor, customer cancel (to vendors), admin assign (to vendor), KYC approved/rejected.
+- CRM Settings: "Push notifications (Firebase)" card uploads the key, shows status, sends a test to a phone. RPC `notifications.status`, `notifications.testPush`.
+
+## Rules and gotchas
+- New offers are sent **data-only, high priority** (app draws the loud offer screen); other events carry a visible notification. Channel ids the apps must create: `new_orders`, `order_updates`, `account`.
+- Lock-screen text has no phones, addresses or amounts.
+- `emitSafe` uses a savepoint so a notification failure never rolls back an order change.
+- Nothing is sent until a service account is uploaded; rows older than a day are dropped.
+- Hindi text needs a native read before release.
+
+## Not built yet (see plan)
+SSE live stream and CRM bell, admin unassigned-order alerts in the inbox, subscription-expiry reminders, preferences and quiet hours, WhatsApp fallback for unanswered offers, both Flutter apps (Firebase init, channels, centre UI, Android 13 permission).
+
+## Run
+`cd backend && npm test` (needs PostgreSQL). `test/fcm.test.ts` runs without a database.

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bad, HttpError, pool, tx, type Db } from '../db.js';
 import { addEvent, matchOrder, respondOffer } from '../matching.js';
 import { nearOrder } from './proof.js';
+import { emitToCustomerOf } from '../notifications/emit.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 
 const PHOTOS_NEEDED = 2;
@@ -64,6 +65,8 @@ async function syncOrder(db: Db, orderId: string) {
     : has('verifying') ? 'Verifying' : has('arrived') ? 'Arrived' : has('ontheway') || has('done') ? 'Enroute' : 'Assigned';
   const total = status === 'Completed' ? rows.reduce((s, r) => s + (r.total_paise ?? 0), 0) : null;
   await db.query('update orders set status = $2, total_paise = coalesce($3, total_paise) where id = $1', [orderId, status, total]);
+  const type = ({ Enroute: 'order.enroute', Arrived: 'order.arrived', Verifying: 'order.verifying', Completed: 'order.completed' } as const)[status as 'Enroute'];
+  if (type && status !== o.status) await emitToCustomerOf(db, orderId, type, status);
 }
 
 async function setStage(db: Db, assignmentId: number, stage: string, totalPaise: number | null = null) {
@@ -216,6 +219,7 @@ export function tripRoutes(app: FastifyInstance) {
     await db.query('update order_items set assignment_id = null where assignment_id = $1', [a.id]);
     await db.query('delete from vendor_trips where assignment_id = $1', [a.id]);
     await addEvent(db, o.id, `${v.shop} gave this pickup back`, `vendor ${v.id}`, text(body(req).reason, 200) || undefined);
+    await emitToCustomerOf(db, o.id, 'order.vendor_released', String(a.id));
     await db.query(`update orders set status = 'Searching' where id = $1 and status in ('Assigned','Enroute','Arrived','Verifying','Searching','NoVendorFound')`, [o.id]);
     await matchOrder(db, o.id);
     return {};

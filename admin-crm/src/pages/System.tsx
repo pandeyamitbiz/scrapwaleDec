@@ -94,6 +94,44 @@ function MapsKeyCard() {
   );
 }
 
+/** Firebase push: the service account JSON from Firebase (Project settings, Service accounts) is uploaded once, stored encrypted, and never shown again. */
+function PushCard() {
+  const qc = useQueryClient();
+  const { data, error } = useQuery({ queryKey: ['push-status'], queryFn: () => repo.notifications.status(), refetchInterval: 30000 });
+  const [busy, setBusy] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async (fn: () => Promise<string>) => {
+    setBusy(true);
+    try { setMsg({ ok: true, text: await fn() }); await qc.invalidateQueries({ queryKey: ['push-status'] }); await qc.invalidateQueries({ queryKey: ['secrets'] }); }
+    catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  const upload = (file: File | undefined) => file && run(async () => { await repo.secrets.set('fcm_service_account', await file.text()); return 'Key saved (encrypted). Push is on within a minute.'; });
+  if (error) return <ErrorBox error={error} />;
+  return (
+    <div className="card stack">
+      <h2>Push notifications (Firebase)</h2>
+      <div className="hint">{data?.configured ? `On, project ${data.project}. ${data.devices} phones registered, ${data.sent24h} sent in 24 hours, ${data.failed24h} failed, ${data.queued} waiting.` : 'Off. Upload the Firebase service account key to turn push on for the customer and vendor apps.'}</div>
+      <div className="field">
+        <label htmlFor="fcmKey">{data?.configured ? 'Replace service account key' : 'Service account key (.json)'}</label>
+        <input id="fcmKey" className="input" type="file" accept="application/json,.json" disabled={busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
+        <span className="hint">Stored encrypted on the server. It is never shown again and never sent to a phone.</span>
+      </div>
+      {data?.configured && (
+        <div className="field">
+          <label htmlFor="fcmTest">Send a test to a phone</label>
+          <div className="row" style={{ gap: 8 }}>
+            <input id="fcmTest" className="input" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="10 digit mobile signed in to the app" />
+            <button className="btn" disabled={busy || phone.replace(/\D/g, '').length < 10} onClick={() => run(async () => { const r = await repo.notifications.testPush(phone); return `Test sent to ${r.sent} app${r.sent > 1 ? 's' : ''}.`; })}>Send test</button>
+          </div>
+        </div>
+      )}
+      {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+      {data?.configured && <div className="row"><button className="btn" disabled={busy} onClick={() => { if (confirm('Remove the Firebase key? Push will stop for everyone.')) run(async () => { await repo.secrets.set('fcm_service_account', ''); return 'Key removed.'; }); }}>Remove key</button></div>}
+    </div>
+  );
+}
+
 const SRC = { crm: 'saved in CRM', env: 'server file' } as const;
 
 /** Razorpay Test or Live. The choice is stored on the server and applies to new vendor payments straight away. Only the last 4 characters of a key id are shown. */
@@ -183,6 +221,7 @@ export function SettingsPage() {
         ))}
         <RazorpayCard />
         <MapsKeyCard />
+        <PushCard />
       </div>
     </>
   );
