@@ -15,7 +15,7 @@ export function toMessage(n: any, token: string, lang: 'en' | 'hi'): PushMessage
   const ttl = n.expires_at ? Math.max(1, (new Date(n.expires_at).getTime() - Date.now()) / 1000) : 86_400;
   return {
     token, title: offer ? undefined : title, body: offer ? undefined : body,
-    data: { ...(n.data ?? {}), notificationId: String(n.id), type: n.type, title, body, urgent: n.urgent ? '1' : '0', channel: channelOf(n.type) },
+    data: { ...(n.data ?? {}), notificationId: String(n.id), type: n.type, title, body, urgent: n.urgent ? '1' : '0', channel: channelOf(n.type), ...(n.expires_at ? { expiresAt: new Date(n.expires_at).toISOString() } : {}) },
     channelId: channelOf(n.type), urgent: !!n.urgent, ttlSeconds: ttl,
     collapseKey: offer && n.data?.assignmentId ? `offer-${n.data.assignmentId}` : undefined,
   };

@@ -12,8 +12,11 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/account_data.dart' show fmtDate;
+import '../../data/inbox.dart';
+import '../../data/push_service.dart';
 import '../../data/vendor_data.dart';
 import '../account/account_screen.dart';
+import '../inbox/inbox_screen.dart';
 import '../orders/orders_screen.dart';
 import '../rates/rates_screen.dart';
 
@@ -116,6 +119,13 @@ class HomeController extends Notifier<HomeState> {
     }
   }
 
+  /// A push said an offer is waiting: ask the server now instead of at the next poll.
+  void pollNow() {
+    if (!state.online || state.phase == HomePhase.active || state.phase == HomePhase.offer) return;
+    _offerTimer?.cancel();
+    _ask();
+  }
+
   Future<void> toggleOnline() async {
     if (state.busy || (!state.online && state.sub == SubStatus.expired)) return;
     final on = !state.online;
@@ -211,6 +221,12 @@ class HomeController extends Notifier<HomeState> {
 
 final homeProvider = NotifierProvider<HomeController, HomeState>(HomeController.new);
 
+/// Going online is the moment a missed notification costs an order, so that is when we explain and ask for permission.
+Future<void> _goOnline(BuildContext context, WidgetRef ref, HomeController ctl, bool currentlyOn) async {
+  if (!currentlyOn) await askForPush(context, ref);
+  await ctl.toggleOnline();
+}
+
 String _mmss(int n) => '0:${n.toString().padLeft(2, '0')}';
 
 class HomeScreen extends ConsumerWidget {
@@ -235,9 +251,13 @@ class HomeScreen extends ConsumerWidget {
             ),
             IconButton(
               tooltip: ref.t('bell'),
-              icon: const Icon(Icons.notifications_none),
+              icon: Badge(
+                isLabelVisible: ref.watch(inboxProvider.select((s) => s.unread)) > 0,
+                label: Text('${ref.watch(inboxProvider.select((s) => s.unread))}'),
+                child: const Icon(Icons.notifications_none),
+              ),
               constraints: const BoxConstraints(minWidth: Sp.s12, minHeight: Sp.s12),
-              onPressed: () => showToast(context, ref.t('bell')),
+              onPressed: () => context.push('/inbox').then((_) => ref.read(inboxProvider.notifier).refreshUnread()),
             ),
           ]),
         );
@@ -280,7 +300,7 @@ class HomeScreen extends ConsumerWidget {
           Semantics(
             label: ref.t(on ? 'hOn' : 'hOff'),
             toggled: on,
-            child: Switch(value: on, onChanged: blocked ? null : (_) => ctl.toggleOnline()),
+            child: Switch(value: on, onChanged: blocked ? null : (_) => _goOnline(context, ref, ctl, on)),
           ),
         ]),
         if (h.sub == SubStatus.active) Padding(padding: const EdgeInsets.only(top: Sp.s1), child: Text(h.planEnds == null ? ref.t('hPlan') : ref.ta('planUntil', {'p': ref.t('aPlanT'), 'd': fmtDate(ref.watch(langProvider), h.planEnds!)}), style: context.tt.bodySmall)),
@@ -315,7 +335,7 @@ class HomeScreen extends ConsumerWidget {
           const SizedBox(height: Sp.s1),
           Text(ref.t('eOffB', {'s': h.shop}), textAlign: TextAlign.center, style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
           const SizedBox(height: Sp.s4),
-          blocked ? PrimaryButton(label: ref.t('renewBtn'), onPressed: () => showToast(context, ref.t('renewT'))) : PrimaryButton(label: ref.t('goOn'), onPressed: ctl.toggleOnline),
+          blocked ? PrimaryButton(label: ref.t('renewBtn'), onPressed: () => showToast(context, ref.t('renewT'))) : PrimaryButton(label: ref.t('goOn'), onPressed: () => _goOnline(context, ref, ctl, on)),
         ]),
       );
     } else {
@@ -502,8 +522,46 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
   int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(inboxProvider.notifier).refreshUnread();
+      ref.read(pushServiceProvider).start(
+            onOpen: (type, data) {
+              if (!mounted) return;
+              ref.read(inboxProvider.notifier).refreshUnread();
+              if (type == 'offer.new') {
+                ref.read(homeProvider.notifier).pollNow();
+              } else {
+                openFromNotification(context, type, data);
+              }
+            },
+            onFresh: () => ref.read(inboxProvider.notifier).refreshUnread(),
+            onOffer: () => ref.read(homeProvider.notifier).pollNow(),
+          );
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the background: catch up on anything a push did not deliver.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    ref.read(inboxProvider.notifier).refreshUnread();
+    ref.read(homeProvider.notifier).pollNow();
+  }
+
   bool _acctCats = false; // open Account straight on the scrap-types editor
   int _acctKey = 0;
 

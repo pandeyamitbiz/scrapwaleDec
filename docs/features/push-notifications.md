@@ -21,3 +21,11 @@ SSE live stream and CRM bell, admin unassigned-order alerts in the inbox, subscr
 
 ## Run
 `cd backend && npm test` (needs PostgreSQL). `test/fcm.test.ts` runs without a database.
+
+## Vendor app (built on branch `notifications-backend`)
+- `lib/data/push_service.dart` (Firebase init, channels `new_orders`/`order_updates`/`account`, loud looping ringtone `res/raw/new_order.wav`, token register/refresh, foreground/background/tap handling), `lib/data/inbox.dart` + `features/inbox/inbox_screen.dart` (inbox at `/inbox`, bell badge on Home, mark read, pull to refresh).
+- Permission prompt is asked when the vendor first goes Online (explains first). Signing out deletes the device token on the server.
+- Offers arrive as data-only high priority; `HomeController.pollNow()` shows the offer card at once when the app is open.
+- `google-services.json` is gitignored; each dev machine/CI needs it in `apps/vendor/android/app/`.
+- `flutter_local_notifications` is pinned to ^20: v23 needs compileSdk 37, which Android Gradle plugin 9.1.0 here does not support. Revisit when AGP is upgraded.
+- Not done: full-screen offer over the lock screen (Play only allows that permission for calls and alarms), on-device test, customer app.

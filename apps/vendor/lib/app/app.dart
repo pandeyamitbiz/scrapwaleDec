@@ -12,6 +12,7 @@ import '../features/account/help_screens.dart';
 import '../features/account/legal_screens.dart';
 import '../features/auth/auth_screens.dart';
 import '../features/home/home_screen.dart';
+import '../features/inbox/inbox_screen.dart';
 import '../features/kyc/kyc_screens.dart';
 import '../features/onboarding/onboarding_screens.dart';
 import '../features/splash/splash_screen.dart';
@@ -59,6 +60,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/plan-manage', (_) => const ManagePlanScreen()),
       r('/shop-details', (_) => const ShopDetailsScreen()),
       r('/notifications', (_) => const NotificationsScreen()),
+      r('/inbox', (_) => const InboxScreen()),
       r('/help', (_) => const HelpScreen()),
       r('/privacy', (_) => const LegalScreen(privacy: true)),
       r('/terms', (_) => const LegalScreen(privacy: false)),
