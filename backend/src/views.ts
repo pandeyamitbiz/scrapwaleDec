@@ -1,4 +1,5 @@
 import type { Db } from './db.js';
+import { setupFeeRupees } from './vendor/setupFee.js';
 import type { Order, OrderAssignment, OrderItem, OrderEvent, Vendor, KycDoc, Rating, Pincode } from '../../admin-crm/src/data/types.js';
 
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : undefined);
@@ -7,6 +8,7 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
   const { rows } = await db.query(`select v.* from vendors v where ${where} order by ${order}`, params);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
+  const fee = await setupFeeRupees(db);
   const [docs, cats, pins] = await Promise.all([
     db.query('select * from vendor_kyc_docs where vendor_id = any($1) order by uploaded_at, id', [ids]),
     db.query('select vc.vendor_id, c.name from vendor_categories vc join categories c on c.id = vc.category_id where vc.vendor_id = any($1) order by c.sort', [ids]),
@@ -20,6 +22,9 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
     cancelRate: r.cancel_rate, categories: cats.rows.filter((c) => c.vendor_id === r.id).map((c) => c.name),
     segments: r.segments, servicePincodes: pins.rows.filter((p) => p.vendor_id === r.id).map((p) => p.pincode),
     joinedAt: iso(r.joined_at)!, lat: r.lat, lng: r.lng,
+    setupFee: { amount: fee, paid: !!(r.setup_fee_paid_at || r.setup_fee_waived_at), paidAt: iso(r.setup_fee_paid_at), waived: !r.setup_fee_paid_at && !!r.setup_fee_waived_at },
+    kycComplete: r.kyc === 'Pending' || r.kyc === 'Approved', onboardingSkipped: !!r.onboarding_skipped,
+    pending: (fee > 0 && !r.setup_fee_paid_at && !r.setup_fee_waived_at) || !(r.kyc === 'Pending' || r.kyc === 'Approved'),
     kycDocs: docs.rows.filter((d) => d.vendor_id === r.id).map((d): KycDoc => ({
       id: d.id, kind: d.kind, fileName: d.file_name, mime: d.mime, sizeKb: d.size_kb, uploadedAt: iso(d.uploaded_at)!,
       review: d.review_ok === null ? undefined : { ok: d.review_ok, note: d.review_note ?? undefined, by: d.review_by, at: iso(d.review_at)! },

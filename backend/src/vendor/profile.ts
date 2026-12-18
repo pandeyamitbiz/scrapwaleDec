@@ -7,12 +7,15 @@ import { MAX_FILE_BYTES, saveFile } from './files.js';
 import { nearOrder } from './proof.js';
 import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
+import { requireFeeCleared, setupFeeRupees, vendorFlags } from './setupFee.js';
 
 export const DOC_KINDS = ['selfie', 'id_proof', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
 /** plans/whatsapp-auth-vendor-approval.md section 3. */
 export function requiredDocs(type: string, serve: string) {
   const out = ['selfie', 'id_proof', 'shop_photo'];
-  if (type === 'Business') { out.push('pan', 'business_proof'); if (serve !== 'household') out.push('gst_cert'); }
+  // GST is optional for everyone: a certificate is only checked when the vendor chooses to send one.
+  if (type === 'Business') out.push('pan', 'business_proof');
+  void serve;
   return out;
 }
 const SEGMENTS: Record<string, string[]> = { household: ['Household'], industry: ['Industry'], both: ['Household', 'Industry'] };
@@ -42,7 +45,7 @@ async function me(db: Db, userId: string, v: any) {
   const uploads = (await db.query(
     `select distinct on (kind) kind, uploaded_at from vendor_uploads where user_id = $1 and assignment_id is null order by kind, uploaded_at desc`, [userId])).rows;
   const uploaded = uploads.map((u) => u.kind as string);
-  if (!v) return { state: 'Draft', uploaded };
+  if (!v) return { state: 'Draft', uploaded, setupFee: { amount: await setupFeeRupees(db), paid: false, paidAt: null, due: false }, kycComplete: false, onboardingSkipped: false, pending: true };
   const [cats, pins, docs, today] = await Promise.all([
     db.query('select vc.category_id from vendor_categories vc join categories c on c.id = vc.category_id where vc.vendor_id = $1 order by c.sort', [v.id]),
     db.query('select pincode from vendor_service_pincodes where vendor_id = $1 order by pincode', [v.id]),
@@ -52,6 +55,7 @@ async function me(db: Db, userId: string, v: any) {
         where a.vendor_id = $1 and t.stage = 'done' and t.updated_at >= date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata'`, [v.id]),
   ]);
   return {
+    ...(await vendorFlags(db, v)),
     state: v.suspended_at ? 'Suspended' : (v.kyc as string),
     uploaded,
     reason: v.suspended_reason ?? v.kyc_reason ?? null,
@@ -70,7 +74,7 @@ async function me(db: Db, userId: string, v: any) {
 
 /** Sign-up submit, and resubmit after a rejection. One transaction: the vendor row, its lists and its files. */
 async function submit(db: Db, userId: string, phone: string, b: Record<string, any>, existing: any) {
-  if (existing && existing.kyc !== 'Rejected') throw new HttpError(409, existing.kyc === 'Pending' ? 'Your details are already with our team.' : 'Your shop is already approved.', 'already_submitted');
+  if (existing && !['Rejected', 'Incomplete'].includes(existing.kyc)) throw new HttpError(409, existing.kyc === 'Pending' ? 'Your details are already with our team.' : 'Your shop is already approved.', 'already_submitted');
   const shop = text(b.shop, 80), owner = text(b.owner, 80), biz = text(b.biz, 120), gst = text(b.gstin, 20).toUpperCase(), address = text(b.address, 240);
   const serve = text(b.serve), type = text(b.vendorType), upi = text(b.upiId, 80), pincode = text(b.pincode, 6);
   if (!shop || !owner) throw bad('Enter the shop name and owner name.');
@@ -78,9 +82,10 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
   if (type !== 'Individual' && type !== 'Business') throw bad('Pick Individual or Business.');
   if (type === 'Individual' && serve !== 'household') throw bad('Only a registered business can buy from industry.');
   if (type === 'Business' && !biz) throw bad('Enter the business name.');
-  if ((serve !== 'household' || gst) && !GSTIN.test(gst)) throw bad('Enter a valid GSTIN.');
+  // GSTIN and UPI are optional (for a business). When given they must be valid.
+  if (gst && !GSTIN.test(gst)) throw bad('Enter a valid GSTIN.');
   if (!address) throw bad('Enter the shop address.');
-  if (!UPI.test(upi)) throw bad('Enter a valid UPI ID.');
+  if (upi && !UPI.test(upi)) throw bad('Enter a valid UPI ID.');
   const cats = await categoryIds(db, b.categories);
   const service = [...new Set((Array.isArray(b.servicePincodes) ? b.servicePincodes : []).map(String))] as string[];
   if (!service.length) throw bad('Pick at least one pincode you serve.');
@@ -92,25 +97,36 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
     `select distinct on (kind) * from vendor_uploads where user_id = $1 and assignment_id is null order by kind, uploaded_at desc`, [userId])).rows;
   const old = existing ? (await db.query('select kind, path, review_ok from vendor_kyc_docs where vendor_id = $1', [existing.id])).rows : [];
   const missing = requiredDocs(type, serve).filter((k) => !fresh.some((f) => f.kind === k) && !old.some((d) => d.kind === k));
-  if (missing.length) throw new HttpError(400, 'Add all the required photos and documents.', 'missing_docs');
   // A file the reviewer turned down has to be replaced, not sent again.
   const redo = old.filter((d) => d.review_ok === false && !fresh.some((f) => f.kind === d.kind && f.path !== d.path));
-  if (redo.length) throw new HttpError(400, 'Upload a new photo for the files our team asked you to redo.', 'missing_docs');
+  // Sign-up no longer needs KYC: without every file the shop is saved as Incomplete and KYC is sent later (POST /v1/vendor/kyc).
+  const complete = !missing.length && !redo.length && (type !== 'Individual' || !!upi);
+  if (!complete && existing?.kyc === 'Rejected') {
+    throw new HttpError(400, redo.length ? 'Upload a new photo for the files our team asked you to redo.' : 'Add all the required photos and documents.', 'missing_docs');
+  }
+  const status = complete ? 'Pending' : 'Incomplete';
 
   const id = existing?.id ?? newId('V');
-  const values = [id, shop, owner, home.city, gst || null, SEGMENTS[serve], home.lat, home.lng, type, biz || null, address, pincode, upi];
+  const values = [id, shop, owner, home.city, gst || null, SEGMENTS[serve], home.lat, home.lng, type, biz || null, address, pincode, upi || null];
   if (existing) {
+    // The phone number is never changed here: it is the vendor's login.
     await db.query(
       `update vendors set shop=$2, owner=$3, city=$4, gstin=$5, segments=$6, lat=$7, lng=$8, vendor_type=$9, biz_name=$10, address=$11, pincode=$12, upi_id=$13,
-         kyc='Pending', kyc_reason=null, submitted_at=now() where id=$1`, values);
+         kyc=$14, kyc_reason=null, submitted_at=case when $14 = 'Pending' then now() end where id=$1`, [...values, status]);
   } else {
     const plan = (await db.query(`select name from fee_plans where active and kind = 'Subscription' order by price_paise limit 1`)).rows[0]?.name ?? 'Trial';
     await db.query(
       `insert into vendors (id, shop, owner, city, gstin, segments, lat, lng, vendor_type, biz_name, address, pincode, upi_id, phone, sub, plan_name, kyc, submitted_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Trial',$15,'Pending',now())`, [...values, `+91 ${last10(phone)}`, plan]);
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Trial',$15,$16, case when $16 = 'Pending' then now() end)`, [...values, `+91 ${last10(phone)}`, plan, status]);
   }
   await setList(db, 'vendor_categories', 'category_id', id, cats);
   await setList(db, 'vendor_service_pincodes', 'pincode', id, service);
+  await syncDocs(db, id, fresh);
+  await audit(db, `vendor ${id}`, existing ? 'Vendor resubmitted' : 'Vendor signed up', `${id}: KYC ${status}`);
+}
+
+/** Copies what the vendor uploaded onto the shop's verification files. An unchanged file keeps the reviewer's verdict. */
+async function syncDocs(db: Db, id: string, fresh: any[]) {
   for (const f of fresh) {
     const prev = (await db.query('select id, path from vendor_kyc_docs where vendor_id = $1 and kind = $2', [id, f.kind])).rows[0];
     if (prev?.path === f.path) continue; // unchanged: keep the reviewer's verdict
@@ -118,7 +134,27 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
     await db.query('insert into vendor_kyc_docs (id, vendor_id, kind, file_name, mime, size_kb, uploaded_at, path) values ($1,$2,$3,$4,$5,$6,$7,$8)',
       [newId('D'), id, f.kind, f.file_name, f.mime, f.size_kb, f.uploaded_at, f.path]);
   }
-  await audit(db, `vendor ${id}`, existing ? 'Vendor resubmitted for review' : 'Vendor submitted for review', id);
+}
+
+/** KYC sent after sign-up (or after a rejection): files plus optional GSTIN and UPI. Moves the shop to Pending review. */
+async function submitKyc(db: Db, userId: string, v: any, b: Record<string, any>) {
+  if (v.kyc === 'Pending') throw new HttpError(409, 'Your details are already with our team.', 'already_submitted');
+  if (v.kyc === 'Approved') throw new HttpError(409, 'Your shop is already approved.', 'already_submitted');
+  const gst = b.gstin === undefined ? v.gstin ?? '' : text(b.gstin, 20).toUpperCase();
+  const upi = b.upiId === undefined ? v.upi_id ?? '' : text(b.upiId, 80);
+  if (gst && !GSTIN.test(gst)) throw bad('Enter a valid GSTIN.');
+  if (upi && !UPI.test(upi)) throw bad('Enter a valid UPI ID.');
+  if (v.vendor_type === 'Individual' && !upi) throw bad('Enter your UPI ID.');
+  const fresh = (await db.query(
+    `select distinct on (kind) * from vendor_uploads where user_id = $1 and assignment_id is null order by kind, uploaded_at desc`, [userId])).rows;
+  const old = (await db.query('select kind, path, review_ok from vendor_kyc_docs where vendor_id = $1', [v.id])).rows;
+  const missing = requiredDocs(v.vendor_type ?? 'Individual', '').filter((k) => !fresh.some((f) => f.kind === k) && !old.some((d) => d.kind === k));
+  if (missing.length) throw new HttpError(400, 'Add all the required photos and documents.', 'missing_docs');
+  const redo = old.filter((d) => d.review_ok === false && !fresh.some((f) => f.kind === d.kind && f.path !== d.path));
+  if (redo.length) throw new HttpError(400, 'Upload a new photo for the files our team asked you to redo.', 'missing_docs');
+  await db.query(`update vendors set gstin=$2, upi_id=$3, kyc='Pending', kyc_reason=null, submitted_at=now() where id=$1`, [v.id, gst || null, upi || null]);
+  await syncDocs(db, v.id, fresh);
+  await audit(db, `vendor ${v.id}`, 'Vendor sent KYC for review', v.id);
 }
 
 export function profileRoutes(app: FastifyInstance) {
@@ -177,14 +213,23 @@ export function profileRoutes(app: FastifyInstance) {
     return me(db, req.appUser!.userId, await findVendor(db, req));
   }));
 
+  /** KYC after sign-up: the files uploaded so far, plus optional GSTIN and UPI. */
+  app.post('/v1/vendor/kyc', async (req) => tx(async (db) => {
+    await db.query('select pg_advisory_xact_lock(hashtext($1))', [req.appUser!.phone]);
+    await submitKyc(db, req.appUser!.userId, await requireVendor(db, req, true), body(req));
+    return me(db, req.appUser!.userId, await findVendor(db, req));
+  }));
+
   /** Edits after sign-up. Business name, GSTIN and address were checked, so changing them is flagged for the team. */
   app.post('/v1/vendor/profile', async (req) => tx(async (db) => {
     const v = await requireVendor(db, req, true);
     const b = body(req);
+    // The mobile number is the login and never changes.
+    if (b.phone !== undefined && last10(String(b.phone)) !== last10(v.phone)) throw new HttpError(400, 'Your mobile number cannot be changed.', 'phone_locked');
     const shop = text(b.shop, 80) || v.shop, owner = text(b.owner, 80) || v.owner;
     const biz = b.biz === undefined ? v.biz_name ?? '' : text(b.biz, 120), gst = b.gstin === undefined ? v.gstin ?? '' : text(b.gstin, 20).toUpperCase();
     const address = text(b.address, 240) || v.address;
-    if ((v.segments.includes('Industry') || gst) && !GSTIN.test(gst)) throw bad('Enter a valid GSTIN.');
+    if (gst && !GSTIN.test(gst)) throw bad('Enter a valid GSTIN.');
     const changed = [biz !== (v.biz_name ?? '') && 'business name', gst !== (v.gstin ?? '') && 'GSTIN', address !== v.address && 'address'].filter(Boolean);
     await db.query('update vendors set shop=$2, owner=$3, biz_name=$4, gstin=$5, address=$6 where id=$1', [v.id, shop, owner, biz || null, gst || null, address]);
     if (changed.includes('GSTIN')) await db.query(`update vendor_kyc_docs set review_ok = null, review_note = null, review_by = null, review_at = null where vendor_id = $1 and kind = 'gst_cert'`, [v.id]);
@@ -214,6 +259,7 @@ export function profileRoutes(app: FastifyInstance) {
     const online = body(req).online === true;
     if (online) {
       requireCanReceive(v);
+      await requireFeeCleared(db, v);
     }
     await db.query('update vendors set online = $2 where id = $1', [v.id, online]);
     return { online };

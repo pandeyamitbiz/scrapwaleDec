@@ -163,6 +163,15 @@ Offer timeout 45 s; radius steps 3 → 5 → 8 km; max 5 offers per step; neares
 
 ---
 
+
+## 3.6 Vendor fixes (migration 017)
+
+- **KYC after sign-up.** `POST /v1/vendor/submit` saves the shop without documents (`kyc = 'Incomplete'`); `POST /v1/vendor/kyc {gstin?, upiId?}` sends the files and moves it to `Pending`. GST and UPI are optional (UPI is asked from Individuals at KYC time). Rejected vendors still resubmit through `submit`.
+- **Setup fee.** Settings key `vendor_setup_fee` (rupees, 0/unset = none). Admin RPCs `settings.getSetupFee`, `settings.setSetupFee(amount)`, `vendors.waiveSetupFee(id)`. Vendor: `GET /v1/vendor/setup-fee`, `POST .../setup-fee/order`, `POST .../setup-fee/verify`, `POST /v1/vendor/onboarding/skip`. `/v1/vendor/me` adds `setupFee {amount, paid, paidAt, due}`, `kycComplete`, `onboardingSkipped`, `pending` (fee due, or KYC not sent). Unpaid vendors get no offers, cannot accept, cannot go online. Vendors that existed at migration time are marked waived.
+- **Phone is the login.** `POST /v1/vendor/profile` rejects a different `phone` (`phone_locked`). A number is either a customer or a vendor: OTP request/verify return 409 `number_in_use`, and triggers on `vendors`/`customers` back it up. `npm run phones:check` lists existing clashes (also saved in `phone_conflicts`); nothing is deleted.
+- **Many orders at once.** There is no one-active-order limit; a lapsed vendor can still finish held orders.
+- **Completion PIN.** `customers.pin` (4 digits, fixed, shared by both profiles of one number, shown in `GET /v1/customer/me`). `POST /v1/vendor/pickups/:id/paid` and `POST /v1/vendor/orders/:id/complete` (id = pickup id or order id) need `{pin, location}`; wrong PIN is 422 `wrong_pin`, five wrong tries lock the pickup for 15 minutes (429 `pin_locked`). Admin: `customers.resetPin(customerId)`.
+
 ## 4. Realtime: LISTEN / NOTIFY
 
 **Facts:** only a process with a database connection can LISTEN, so the **API service listens and pushes to apps over WebSocket**; NOTIFY is delivered on commit and **never stored**, so a listener that is offline misses it; payload limit is 8,000 bytes, so send ids; listeners need a dedicated session connection (not through a transaction-mode pooler); a closed app has no socket, so **FCM still delivers "app is closed" alerts**.

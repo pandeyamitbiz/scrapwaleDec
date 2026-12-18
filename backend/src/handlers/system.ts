@@ -4,6 +4,7 @@ import { audit, notFound } from '../db.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
 import { waPhone } from '../whatsapp.js';
+import { setupFeeRupees } from '../vendor/setupFee.js';
 import { hashPassword, newToken } from '../security.js';
 import type { AuditEntry, Lead, NotificationTemplate, Permission, Role } from '../../../admin-crm/src/data/types.js';
 
@@ -65,6 +66,15 @@ export const system: Record<string, Handler> = {
     if (s.admin_whatsapp !== undefined) s.admin_whatsapp = s.admin_whatsapp.trim() ? waPhone(s.admin_whatsapp) : '';
     for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_')) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
     await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
+  }),
+  /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
+  'settings.getSetupFee': h('settings.edit', async (ctx) => ({ amount: await setupFeeRupees(ctx.db) })),
+  'settings.setSetupFee': h('settings.edit', async (ctx, amount: number) => {
+    need(Number.isInteger(amount) && amount >= 0 && amount <= 100000, 'The setup fee must be a whole number of rupees from 0 to 100000.');
+    const before = await setupFeeRupees(ctx.db);
+    await ctx.db.query(`insert into settings (key, value) values ('vendor_setup_fee', $1) on conflict (key) do update set value = excluded.value`, [String(amount)]);
+    await audit(ctx.db, ctx.actor, 'Vendor setup fee changed', `₹${before} to ₹${amount}`);
+    return { amount };
   }),
   /** Which keys are set, never their values. `hint` is the last 4 characters. */
   'secrets.status': h('settings.edit', async (ctx) => {

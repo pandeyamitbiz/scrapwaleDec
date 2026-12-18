@@ -32,6 +32,7 @@ export async function buildApp() {
   });
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ code: err.code, message: err.message });
+    if (err?.code === '23505' && /already registered as a (vendor|customer)/.test(err.message)) return reply.status(409).send({ code: 'number_in_use', message: `${err.message}.` });
     if (err?.code === '23505') return reply.status(409).send({ code: 'duplicate', message: 'That already exists.' });
     if (err?.code === '23503') return reply.status(409).send({ code: 'in_use', message: 'This is still used by other records, so it cannot be changed this way.' });
     if (err?.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ code: 'bad_request', message: 'Bad request.' });

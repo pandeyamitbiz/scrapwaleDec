@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
 import { loadVendors, ratingFromRow } from '../views.js';
@@ -23,7 +24,10 @@ export const vendors: Record<string, Handler> = {
     return paged(ctx, {
       select: 'v.id', from: 'vendors v', where,
       search: ['v.id', 'v.shop', 'v.owner', 'v.phone'],
-      filters: { kyc: 'v.kyc', sub: 'v.sub', city: 'v.city', planName: 'v.plan_name' },
+      // setupFee: Paid / Waived / Unpaid. pending: Yes / No (no new orders until the fee is paid and KYC is in).
+      filters: { kyc: 'v.kyc', sub: 'v.sub', city: 'v.city', planName: 'v.plan_name',
+        setupFee: `case when v.setup_fee_paid_at is not null then 'Paid' when v.setup_fee_waived_at is not null then 'Waived' else 'Unpaid' end`,
+        pending: `case when v.kyc not in ('Pending','Approved') or (v.setup_fee_paid_at is null and v.setup_fee_waived_at is null and coalesce((select value::numeric from settings where key = 'vendor_setup_fee' and value ~ '^[0-9]+$'), 0) > 0) then 'Yes' else 'No' end` },
       sorts: { shop: 'v.shop', rating: 'v.rating', completed: 'v.completed', joinedAt: 'v.joined_at', city: 'v.city', kyc: 'v.kyc', sub: 'v.sub', id: 'v.id' },
       defaultSort: `(v.kyc = 'Pending') desc, case when v.kyc = 'Pending' then (select min(uploaded_at) from vendor_kyc_docs d where d.vendor_id = v.id) end asc nulls last, v.joined_at desc, v.id`,
       map: async (rows) => { const vs = await loadVendors(ctx.db, 'v.id = any($1)', [rows.map((r) => r.id)]); return rows.map((r) => vs.find((v) => v.id === r.id)!); },
@@ -33,6 +37,7 @@ export const vendors: Record<string, Handler> = {
   'vendors.decideKyc': h('vendors.kyc', async (ctx, id: string, decision: 'Approved' | 'Rejected', reason: string) => {
     const v = await getVendor(ctx.db, id);
     need(decision === 'Approved' || decision === 'Rejected', 'Pick Approved or Rejected.');
+    need(v.kyc !== 'Incomplete', 'This vendor has not sent KYC yet.');
     if (decision === 'Rejected') need(reason?.trim(), 'Give a reason so the vendor knows what to fix.');
     if (decision === 'Approved') {
       need(v.kycDocs.length > 0, 'This vendor has not uploaded any files yet.');
@@ -45,6 +50,13 @@ export const vendors: Record<string, Handler> = {
     // The free trial starts the day the shop is approved.
     if (decision === 'Approved') await ctx.db.query(`update vendors set plan_ends = now() + make_interval(days => $2) where id = $1 and plan_ends is null and sub = 'Trial'`, [id, await setting(ctx.db, 'trial_days', 30)]);
     await audit(ctx.db, ctx.actor, v.kyc === 'Approved' ? 'KYC withdrawn' : `KYC ${decision.toLowerCase()}`, id);
+  }),
+  /** Marks the one-time setup fee as handled by hand (paid offline, or forgiven). */
+  'vendors.waiveSetupFee': h('vendors.kyc', async (ctx, id: string) => {
+    const v = await getVendor(ctx.db, id);
+    need(!v.setupFee.paid, 'The setup fee is already settled for this vendor.');
+    await ctx.db.query('update vendors set setup_fee_waived_at = now(), setup_fee_waived_by = $2 where id = $1', [id, ctx.actor]);
+    await audit(ctx.db, ctx.actor, 'Setup fee waived', id);
   }),
   'vendors.reviewDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string, ok: boolean | null, note?: string) => {
     const v = await getVendor(ctx.db, vendorId);
@@ -166,8 +178,17 @@ export const customers: Record<string, Handler> = {
   'customers.list': h('customers.view', (ctx, p) => paged(ctx, {
     select: '*', from: 'customers', search: ['id', 'name', 'phone'], filters: { segment: 'segment', city: 'city', kyc: 'kyc', status: 'status' },
     sorts: { name: 'name', orders: 'orders', joinedAt: 'joined_at', city: 'city' }, defaultSort: 'joined_at desc, id',
-    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status })),
+    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status, pin: r.pin })),
   }, p)),
+  /** Gives the customer a new random 4-digit PIN (all profiles of that phone number share one). The old PIN stops working at once. */
+  'customers.resetPin': h('customers.view', async (ctx, customerId: string) => {
+    const c = (await ctx.db.query('select id, user_id from customers where id = $1 for update', [customerId])).rows[0];
+    need(c, 'Customer not found.');
+    const pin = String(randomInt(0, 10000)).padStart(4, '0');
+    await ctx.db.query('update customers set pin = $2 where id = $1 or (user_id is not null and user_id = $3)', [customerId, pin, c.user_id]);
+    await audit(ctx.db, ctx.actor, 'Customer PIN reset', customerId);
+    return { pin };
+  }),
   /** Industry customers waiting for approval, with what they sent. The CRM screen for this is not built yet. */
   'customers.kycQueue': h('vendors.kyc', async (ctx) => (await ctx.db.query(
     `select c.id, c.phone, k.biz, k.biz_type, k.owner, k.gstin, k.pan, k.submitted_at from customers c join customer_kyc k on k.customer_id = c.id

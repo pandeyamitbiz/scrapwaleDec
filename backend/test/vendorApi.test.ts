@@ -55,14 +55,17 @@ describe('sign-up', () => {
     await user(PHONE);
     expect((await get('me')).json().state).toBe('Draft');
     await upload('selfie'); await upload('id_proof');
-    expect((await post('submit', details)).json().code).toBe('missing_docs');
-    expect((await pool.query('select count(*)::int as n from vendors')).rows[0].n).toBe(0);
+    // Sign-up no longer needs KYC: the shop is saved as Incomplete and the documents are sent later.
+    const first = await post('submit', details);
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ state: 'Incomplete', kycComplete: false, pending: true });
+    expect((await post('kyc', {})).json().code).toBe('missing_docs');
     await upload('shop_photo');
-    const r = await post('submit', details);
+    const r = await post('kyc', {});
     expect(r.statusCode).toBe(200);
-    expect(r.json().state).toBe('Pending');
+    expect(r.json()).toMatchObject({ state: 'Pending', kycComplete: true });
     expect((await pool.query('select count(*)::int as n from vendor_kyc_docs where path is not null')).rows[0].n).toBe(3);
-    expect((await post('submit', details)).statusCode).toBe(409);
+    expect((await post('kyc', {})).statusCode).toBe(409);
     expect((await post('online', { online: true })).json().code).toBe('not_approved');
   });
   it('refuses a file that is not really an image or PDF', async () => {
@@ -125,8 +128,10 @@ describe('a pickup', () => {
     expect((await pool.query('select count(*)::int as n from vendor_uploads where assignment_id = $1 and lat is not null and captured_at is not null', [offer.id])).rows[0].n).toBe(2);
     const v = await post(`pickups/${offer.id}/verify`, { lines });
     expect(v.json().totalPaise).toBe(6000); // the rate the app sent is ignored
-    expect((await post(`pickups/${offer.id}/paid`, here(5000))).json().code).toBe('too_far'); // cannot complete from elsewhere
-    const paid = await post(`pickups/${offer.id}/paid`, here(30));
+    const pin = (await pool.query(`select pin from customers where id = 'C1'`)).rows[0].pin;
+    expect((await post(`pickups/${offer.id}/paid`, { ...here(30), pin: pin === '0000' ? '1111' : '0000' })).json().code).toBe('wrong_pin');
+    expect((await post(`pickups/${offer.id}/paid`, { ...here(5000), pin })).json().code).toBe('too_far'); // cannot complete from elsewhere
+    const paid = await post(`pickups/${offer.id}/paid`, { ...here(30), pin });
     expect(paid.json().stage).toBe('done');
     expect(await status()).toEqual({ status: 'Completed', total_paise: 6000 });
     expect((await get('me')).json().today).toEqual({ pickups: 1, paidPaise: 6000 });

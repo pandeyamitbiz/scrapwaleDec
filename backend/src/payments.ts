@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from './db.js';
+import { confirmSetupFee } from './vendor/setupFee.js';
 import { activeKeys, addMonths, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, validWebhook, webhookSecretFor, type Mode } from './razorpay.js';
 
 export const RAZORPAY_WEBHOOK_PATH = '/v1/webhooks/razorpay';
@@ -119,6 +120,8 @@ b.onclick = open; open();
       const p = event?.payload?.payment?.entity;
       if (!['payment.captured', 'order.paid'].includes(event?.event) || !p?.order_id) return { ok: true };
       const order = (await pool.query('select * from gateway_orders where id = $1', [p.order_id])).rows[0];
+      const fee = order ? null : (await pool.query('select * from setup_fee_orders where id = $1', [p.order_id])).rows[0];
+      if (fee && fee.status !== 'Paid' && fee.mode === mode && mode === razorpayMode()) await confirmSetupFee(fee, p.id);
       // Unknown or already handled orders are acknowledged so Razorpay stops resending them.
       if (order && order.status !== 'Paid' && order.mode === mode && mode === razorpayMode()) await confirm(order, p.id);
       return { ok: true };

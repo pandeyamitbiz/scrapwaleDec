@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { MAX_FILE_BYTES, saveFile } from '../vendor/files.js';
@@ -14,6 +15,8 @@ async function me(db: Db, userId: string) {
   const hh = rows.find((r) => r.segment === 'Household');
   return {
     name: hh?.name ?? '',
+    /** The 4-digit PIN the customer gives the vendor after being paid. Fixed for life. */
+    pin: ((hh ?? rows[0])?.pin as string | undefined) ?? null,
     profiles: rows.map((r) => ({
       id: r.id as string, segment: r.segment as string, kyc: KYC_OUT[r.kyc as string] ?? 'none', kycReason: (r.kyc_reason as string | null) ?? null,
     })),
@@ -35,8 +38,9 @@ export function profileRoutes(app: FastifyInstance) {
     } else {
       const display = segment === 'Household' ? name : (mine[0]?.name || 'New business');
       await db.query(
-        `insert into customers (id, name, phone, segment, city, kyc, user_id) values ($1,$2,$3,$4,$5,$6,$7)`,
-        [newId('C'), display, phoneLabel(u.phone), segment, mine[0]?.city ?? '', segment === 'Industry' ? 'NA' : 'NA', u.userId]);
+        `insert into customers (id, name, phone, segment, city, kyc, user_id, pin) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        // One fixed PIN per phone number: a second profile reuses the first one's.
+        [newId('C'), display, phoneLabel(u.phone), segment, mine[0]?.city ?? '', 'NA', u.userId, mine[0]?.pin ?? String(randomInt(0, 10000)).padStart(4, '0')]);
     }
     return me(db, u.userId);
   }));
