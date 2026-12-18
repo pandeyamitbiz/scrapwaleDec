@@ -1,5 +1,7 @@
 // One-time vendor setup fee: settings key vendor_setup_fee (rupees, 0 or unset = no fee), Razorpay payment, and what the app needs to know.
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { config } from '../config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from '../db.js';
 import { activeKeys, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, type Mode } from '../razorpay.js';
 import { body, requireVendor, text } from './common.js';
@@ -76,8 +78,10 @@ export function setupFeeRoutes(app: FastifyInstance) {
     const recent = (await pool.query(`select count(*)::int as n from setup_fee_orders where vendor_id = $1 and created_at > now() - interval '1 hour'`, [v.id])).rows[0].n;
     if (recent >= 10) throw new HttpError(429, 'Too many payment attempts. Please try again in an hour.', 'rate_limited');
     const order = await createOrder(keys, amount * 100, `fee-${v.id}-${Date.now()}`.slice(0, 40));
-    await pool.query('insert into setup_fee_orders (id, vendor_id, amount_paise, mode) values ($1,$2,$3,$4)', [order.id, v.id, amount * 100, keys.mode]);
-    return { orderId: order.id, keyId: keys.keyId, amount, amountPaise: amount * 100, currency: 'INR', mode: keys.mode, testMode: keys.mode === 'test', name: 'Scrapwale', description: 'One-time setup fee' };
+    const token = randomBytes(24).toString('base64url');
+    await pool.query('insert into setup_fee_orders (id, token, vendor_id, amount_paise, mode) values ($1,$2,$3,$4,$5)', [order.id, token, v.id, amount * 100, keys.mode]);
+    // `url` is a ready checkout page the app can open in the browser; the Razorpay values are for a native checkout.
+    return { url: `${config.publicUrl}/v1/fee-pay/${token}`, orderId: order.id, keyId: keys.keyId, amount, amountPaise: amount * 100, currency: 'INR', mode: keys.mode, testMode: keys.mode === 'test', name: 'Scrapwale', description: 'One-time setup fee' };
   });
 
   /** The three values Razorpay Checkout returns. Both snake_case (as Razorpay sends them) and camelCase are accepted. */

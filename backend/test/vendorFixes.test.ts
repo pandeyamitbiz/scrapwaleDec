@@ -134,6 +134,25 @@ describe('setup fee', () => {
     expect((await post('setup-fee/verify', { razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: sig('pay_1') })).statusCode).toBe(200);
     expect((await pool.query(`select count(*)::int as n from payments where plan = 'Setup fee'`)).rows[0].n).toBe(1);
   });
+  it('serves a checkout page for the order and accepts its signed result', async () => {
+    await vendor('A', PHONE);
+    await setFee(250);
+    config.razorpay.test.keyId = 'rzp_test_abc'; config.razorpay.test.keySecret = 'secret';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).endsWith('/orders')
+      ? new Response(JSON.stringify({ id: 'order_9' }), { status: 200 })
+      : new Response(JSON.stringify({ id: 'pay_9', order_id: 'order_9', amount: 25000, status: 'captured' }), { status: 200 })));
+    const path = new URL((await post('setup-fee/order')).json().url).pathname;
+    expect(path).toMatch(/^\/v1\/fee-pay\/[\w-]{20,}$/);
+    const page = await app.inject({ method: 'GET', url: path });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('One-time setup fee');
+    expect((await app.inject({ method: 'GET', url: '/v1/fee-pay/nope' })).body).toContain('expired');
+    const bad = await app.inject({ method: 'POST', url: `${path}/verify`, payload: { razorpay_payment_id: 'pay_9', razorpay_signature: 'x' } });
+    expect(bad.statusCode).toBe(400);
+    const sig = createHmac('sha256', 'secret').update('order_9|pay_9').digest('hex');
+    expect((await app.inject({ method: 'POST', url: `${path}/verify`, payload: { razorpay_payment_id: 'pay_9', razorpay_signature: sig } })).statusCode).toBe(200);
+    expect((await get('setup-fee')).json()).toMatchObject({ amount: 250, paid: true });
+  });
   it('has nothing to order when the fee is zero', async () => {
     await vendor('A', PHONE);
     expect((await post('setup-fee/order')).statusCode).toBe(400);

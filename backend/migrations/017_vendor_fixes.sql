@@ -15,6 +15,7 @@ update vendors set setup_fee_waived_at = now(), setup_fee_waived_by = 'Migration
 
 create table setup_fee_orders (
   id text primary key,                 -- Razorpay order id
+  token text not null unique,          -- unguessable key of the web checkout page the app opens
   vendor_id text not null references vendors(id),
   amount_paise int not null check (amount_paise > 0),
   mode text not null check (mode in ('test','live')),
