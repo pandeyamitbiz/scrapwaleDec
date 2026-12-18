@@ -7,7 +7,22 @@ import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, PageHead } from '../components/ui';
 
+/** The customer's fixed completion PIN. Shown on demand because anyone who knows it can complete that customer's orders. */
+function PinCell({ c, onReset }: { c: Customer; onReset(): void }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
+      <span className="mono">{show ? c.pin : '••••'}</span>
+      <button className="btn sm ghost" aria-label={`${show ? 'Hide' : 'Show'} order PIN of ${c.name}`} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button>
+      <button className="btn sm" onClick={onReset}>Reset</button>
+    </div>
+  );
+}
+
 export function CustomersPage() {
+  const [reset, setReset] = useState<Customer | null>(null);
+  const [tick, setTick] = useState(0);
+  const [newPin, setNewPin] = useState<string | null>(null);
   const cols: Column<Customer>[] = [
     { key: 'id', header: 'ID', sortable: true, render: (c) => <span className="mono">{c.id}</span> },
     { key: 'name', header: 'Name', sortable: true, render: (c) => <>{c.name}<div className="muted small">{c.phone}</div></> },
@@ -15,18 +30,23 @@ export function CustomersPage() {
     { key: 'city', header: 'City', render: (c) => c.city },
     { key: 'kyc', header: 'Industry KYC', render: (c) => <KycBadge s={c.kyc} /> },
     { key: 'orders', header: 'Orders', sortable: true, className: 'right', render: (c) => c.orders },
+    { key: 'pin', header: 'Order PIN', render: (c) => <PinCell c={c} onReset={() => setReset(c)} /> },
     { key: 'status', header: 'Status', render: (c) => <Badge tone={c.status === 'Active' ? 'good' : 'bad'}>{c.status}</Badge> },
     { key: 'joinedAt', header: 'Joined', sortable: true, render: (c) => <span className="muted small">{when(c.joinedAt)}</span> },
   ];
   return (
     <>
       <PageHead title="Customers" sub="Household and Industry profiles" />
-      <DataTable name="customers" columns={cols} fetch={(p) => repo.customers.list(p)} searchPlaceholder="Search name, phone or ID"
+      <DataTable name="customers" refreshKey={tick} columns={cols} fetch={(p) => repo.customers.list(p)} searchPlaceholder="Search name, phone or ID"
         filters={[
           { key: 'segment', label: 'Segment', options: ['Household', 'Industry'] },
           { key: 'kyc', label: 'KYC', options: ['Pending', 'Approved', 'Rejected'] },
           { key: 'city', label: 'City', options: repo.catalog.cities() },
         ]} />
+      {reset && <ConfirmDialog title={`Give ${reset.name} a new order PIN?`} confirmLabel="Reset PIN"
+        body="The old PIN stops working at once. The customer sees the new one in their app. Use this only if the PIN was shared by mistake."
+        onConfirm={async () => { const r = await repo.customers.resetPin(reset.id); setNewPin(r.pin); setTick((t) => t + 1); }} onClose={() => setReset(null)} />}
+      {newPin && <Modal title="New order PIN" onClose={() => setNewPin(null)}><p className="mono" style={{ fontSize: 28 }}>{newPin}</p><p className="hint">The customer now sees this PIN in the app.</p></Modal>}
     </>
   );
 }

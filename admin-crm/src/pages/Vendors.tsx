@@ -7,7 +7,15 @@ import { waitingSince, type KycDoc, type Rating, type Vendor } from '../data/typ
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { ChangePlanDialog, ExtendTrialDialog } from './Subscriptions';
-import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
+import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, PendingBadge, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
+
+/** Setup fee state for one vendor. Waived covers vendors who joined before the fee and fees an admin forgave. */
+function SetupFeeBadge({ v }: { v: Vendor }) {
+  const f = v.setupFee;
+  if (f.waived) return <Badge tone="mute">Waived</Badge>;
+  if (f.paid) return <Badge tone="good" >Paid</Badge>;
+  return f.amount > 0 ? <Badge tone="warn">Unpaid ₹{f.amount}</Badge> : <span className="muted">No fee</span>;
+}
 
 export function VendorsPage() {
   const nav = useNavigate();
@@ -16,6 +24,8 @@ export function VendorsPage() {
     { key: 'shop', header: 'Shop', sortable: true, render: (v) => <>{v.shop}<div className="muted small">{v.owner} · {v.phone}</div></> },
     { key: 'city', header: 'City', sortable: true, render: (v) => v.city },
     { key: 'kyc', header: 'KYC', render: (v) => <KycBadge s={v.kyc} /> },
+    { key: 'setupFee', header: 'Setup fee', render: (v) => <SetupFeeBadge v={v} /> },
+    { key: 'pending', header: 'Orders', render: (v) => v.pending ? <PendingBadge /> : <span className="muted">-</span> },
     { key: 'age', header: 'Waiting', render: (v) => v.kyc === 'Pending' ? <span title={when(waitingSince(v))}>{ago(waitingSince(v))}</span> : <span className="muted">-</span> },
     { key: 'sub', header: 'Fee plan', render: (v) => <SubBadge s={v.sub} /> },
     { key: 'online', header: 'Now', render: (v) => v.suspended ? <SuspendedBadge /> : <Badge tone={v.online ? 'good' : 'mute'}>{v.online ? 'Online' : 'Offline'}</Badge> },
@@ -28,7 +38,9 @@ export function VendorsPage() {
       <DataTable name="vendors" columns={cols} fetch={(p) => repo.vendors.list(p)} onRow={(v) => nav(`/vendors/${v.id}`)}
         searchPlaceholder="Search shop, owner, phone or ID"
         filters={[
-          { key: 'kyc', label: 'KYC', options: ['Pending', 'Approved', 'Rejected'] },
+          { key: 'kyc', label: 'KYC', options: ['Incomplete', 'Pending', 'Approved', 'Rejected'] },
+          { key: 'pending', label: 'Pending (no new orders)', options: ['Yes', 'No'] },
+          { key: 'setupFee', label: 'Setup fee', options: ['Paid', 'Waived', 'Unpaid'] },
           { key: 'status', label: 'Status', options: ['Suspended', 'Not suspended'] },
           { key: 'sub', label: 'Fee plan', options: ['Trial', 'Active', 'Grace', 'Expired', 'Free'] },
           { key: 'city', label: 'City', options: repo.catalog.cities() },
@@ -234,7 +246,7 @@ export function VendorDetailPage() {
   const { id = '' } = useParams();
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [dlg, setDlg] = useState<'approve' | 'reject' | 'suspend' | 'reinstate' | 'plan' | 'trial' | null>(null);
+  const [dlg, setDlg] = useState<'approve' | 'reject' | 'suspend' | 'reinstate' | 'plan' | 'trial' | 'waive' | null>(null);
   const [doc, setDoc] = useState<KycDoc | null>(null);
   const [flag, setFlag] = useState<KycDoc | null>(null);
   const [del, setDel] = useState<KycDoc | null>(null);
@@ -258,14 +270,16 @@ export function VendorDetailPage() {
     <>
       <PageHead title={v.shop} sub={`${v.id} · ${v.owner} · ${v.phone}`}
         actions={<>
-          {can('vendors.kyc') && v.kyc !== 'Approved' && <button className="btn primary" onClick={() => setDlg('approve')} disabled={!allOk}
+          {can('vendors.kyc') && v.kyc !== 'Approved' && v.kyc !== 'Incomplete' && <button className="btn primary" onClick={() => setDlg('approve')} disabled={!allOk}
             title={allOk ? undefined : 'Mark every file OK first'}>Approve KYC</button>}
-          {can('vendors.kyc') && v.kyc !== 'Rejected' && <button className="btn danger" onClick={() => setDlg('reject')}>{v.kyc === 'Approved' ? 'Withdraw approval' : 'Reject KYC'}</button>}
+          {can('vendors.kyc') && !v.setupFee.paid && v.setupFee.amount > 0 && <button className="btn" onClick={() => setDlg('waive')}>Mark setup fee paid / waive</button>}
+          {can('vendors.kyc') && v.kyc !== 'Rejected' && v.kyc !== 'Incomplete' && <button className="btn danger" onClick={() => setDlg('reject')}>{v.kyc === 'Approved' ? 'Withdraw approval' : 'Reject KYC'}</button>}
           {can('vendors.kyc') && v.kyc === 'Approved' && (suspended
             ? <button className="btn" onClick={() => setDlg('reinstate')}>Reinstate</button>
             : <button className="btn danger" onClick={() => setDlg('suspend')}>Suspend</button>)}
         </>} />
       <p className="small"><Link to="/vendors">← All vendors</Link></p>
+      {v.pending && <div className="banner warn" style={{ marginBottom: 16 }}>Pending: gets no new orders until {[v.setupFee.amount > 0 && !v.setupFee.paid && `the ₹${v.setupFee.amount} setup fee is paid`, !v.kycComplete && 'KYC is sent'].filter(Boolean).join(' and ')}.{v.onboardingSkipped && ' The vendor chose to skip for now.'}</div>}
       {v.kyc === 'Rejected' && <div className="banner err" style={{ marginBottom: 16 }}>Rejected: {v.kycReason}</div>}
       {v.suspended && <div className="banner err" style={{ marginBottom: 16 }}>
         Suspended {when(v.suspended.at)} by {v.suspended.by}: {v.suspended.reason}. Their fee plan ({v.planName}, {v.sub}) is unchanged.</div>}
@@ -273,7 +287,8 @@ export function VendorDetailPage() {
         <div className="card">
           <h2>Shop</h2>
           <dl className="kv">
-            <dt>KYC</dt><dd><KycBadge s={v.kyc} /> {v.suspended && <SuspendedBadge />}</dd>
+            <dt>KYC</dt><dd><KycBadge s={v.kyc} /> {v.suspended && <SuspendedBadge />} {v.pending && <PendingBadge />}</dd>
+            <dt>Setup fee</dt><dd><SetupFeeBadge v={v} />{v.setupFee.paidAt && <span className="muted small"> paid {when(v.setupFee.paidAt)}</span>}</dd>
             <dt>City</dt><dd>{v.city}</dd>
             <dt>GSTIN</dt><dd>{v.gstin ?? <span className="muted">Not given</span>}</dd>
             <dt>Serves</dt><dd>{v.segments.join(' and ')}</dd>
@@ -341,6 +356,9 @@ export function VendorDetailPage() {
       {dlg === 'suspend' && <ConfirmDialog title="Suspend this vendor?" danger confirmLabel="Suspend" body="They go offline now and stop getting orders. Their history and fee plan stay as they are."
         reasonLabel="Why are you suspending them? (kept in the audit log)" reasonRequired
         onConfirm={async (r) => { await repo.vendors.setSuspended(v.id, true, r); await done(); }} onClose={() => setDlg(null)} />}
+      {dlg === 'waive' && <ConfirmDialog title={`Mark the ₹${v.setupFee.amount} setup fee as handled for ${v.shop}?`} confirmLabel="Mark as handled"
+        body="Use this when the vendor paid you outside the app, or you are forgiving the fee. No money moves here. It is written to the audit log."
+        onConfirm={async () => { await repo.vendors.waiveSetupFee(v.id); await done(); }} onClose={() => setDlg(null)} />}
       {dlg === 'reinstate' && <ConfirmDialog title="Reinstate this vendor?" confirmLabel="Reinstate"
         onConfirm={async () => { await repo.vendors.setSuspended(v.id, false); await done(); }} onClose={() => setDlg(null)} />}
     </>
