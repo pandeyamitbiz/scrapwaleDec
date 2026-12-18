@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -228,6 +229,11 @@ class ApiAuthRepository implements AuthRepository {
   @override
   Future<void> signOut() async {
     final token = await _api.read(_kRefresh);
+    // Stop pushes for this account on this phone before the session is gone, so the next person to sign in is not sent its updates.
+    try {
+      await _api.call('DELETE', '/v1/customer/devices/${await _api.deviceId()}');
+      await FirebaseMessaging.instance.deleteToken();
+    } catch (_) {}
     await _api.clear();
     await clearLocalCustomerData();
     if (token != null) {

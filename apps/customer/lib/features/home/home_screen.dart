@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../data/inbox.dart';
+import '../../data/push_service.dart';
+import '../inbox/inbox_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -15,11 +18,52 @@ import '../rates/rates_screen.dart';
 import 'common.dart';
 
 /// Prototype `cTabs`: white bar, 1 px top border, 56 px high, icon 24 + 12 px label, selected = primary.
-class HomeShell extends ConsumerWidget {
+class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(inboxProvider.notifier).refreshUnread();
+      ref.read(pushServiceProvider).start(
+            onOpen: (type, data) {
+              if (!mounted) return;
+              ref.read(inboxProvider.notifier).refreshUnread();
+              openFromNotification(context, type, data);
+            },
+            // A status changed while the app is open: refresh the orders and the badge.
+            onFresh: () {
+              ref.read(inboxProvider.notifier).refreshUnread();
+              ref.read(ordersProvider.notifier).refresh();
+            },
+          );
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the background: catch up on anything a push did not deliver.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    ref.read(inboxProvider.notifier).refreshUnread();
+    ref.read(ordersProvider.notifier).refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.c;
     final cur = ref.watch(tabProvider);
     void setI(int v) => ref.read(tabProvider.notifier).set(v);
@@ -172,10 +216,15 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
               ],
             ),
           ),
-          IconBtn(
-            icon: LucideIcons.bell,
-            label: ref.t('cBell'),
-            onTap: () => showToast(context, ref.t('cBell')),
+          Badge(
+            isLabelVisible: ref.watch(inboxProvider.select((s) => s.unread)) > 0,
+            label: Text('${ref.watch(inboxProvider.select((s) => s.unread))}'),
+            offset: const Offset(-6, 6),
+            child: IconBtn(
+              icon: LucideIcons.bell,
+              label: ref.t('cBell'),
+              onTap: () => context.push('/inbox').then((_) => ref.read(inboxProvider.notifier).refreshUnread()),
+            ),
           ),
         ],
       ),

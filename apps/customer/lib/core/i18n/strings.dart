@@ -6,6 +6,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 const Map<String, Map<String, String>> kStrings = {'en': _en, 'hi': _hi};
 
 const _en = <String, String>{
+  'inT': 'Updates',
+  'inAll': 'Mark all read',
+  'inEmptyT': 'No updates yet',
+  'inEmptyB': 'Updates about your pickups will show here.',
+  'inNow': 'Just now',
+  'inAgoM': '{n} min ago',
+  'inAgoH': '{n} h ago',
+  'inAgoD': '{n} d ago',
+  'pushAskT': 'Get pickup updates',
+  'pushAskB': 'Allow notifications to know when your vendor accepts, is on the way and has arrived, even when the app is closed.',
+  'pushAllow': 'Allow',
+  'pushLater': 'Not now',
   // shared
   'checking': 'Checking your account…',
   'errT': "Can't connect right now",
@@ -794,6 +806,18 @@ const _en = <String, String>{
 };
 
 const _hi = <String, String>{
+  'inT': 'अपडेट',
+  'inAll': 'सब पढ़ा हुआ करें',
+  'inEmptyT': 'अभी कोई अपडेट नहीं',
+  'inEmptyB': 'आपके पिकअप के अपडेट यहाँ दिखेंगे।',
+  'inNow': 'अभी',
+  'inAgoM': '{n} मिनट पहले',
+  'inAgoH': '{n} घंटे पहले',
+  'inAgoD': '{n} दिन पहले',
+  'pushAskT': 'पिकअप के अपडेट पाएँ',
+  'pushAskB': 'नोटिफ़िकेशन की अनुमति दें, ताकि वेंडर के स्वीकार करने, रास्ते में होने और पहुँचने की खबर ऐप बंद होने पर भी मिले।',
+  'pushAllow': 'अनुमति दें',
+  'pushLater': 'अभी नहीं',
   'checking': 'आपका अकाउंट जाँचा जा रहा है…',
   'errT': 'अभी कनेक्ट नहीं हो पा रहा',
   'errB': 'अपना इंटरनेट जाँचें और फिर कोशिश करें। आपका अकाउंट सुरक्षित है।',

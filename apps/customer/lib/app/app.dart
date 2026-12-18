@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../features/inbox/inbox_screen.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -78,6 +79,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       r('/addresses', (_) => const AddressesScreen()),
       r('/notifications', (_) => const NotificationsScreen()),
+      r('/inbox', (_) => const InboxScreen()),
       r('/help', (_) => const HelpScreen()),
       r('/delete-account', (_) => const DeleteAccountScreen()),
       r('/privacy', (_) => const LegalScreen(privacy: true)),

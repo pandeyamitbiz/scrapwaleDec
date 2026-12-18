@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../data/push_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -222,6 +223,8 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
     }
     if (!mounted) return;
     hapticOk();
+    await askForPush(context, ref);
+    if (!mounted) return;
     ref.read(tabProvider.notifier).set(0);
     context.go('/home');
     // "Now" lands on live tracking (back returns Home); a scheduled pickup lands on Home with a toast.

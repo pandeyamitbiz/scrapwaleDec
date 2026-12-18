@@ -29,3 +29,8 @@ SSE live stream and CRM bell, admin unassigned-order alerts in the inbox, subscr
 - `google-services.json` is gitignored; each dev machine/CI needs it in `apps/vendor/android/app/`.
 - `flutter_local_notifications` is pinned to ^20: v23 needs compileSdk 37, which Android Gradle plugin 9.1.0 here does not support. Revisit when AGP is upgraded.
 - Not done: full-screen offer over the lock screen (Play only allows that permission for calls and alarms), on-device test, customer app.
+
+## Customer app (built on branch `notifications-backend`)
+- Same files as the vendor app, without the loud offer ringtone: `lib/data/push_service.dart`, `lib/data/inbox.dart`, `lib/features/inbox/inbox_screen.dart` (route `/inbox`), bell with unread badge on Home, orders refresh when a push arrives while the app is open and on resume.
+- Notification permission is asked right after the first pickup is booked (`pickup_screen.dart`). Tapping a notification opens `/track/<orderId>`. Sign-out deletes the device token on the server.
+- Channels: `order_updates` (high), `account`. Same `flutter_local_notifications ^20` pin and `google-services.json` rule as the vendor app. Release APK builds; not tested on a device.
