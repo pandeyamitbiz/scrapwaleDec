@@ -150,7 +150,8 @@ class TripController extends Notifier<TripState> {
   Future<bool> arrive() => _guard(() async => _repo.transition(_id, PickupStatus.arrived, fix: await _needNear()));
   /// Not allowed while the order is disputed: the vendor pays only after the admin decides.
   /// Completing also needs the vendor to be at the customer's address.
-  Future<bool> pay() async => state.pickup?.status == PickupStatus.disputed ? false : _guard(() async => _repo.completePaid(_id, fix: await _needNear()));
+  /// The customer's 4-digit PIN is needed: it proves they were paid. A wrong PIN is reported to the caller, not swallowed.
+  Future<bool> pay(String pin) async => state.pickup?.status == PickupStatus.disputed ? false : _guard(() async => _repo.completePaid(_id, pin: pin, fix: await _needNear()));
 
   /// Reads the phone's location and checks it against the customer's pin. The server checks again; this gives the answer sooner.
   Future<LocationFix> _needNear() async {
@@ -441,10 +442,28 @@ class _StageView extends ConsumerWidget {
         actLabel: ref.t('trPaidY'),
       );
       if (ok != true || !context.mounted) return;
-      if (await ctl.pay()) {
-        if (context.mounted) showToast(context, ref.t('trCompletedToast'));
-      } else {
-        fail();
+      // Retry loop: a wrong PIN shows a friendly message and lets the vendor try again until the server locks it.
+      String? msg;
+      while (context.mounted) {
+        final pin = await askPin(context, ref, first, msg);
+        if (pin == null || !context.mounted) return;
+        if (await ctl.pay(pin)) {
+          if (context.mounted) showToast(context, ref.t('trCompletedToast'));
+          return;
+        }
+        final why = ref.read(tripProvider).problem;
+        if (why is ApiException && why.code == 'wrong_pin') {
+          msg = ref.ta('pinWrong');
+        } else if (why is ApiException && why.code == 'pin_locked') {
+          msg = ref.ta('pinLocked');
+          if (context.mounted) {
+            showToast(context, msg);
+            return;
+          }
+        } else {
+          fail();
+          return;
+        }
       }
     }
 
@@ -948,4 +967,37 @@ class _PhotosCard extends ConsumerWidget {
       ]),
     );
   }
+}
+
+/// Asks for the customer's 4-digit PIN. Returns it, or null if the vendor backs out.
+Future<String?> askPin(BuildContext context, WidgetRef ref, String customer, String? problem) {
+  final ctl = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        title: Text(ref.ta('pinT')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(ref.ta('pinB', {'n': customer})),
+          const SizedBox(height: Sp.s3),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            textAlign: TextAlign.center,
+            style: ctx.tt.headlineMedium,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(counterText: '', hintText: '• • • •'),
+            onChanged: (_) => set(() {}),
+          ),
+          if (problem != null) Padding(padding: const EdgeInsets.only(top: Sp.s2), child: Text(problem, style: ctx.tt.bodyMedium!.copyWith(color: ctx.c.dangerText))),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ref.ta('pinCancel'))),
+          FilledButton(onPressed: ctl.text.length == 4 ? () => Navigator.pop(ctx, ctl.text) : null, child: Text(ref.ta('pinOk'))),
+        ],
+      ),
+    ),
+  );
 }

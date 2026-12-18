@@ -23,6 +23,18 @@ abstract class VendorRepository {
   Future<void> submitKyc(ShopDraft draft);
   Future<KycStatus> refreshKyc();
 
+  /// Setup fee, KYC and Pending state, fresh from the server.
+  Future<VendorFlags> flags();
+
+  /// "Skip for now" on the setup fee screen.
+  Future<void> skipSetup();
+
+  /// The secure Razorpay page for the one-time setup fee, or null when online payment is not available.
+  Future<Uri?> feeCheckoutPage();
+
+  /// KYC sent after sign-up: the photos in the draft plus optional UPI and GST.
+  Future<void> sendKyc(ShopDraft draft);
+
   /// Whether the admin requires a vendor fee (platform_settings / vendor_fee_plans).
   Future<bool> feeRequired();
   Future<bool> pay(String planId);
@@ -106,6 +118,18 @@ class MockVendorRepository implements VendorRepository {
     final v = (await SharedPreferences.getInstance()).getString(_kKyc);
     return KycStatus.values.firstWhere((e) => e.name == v, orElse: () => KycStatus.none);
   }
+
+  @override
+  Future<VendorFlags> flags() async => const VendorFlags();
+
+  @override
+  Future<void> skipSetup() async {}
+
+  @override
+  Future<Uri?> feeCheckoutPage() async => null;
+
+  @override
+  Future<void> sendKyc(ShopDraft d) async => _setKyc(KycStatus.pending);
 
   Future<void> _setKyc(KycStatus s) async => (await SharedPreferences.getInstance()).setString(_kKyc, s.name);
 

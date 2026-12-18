@@ -18,6 +18,7 @@ import '../features/onboarding/onboarding_screens.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/status/status_screens.dart';
 import '../features/trip/trip_screen.dart';
+import '../features/setup/setup_screens.dart';
 import 'session.dart';
 
 CustomTransitionPage<void> _page(GoRouterState s, Widget child) => CustomTransitionPage<void>(
@@ -50,6 +51,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/categories', (s) => CategoriesScreen(editing: s.extra == true)),
       r('/documents', (s) => DocumentsScreen(editing: s.extra == true)),
       r('/review', (_) => const ReviewScreen()),
+      r('/setup-fee', (_) => const SetupFeeScreen()),
+      r('/setup-pending', (_) => const PendingSetupScreen()),
       r('/pending', (_) => const PendingScreen()),
       r('/rejected', (_) => const RejectedScreen()),
       r('/approved', (_) => const ApprovedScreen()),

@@ -75,10 +75,10 @@ void main() {
     ctl.addPhoto('b.jpg');
     expect(await ctl.send(), isTrue);
     phone.lng = 77.1; // about 10 km east
-    expect(await ctl.pay(), isFalse);
+    expect(await ctl.pay("1234"), isFalse);
     expect(status(), PickupStatus.verifying);
     phone.lng = 77.0;
-    expect(await ctl.pay(), isTrue);
+    expect(await ctl.pay("1234"), isTrue);
     expect(status(), PickupStatus.done);
   });
 

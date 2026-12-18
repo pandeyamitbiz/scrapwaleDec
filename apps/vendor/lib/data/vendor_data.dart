@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_repositories.dart';
+import 'auth_api.dart';
 import 'catalog.dart';
 import 'location_proof.dart';
 import 'models.dart';
@@ -236,8 +237,8 @@ abstract class OrdersRepository {
   /// [shots] holds where and when each photo (by its path) was taken.
   Future<void> submitVerification(String id, List<WeighedLine> lines, List<String> photos, {Map<String, LocationFix> shots = const {}});
 
-  /// Vendor confirms they paid the customer directly. Moves the order to Completed.
-  Future<void> completePaid(String id, {LocationFix? fix});
+  /// Vendor confirms they paid the customer directly and gives the customer's 4-digit PIN. Moves the order to Completed.
+  Future<void> completePaid(String id, {required String pin, LocationFix? fix});
 
   /// Vendor's answer to a dispute. Goes to the admin who decides. Backend later: order_disputes.vendor_reply.
   Future<void> respondDispute(String id, String reply);
@@ -324,7 +325,8 @@ class MockOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> completePaid(String id, {LocationFix? fix}) async {
+  Future<void> completePaid(String id, {required String pin, LocationFix? fix}) async {
+    if (pin != "1234") throw const ApiException(422, "wrong_pin", "That PIN is not right. Ask the customer again.");
     await Future<void>.delayed(const Duration(milliseconds: 700));
     _set(id, (p) => p.copyWith(status: PickupStatus.done));
   }

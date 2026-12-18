@@ -38,12 +38,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
       final vendor = ref.read(vendorRepoProvider);
       final kyc = signedIn ? await vendor.kycStatus() : KycStatus.none;
       final active = signedIn ? await vendor.isActive() : false;
+      final flags = signedIn && kyc == KycStatus.incomplete ? await vendor.flags() : const VendorFlags();
       await min;
       if (!mounted) return;
       final dest = !signedIn
           ? (seenOnboarding ? '/login' : '/onboarding')
           : switch (kyc) {
               KycStatus.none => '/serve',
+              KycStatus.incomplete => flags.feeDue && !flags.skipped ? '/setup-fee' : '/setup-pending',
               KycStatus.pending => '/pending',
               KycStatus.rejected => '/rejected',
               KycStatus.approved => active ? '/home' : '/approved',
