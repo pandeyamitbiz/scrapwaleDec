@@ -16,6 +16,7 @@ import { vendorApi } from './vendor/index.js';
 import { customerApi } from './customer/index.js';
 import { RAZORPAY_WEBHOOK_PATH, payments } from './payments.js';
 import { WEBHOOK_PATH, whatsappWebhook } from './whatsapp.js';
+import { adminStream } from './notifications/adminStream.js';
 import type { Handler } from './rpc.js';
 
 export const registry: Record<string, Handler> = { ...orders, ...vendors, ...ratings, ...customers, ...catalog, ...money, ...system, ...prices };
@@ -49,6 +50,7 @@ export async function buildApp() {
   app.get('/health', async () => { await pool.query('select 1'); return { ok: true }; });
   app.post('/v1/admin/auth/login', async (req, reply) => { const b = req.body as any; return login(req, reply, b?.email, b?.password); });
   app.post('/v1/admin/auth/totp', async (req, reply) => { const b = req.body as any; return verifyTotpStep(req, reply, b?.email, b?.code); });
+  adminStream(app);
   app.post('/v1/admin/auth/me', async (req) => currentStaff(req));
   app.post('/v1/admin/auth/password', async (req) => { const b = req.body as any; return changePassword(req, b?.current, b?.next); });
   app.post('/v1/admin/auth/logout', async (req, reply) => { await logout(req, reply); return {}; });

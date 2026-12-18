@@ -164,3 +164,24 @@ describe('CRM key upload', () => {
     expect((await inbox('customer', CP)).items[0].type).toBe('test');
   });
 });
+
+describe('CRM live alerts', () => {
+  it('announces an order that needs a vendor once, and lists it for the bell', async () => {
+    const { alertCrmNoVendor, addClient } = await import('../src/notifications/adminStream.js');
+    await world(); // vendor A is far from nothing: use an unserved pincode so matching gives up
+    const id = await tx((db) => createOrder(db, { customerId: 'C1', pincode: '999999', lat: 28.5, lng: 77.0, items: [{ subtypeId: 'iron', estKg: 5 }] }));
+    const got: string[] = [];
+    const rm = addClient({ write: (s) => got.push(s), end: () => {} });
+    expect(await alertCrmNoVendor()).toBe(1);
+    expect(await alertCrmNoVendor()).toBe(0);
+    rm();
+    expect(got.join('')).toContain(`"orderId":"${id}"`);
+    const c = await signIn();
+    const list = (await rpc(c, 'alerts.list')).json().result;
+    expect(list.count).toBe(1);
+    expect(list.items[0].orderId).toBe(id);
+  });
+  it('the stream needs a signed-in staff member', async () => {
+    expect((await app.inject({ method: 'GET', url: '/v1/admin/stream' })).statusCode).toBe(401);
+  });
+});

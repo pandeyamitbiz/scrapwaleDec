@@ -88,6 +88,13 @@ export const system: Record<string, Handler> = {
     await setSecret(ctx.db, name as SecretName, v || null, ctx.actor);
     await audit(ctx.db, ctx.actor, v ? 'Secret set' : 'Secret removed', name);
   }),
+  /** Orders waiting for a vendor to be picked by hand, newest first. Feeds the CRM bell; the live stream only says when to ask again. */
+  'alerts.list': h('orders.view', async (ctx) => {
+    const rows = (await ctx.db.query(
+      `select id, area, pincode, city, status, created_at, slot from orders where needs_admin and status in ('Searching','NoVendorFound','Scheduled') order by created_at desc limit 20`)).rows;
+    const count = (await ctx.db.query(`select count(*)::int n from orders where needs_admin and status in ('Searching','NoVendorFound','Scheduled')`)).rows[0].n as number;
+    return { count, items: rows.map((r) => ({ orderId: r.id, area: r.area, pincode: r.pincode ?? '', city: r.city, status: r.status, slot: r.slot, at: new Date(r.created_at).toISOString() })) };
+  }),
   /** Is push set up, and how is it doing. Never returns the key. */
   'notifications.status': h('settings.edit', async (ctx) => {
     await loadFcm(ctx.db);

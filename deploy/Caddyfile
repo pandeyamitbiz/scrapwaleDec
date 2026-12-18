@@ -36,5 +36,8 @@ admin.scrapwale.tech {
 }
 
 api.scrapwale.tech {
-	reverse_proxy 127.0.0.1:8787
+	# flush_interval -1 sends each live CRM alert (SSE at /v1/admin/stream) at once instead of buffering it
+	reverse_proxy 127.0.0.1:8787 {
+		flush_interval -1
+	}
 }

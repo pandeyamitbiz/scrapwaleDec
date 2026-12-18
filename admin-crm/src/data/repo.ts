@@ -170,6 +170,8 @@ export interface Repo {
     zone(zoneId: string, segment: Segment): Promise<ZoneRates>;
     item(zoneId: string, subtypeId: string, p: ListParams): Promise<Page<ItemVendorRate>>;
   };
+  /** Orders waiting for a vendor to be picked by hand. Feeds the header bell; the live stream (/v1/admin/stream) says when to ask again. */
+  alerts: { list(): Promise<{ count: number; items: { orderId: string; area: string; pincode: string; city: string; status: string; slot: string; at: string }[] }> };
   /** Push notifications. Status never includes the key; testPush sends a test to the app signed in with that phone. */
   notifications: {
     status(): Promise<{ configured: boolean; project: string | null; devices: number; queued: number; sent24h: number; failed24h: number }>;
@@ -200,7 +202,7 @@ export interface RazorpayStatus { mode: 'test' | 'live'; test: RazorpayModeStatu
 
 
 // ---- HTTP client for the admin API ----
-const API = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8787';
+export const API = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8787';
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   let res: Response;
@@ -237,7 +239,7 @@ export const httpRepo = {
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
-  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), prices: namespace('prices'), vrates: namespace('vrates'),
+  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), alerts: namespace('alerts'), prices: namespace('prices'), vrates: namespace('vrates'),
 } as unknown as Repo;
 
 export const repo: Repo = httpRepo;

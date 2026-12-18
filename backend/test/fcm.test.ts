@@ -71,3 +71,21 @@ describe('texts and messages', () => {
     expect(n.title).toBe('T'); expect(n.channelId).toBe('order_updates'); expect(n.ttlSeconds).toBe(86400);
   });
 });
+
+import { addClient, clientCount, frame, publish } from '../src/notifications/adminStream.js';
+describe('admin stream hub', () => {
+  it('formats events, sends to everyone, and drops a broken connection', () => {
+    expect(frame('alert', { a: 1 })).toBe('event: alert\ndata: {"a":1}\n\n');
+    const got: string[] = [];
+    const good = { write: (s: string) => got.push(s), end: () => {} };
+    const bad = { write: () => { throw new Error('closed'); }, end: () => {} };
+    const before = clientCount();
+    const rm = addClient(good); addClient(bad);
+    expect(clientCount()).toBe(before + 2);
+    publish('alert', { orderId: 'O1' });
+    expect(got).toEqual(['event: alert\ndata: {"orderId":"O1"}\n\n']);
+    expect(clientCount()).toBe(before + 1);
+    rm();
+    expect(clientCount()).toBe(before);
+  });
+});

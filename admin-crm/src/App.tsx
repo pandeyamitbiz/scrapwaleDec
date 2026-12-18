@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { AlertBell } from './components/AlertBell';
 import { ChangePassword } from './components/ChangePassword';
 import { useAuth } from './auth';
 import { repo } from './data/repo';
@@ -85,7 +86,7 @@ function Shell({ children }: { children: ReactNode }) {
       <div className="main">
         <header className="top">
           <span className="muted small">admin.scrapwale.tech</span>
-          <span className="row small">{staff?.name} <span className="muted">({staff?.role})</span>
+          <span className="row small">{can('orders.view') && <AlertBell />}{staff?.name} <span className="muted">({staff?.role})</span>
             <button className="btn sm" onClick={() => setPw(true)}>Change my password</button>
             <button className="btn sm" onClick={() => void signOut()}>Sign out</button></span>
         </header>

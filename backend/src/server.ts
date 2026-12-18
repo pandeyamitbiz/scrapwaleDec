@@ -6,6 +6,7 @@ import { escalateStale, expireOffers } from './matching.js';
 import { alertAdminNoVendor } from './notify.js';
 import { loadRazorpay } from './razorpay.js';
 import { loadFcm } from './notifications/fcm.js';
+import { alertCrmNoVendor } from './notifications/adminStream.js';
 import { cleanup, sendQueued } from './notifications/sender.js';
 import { releaseScheduled } from './customer/index.js';
 
@@ -18,6 +19,7 @@ const app = await buildApp();
 setInterval(() => { alertAdminNoVendor().catch((e) => console.error('alertAdminNoVendor', e)); }, 15000).unref();
 setInterval(() => { tx((db) => escalateStale(db)).catch((e) => console.error('escalateStale', e)); }, 15000).unref();
 setInterval(() => { tx((db) => expireOffers(db)).catch((e) => console.error('expireOffers', e)); }, 15000).unref();
+setInterval(() => { alertCrmNoVendor().catch((e) => console.error('alertCrmNoVendor', e)); }, 5000).unref();
 setInterval(() => { sendQueued().catch((e) => console.error('sendQueued', e)); }, 2000).unref();
 setInterval(() => { loadFcm(pool).catch((e) => console.error('loadFcm', e)); }, 60000).unref();
 setInterval(() => { cleanup().catch((e) => console.error('notification cleanup', e)); }, 6 * 3600_000).unref();
