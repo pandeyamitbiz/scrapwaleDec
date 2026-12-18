@@ -126,8 +126,8 @@ describe('sender', () => {
     expect(r).toMatchObject({ status: 'queued', attempts: 1, later: true });
 
     await pool.query('truncate push_outbox, notifications');
-    await tx((db) => emit(db, { type: 'offer.new', userId: `U-${VP}`, dedupe: 'o1', expiresAt: new Date(Date.now() - 1000) }));
     await pool.query(`update device_tokens set revoked_at = null`);
+    await tx((db) => emit(db, { type: 'offer.new', userId: `U-${VP}`, dedupe: 'o1', expiresAt: new Date(Date.now() - 1000) }));
     const sent = fake();
     await sendQueued();
     expect(sent).toHaveLength(0);
