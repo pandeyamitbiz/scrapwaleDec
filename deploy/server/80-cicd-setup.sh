@@ -18,6 +18,7 @@ echo "$PUBKEY" > /home/deploy/.ssh/authorized_keys   # replaces: one key only
 chown deploy:deploy /home/deploy/.ssh/authorized_keys; chmod 600 /home/deploy/.ssh/authorized_keys
 
 # 2. release layout
+chown deploy:"$APP_USER" "$APP_DIR"   # deploy swaps the backend symlink here
 install -d -m 750 -o deploy -g "$APP_USER" "$APP_DIR/releases"
 install -d -o deploy -g deploy -m 755 /var/www/releases /var/www/releases/admin-crm /var/www/releases/landing
 chown deploy:deploy /var/www                     # deploy must be able to swap the symlinks in /var/www (only the two sites live there)
@@ -63,7 +64,7 @@ chown root:root /usr/local/sbin/scrapwale-migrate; chmod 750 /usr/local/sbin/scr
 
 # 4. sudoers + release script
 cat > /etc/sudoers.d/scrapwale-deploy <<'S'
-deploy ALL=(root) NOPASSWD: /bin/systemctl restart scrapwale-api, /bin/systemctl status scrapwale-api, /bin/systemctl reload caddy, /usr/local/sbin/scrapwale-migrate [0-9a-f]*
+deploy ALL=(root) NOPASSWD: /bin/systemctl restart scrapwale-api, /bin/systemctl status scrapwale-api, /bin/systemctl reload caddy, /usr/local/sbin/scrapwale-migrate *
 S
 chmod 440 /etc/sudoers.d/scrapwale-deploy; visudo -cf /etc/sudoers.d/scrapwale-deploy
 echo "(release.sh is uploaded to /home/deploy/release.sh by each workflow run)"
