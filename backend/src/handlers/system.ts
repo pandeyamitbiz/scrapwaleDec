@@ -160,9 +160,9 @@ export const system: Record<string, Handler> = {
     need(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail), 'Enter a valid work email.'); need(nm, "Enter the staff member's name.");
     const role = (await ctx.db.query('select * from roles where name = $1', [s.role])).rows[0]; need(role, 'Pick a role from the list.');
     const sup = await isSuperActor(ctx);
-    need(sup || !role.locked, 'Only a Super Admin can give the Super Admin role.');
     const cur = (await ctx.db.query('select s.*, r.name as role, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [mail])).rows[0];
     if (cur?.locked && !sup) throw notFound(mail);
+    need(sup || !role.locked, 'Only a Super Admin can give the Super Admin role.');
     if (!cur) {
       const pw = newToken().slice(0, 12);
       await ctx.db.query('insert into staff (email, name, role_id, password_hash) values ($1,$2,$3,$4)', [mail, nm, role.id, await hashPassword(pw)]);
