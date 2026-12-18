@@ -14,6 +14,7 @@ import '../../data/models.dart';
 import '../../data/account_data.dart' show fmtDate;
 import '../../data/vendor_data.dart';
 import '../account/account_screen.dart';
+import '../setup/setup_screens.dart';
 import '../orders/orders_screen.dart';
 import '../rates/rates_screen.dart';
 
@@ -91,8 +92,12 @@ class HomeController extends Notifier<HomeState> {
       planEnds: s.planEnds,
       today: (pickups: s.todayPickups, paid: s.todayPaid, rating: s.rating),
     );
-    if (s.online && s.active == null) _wait(_repo.firstPoll);
+    // More offers keep coming while a pickup is open: a vendor can hold several orders at once.
+    if (s.online) _wait(_repo.firstPoll);
   }
+
+  /// Where Home rests when there is no offer on screen: the open pickup if there is one.
+  HomePhase get _rest => state.active != null ? HomePhase.active : HomePhase.idle;
 
   void _wait(Duration d) {
     _offerTimer?.cancel();
@@ -102,7 +107,7 @@ class HomeController extends Notifier<HomeState> {
   Future<void> _ask() async {
     try {
       final o = await _repo.offer();
-      if (!ref.mounted || !state.online || state.phase == HomePhase.active) return;
+      if (!ref.mounted || !state.online) return;
       state = state.copyWith(problem: () => null);
       if (o == null) {
         _wait(_repo.poll);
@@ -130,9 +135,8 @@ class HomeController extends Notifier<HomeState> {
     if (!ref.mounted) return;
     _cancel();
     // An accepted pickup stays on Home when the vendor goes offline: the job is still theirs.
-    final keep = state.phase == HomePhase.active;
-    state = state.copyWith(online: on, busy: false, phase: keep ? HomePhase.active : HomePhase.idle, problem: () => null);
-    if (on && !keep) _wait(_repo.firstPoll);
+    state = state.copyWith(online: on, busy: false, phase: _rest, problem: () => null);
+    if (on) _wait(_repo.firstPoll);
   }
 
   /// Back from the trip screen: once the pickup has moved on (or was given back) Home catches up.
@@ -160,7 +164,7 @@ class HomeController extends Notifier<HomeState> {
       final l = state.left - 1;
       if (l <= 0) {
         t.cancel();
-        state = state.copyWith(phase: HomePhase.expired, left: 0);
+        state = state.copyWith(phase: state.active != null ? HomePhase.active : HomePhase.expired, left: 0);
         if (!o.sample && state.online) _wait(_repo.poll);
       } else {
         state = state.copyWith(left: l);
@@ -185,7 +189,7 @@ class HomeController extends Notifier<HomeState> {
     } catch (e) {
       if (!ref.mounted) return;
       _cancel();
-      state = state.copyWith(phase: HomePhase.idle, busy: false, problem: () => e);
+      state = state.copyWith(phase: _rest, busy: false, problem: () => e);
       if (state.online) _wait(_repo.poll);
     }
   }
@@ -193,7 +197,7 @@ class HomeController extends Notifier<HomeState> {
   Future<void> decline() async {
     final o = state.offer;
     _cancel();
-    state = state.copyWith(phase: HomePhase.idle);
+    state = state.copyWith(phase: _rest);
     if (state.online) _wait(_repo.poll);
     try {
       if (o != null) await _repo.decline(o.id);
@@ -339,8 +343,19 @@ class HomeScreen extends ConsumerWidget {
       header(),
       Expanded(
         child: RefreshIndicator(
-          onRefresh: ctl.load,
+          onRefresh: () async {
+            ref.invalidate(vendorFlagsProvider);
+            await ctl.load();
+          },
           child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
+            if (ref.watch(vendorFlagsProvider).value?.pending ?? false) ...[
+              MessageBanner(
+                kind: MsgKind.warning,
+                body: ref.ta('homePend'),
+                action: TextBtn(label: ref.ta('homePendGo'), onPressed: () => context.push('/setup-pending')),
+              ),
+              const SizedBox(height: Sp.s3),
+            ],
             if (h.problem != null) ...[MessageBanner(kind: MsgKind.error, body: ref.errText(h.problem!)), const SizedBox(height: Sp.s3)],
             status,
             if (banner != null) ...[const SizedBox(height: Sp.s3), banner],

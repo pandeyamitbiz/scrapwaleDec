@@ -124,6 +124,7 @@ class ApiVendorRepository implements VendorRepository {
 
   KycStatus _status(String s) => switch (s) {
         'Draft' => KycStatus.none,
+        'Incomplete' => KycStatus.incomplete,
         'Pending' => KycStatus.pending,
         'Rejected' => KycStatus.rejected,
         // Approved, or paused by the team: Home shows why a paused shop cannot go online.
@@ -132,9 +133,7 @@ class ApiVendorRepository implements VendorRepository {
 
   @override
   Future<void> submitKyc(ShopDraft d) async {
-    for (final e in d.docs.entries) {
-      await _api.upload(e.key, e.value);
-    }
+    // Sign-up carries no KYC files: they are sent later (sendKyc).
     _me = await _api.post('submit', {
       'shop': d.shop.trim(),
       'owner': d.owner.trim(),
@@ -147,6 +146,41 @@ class ApiVendorRepository implements VendorRepository {
       'upiId': d.upi.trim(),
       'categories': d.cats.toList(),
       'servicePincodes': d.servicePins.toList(),
+    });
+    await refreshMe();
+  }
+
+  @override
+  Future<VendorFlags> flags() async {
+    await refreshMe();
+    return _flags();
+  }
+
+  VendorFlags _flags() {
+    final f = _me['setupFee'] as Json? ?? const {};
+    return VendorFlags(
+      feeAmount: (f['amount'] as num?)?.toInt() ?? 0,
+      feePaid: f['paid'] as bool? ?? true,
+      kycComplete: _me['kycComplete'] as bool? ?? true,
+      skipped: _me['onboardingSkipped'] as bool? ?? false,
+      pending: _me['pending'] as bool? ?? false,
+    );
+  }
+
+  @override
+  Future<void> skipSetup() async => _api.post('onboarding/skip');
+
+  @override
+  Future<Uri?> feeCheckoutPage() async => Uri.parse((await _api.post('setup-fee/order'))['url'] as String);
+
+  @override
+  Future<void> sendKyc(ShopDraft d) async {
+    for (final e in d.docs.entries) {
+      await _api.upload(e.key, e.value);
+    }
+    _me = await _api.post('kyc', {
+      if (d.gst.trim().isNotEmpty) 'gstin': d.gst.trim().toUpperCase(),
+      if (d.upi.trim().isNotEmpty) 'upiId': d.upi.trim(),
     });
     await refreshMe();
   }
@@ -396,7 +430,8 @@ class ApiOrdersRepository implements OrdersRepository {
   }
 
   @override
-  Future<void> completePaid(String id, {LocationFix? fix}) async => _api.post('pickups/$id/paid', {if (fix != null) 'location': fix.toJson()});
+  Future<void> completePaid(String id, {required String pin, LocationFix? fix}) async =>
+      _api.post('orders/$id/complete', {'pin': pin, if (fix != null) 'location': fix.toJson()});
 
   @override
   Future<void> respondDispute(String id, String reply) async => _api.post('pickups/$id/dispute-reply', {'reply': reply});

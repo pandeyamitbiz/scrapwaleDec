@@ -11,6 +11,7 @@ import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
+import '../setup/setup_screens.dart';
 
 export 'map_screen.dart';
 
@@ -141,7 +142,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final catalog = ref.watch(catalogProvider);
     final server = catalog.server;
     final biz = d.needsBiz || (server && d.vendorType == 'Business');
-    final steps = server ? 4 : 3;
+    const steps = 3;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
       trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 1, 'm': steps}), style: context.tt.bodySmall)),
@@ -363,7 +364,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
     final s = d.serve;
     final catalog = ref.watch(catalogProvider);
     final server = catalog.server;
-    final steps = server ? 4 : 3;
+    const steps = 3;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
       trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 2, 'm': steps}), style: context.tt.bodySmall)),
@@ -388,7 +389,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             setState(() => _err = true);
             return;
           }
-          widget.editing ? context.pop() : context.push(server ? '/documents' : '/review');
+          widget.editing ? context.pop() : context.push('/review');
         },
       ),
     );
@@ -452,15 +453,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       showToast(context, ref.ta(errs.values.first));
       return;
     }
-    if (server && d.missingDocs.isNotEmpty) {
-      showToast(context, ref.ta('docMissing'));
-      return;
-    }
     setState(() => _loading = true);
     try {
       await ref.read(vendorRepoProvider).submitKyc(d);
       HapticFeedback.mediumImpact();
-      if (mounted) context.go('/pending');
+      // No KYC at sign-up: next is the setup fee, or the Pending screen where KYC can be sent.
+      final next = await nextAfterSignup(ref);
+      if (mounted) context.go(next);
     } catch (e) {
       if (mounted) showToast(context, ref.errText(e));
     } finally {
@@ -474,7 +473,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final c = context.c;
     final f = d.fixes;
     final server = ref.watch(catalogProvider).server;
-    final steps = server ? 4 : 3;
+    const steps = 3;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
       trailing: Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': steps, 'm': steps}), style: context.tt.bodySmall)),
@@ -489,15 +488,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           (ref.t('contact'), '+91 ${d.contact}'),
           (ref.t('addr'), server ? '${d.addr} ${d.pincode}' : d.addr),
           if (server) (ref.ta('pinsL'), d.servicePins.join(', ')),
-          if (server) (ref.ta('upiL'), d.upi),
+          if (server && d.upi.trim().isNotEmpty) (ref.ta('upiL'), d.upi),
         ], onEdit: () => context.push('/shop', extra: true), fix: f.contains('loc') || f.contains('shop')),
         if (d.needsBiz || (server && d.vendorType == 'Business')) _sec('bizSec', [(ref.t('biz'), d.biz), (ref.t('gst'), d.gst)], onEdit: () => context.push('/shop', extra: true), fix: f.contains('gst')),
         _sec('sCats', [
           (ref.t('serveL'), serveLabel(ref, d.serve)),
           (ref.t('sCats'), d.cats.map(ref.catName).join(', ')),
         ], onEdit: () => context.push('/categories', extra: true), fix: f.contains('cats')),
-        if (server)
-          _sec('sDocs', [(ref.ta('sDocs'), ref.ta('docN', {'n': d.requiredDocs.length - d.missingDocs.length}))], onEdit: () => context.push('/documents', extra: true)),
         const SizedBox(height: Sp.s4),
         MessageBanner(kind: MsgKind.info, body: ref.t('reviewTime')),
       ]),
@@ -509,14 +506,53 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 // ---------------------------------------------------------------- Documents (server sign-up)
 
 class DocumentsScreen extends ConsumerStatefulWidget {
-  const DocumentsScreen({super.key, this.editing = false});
+  const DocumentsScreen({super.key, this.editing = false, this.later = false});
   final bool editing;
+
+  /// KYC sent after sign-up (from the Pending screen or the profile): sends straight to the server.
+  final bool later;
   @override
   ConsumerState<DocumentsScreen> createState() => _DocumentsScreenState();
 }
 
 class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   bool _err = false;
+  bool _sending = false;
+  late final _upi = TextEditingController(text: ref.read(draftProvider).upi);
+  late final _gst = TextEditingController(text: ref.read(draftProvider).gst);
+
+  @override
+  void dispose() {
+    _upi.dispose();
+    _gst.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final d = ref.read(draftProvider).copyWith(upi: _upi.text.trim(), gst: _gst.text.trim().toUpperCase());
+    if (d.missingDocs.isNotEmpty) {
+      setState(() => _err = true);
+      return;
+    }
+    if (d.validateServer().containsKey('gst') || d.validateServer().containsKey('upi')) {
+      showToast(context, ref.ta(d.validateServer()['gst'] ?? d.validateServer()['upi']!));
+      return;
+    }
+    if (d.vendorType == 'Individual' && d.serve == Serve.household && d.upi.isEmpty) {
+      showToast(context, ref.ta('upiE'));
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      await ref.read(vendorRepoProvider).sendKyc(d);
+      HapticFeedback.mediumImpact();
+      if (mounted) context.go('/pending');
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
 
   Future<void> _pick(String kind) async {
     final path = await captureImage(context, ref);
@@ -530,8 +566,8 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     final c = context.c;
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.pop()),
-      trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 3, 'm': 4}), style: context.tt.bodySmall)),
-      progress: widget.editing ? null : 3 / 4,
+      trailing: null,
+      progress: null,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.ta('docT'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
@@ -547,17 +583,14 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
           ]),
         ],
         if (_err && d.missingDocs.isNotEmpty) FieldMsg(ref.ta('docMissing')),
+        const SizedBox(height: Sp.s6),
+        LabeledField(label: ref.ta('upiL'), controller: _upi, hint: 'name@bank', help: ref.ta('upiOpt')),
+        if (d.vendorType == 'Business' || d.serve != Serve.household) ...[
+          const SizedBox(height: Sp.s4),
+          LabeledField(label: ref.t('gst'), controller: _gst, hint: '22AAAAA0000A1Z5', help: ref.ta('gstOpt')),
+        ],
       ]),
-      footer: PrimaryButton(
-        label: ref.t(widget.editing ? 'cont' : 'next'),
-        onPressed: () {
-          if (d.missingDocs.isNotEmpty) {
-            setState(() => _err = true);
-            return;
-          }
-          widget.editing ? context.pop() : context.push('/review');
-        },
-      ),
+      footer: PrimaryButton(label: ref.ta('kycSend'), loading: _sending, onPressed: _send),
     );
   }
 }

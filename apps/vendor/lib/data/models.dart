@@ -1,6 +1,15 @@
 enum Serve { household, industry, both }
 
-enum KycStatus { none, pending, rejected, approved }
+/// `incomplete`: signed up, KYC not sent yet (the vendor can do it later).
+enum KycStatus { none, incomplete, pending, rejected, approved }
+
+/// What decides the Pending screen: the one-time setup fee and whether KYC is in. Server-driven.
+class VendorFlags {
+  const VendorFlags({this.feeAmount = 0, this.feePaid = true, this.kycComplete = true, this.skipped = false, this.pending = false});
+  final int feeAmount;
+  final bool feePaid, kycComplete, skipped, pending;
+  bool get feeDue => feeAmount > 0 && !feePaid;
+}
 
 /// Subscription state, derived server-side from vendor_subscriptions dates
 /// (trial / active / grace / expired). The app only displays it.
@@ -133,12 +142,14 @@ class ShopDraft {
     final household = serve == Serve.household;
     final business = !household || vendorType == 'Business';
     if (business && biz.trim().isEmpty) e['biz'] = 'bizE';
-    if (household && gst.isEmpty) e.remove('gst');
-    if (household && gst.isNotEmpty && !_gstRe.hasMatch(gst)) e['gst'] = 'gstE';
+    // GST is optional for everyone; when given it must be valid.
+    e.remove('gst');
+    if (gst.isNotEmpty && !_gstRe.hasMatch(gst)) e['gst'] = 'gstE';
     if (!hasLocation) e['loc'] = 'addrE';
     if (pincode.isEmpty) e['pin'] = 'pinE';
     if (servicePins.isEmpty) e['pins'] = 'pinsE';
-    if (!_upiRe.hasMatch(upi.trim())) e['upi'] = 'upiE';
+    // UPI is asked with KYC later, not at sign-up.
+    if (upi.trim().isNotEmpty && !_upiRe.hasMatch(upi.trim())) e['upi'] = 'upiE';
     return e;
   }
 
@@ -147,7 +158,7 @@ class ShopDraft {
         'selfie',
         'id_proof',
         'shop_photo',
-        if (serve != Serve.household || vendorType == 'Business') ...['pan', 'business_proof', if (serve != Serve.household) 'gst_cert'],
+        if (serve != Serve.household || vendorType == 'Business') ...['pan', 'business_proof'],
       ];
 
   List<String> get missingDocs => [

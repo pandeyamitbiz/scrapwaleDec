@@ -201,9 +201,11 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         case OtpResult.ok:
           HapticFeedback.lightImpact();
           final kyc = await ref.read(vendorRepoProvider).kycStatus();
+          final flags = kyc == KycStatus.incomplete ? await ref.read(vendorRepoProvider).flags() : const VendorFlags();
           if (!mounted) return;
           context.go(switch (kyc) {
             KycStatus.none => '/serve',
+            KycStatus.incomplete => flags.feeDue && !flags.skipped ? '/setup-fee' : '/setup-pending',
             KycStatus.pending => '/pending',
             KycStatus.rejected => '/rejected',
             KycStatus.approved => '/approved',

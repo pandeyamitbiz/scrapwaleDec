@@ -67,7 +67,7 @@ void main() {
     expect(s().pickup!.price, '₹1,216');
     expect(s().pickup!.weighed.map((l) => l.cat), ['copper', 'iron']);
 
-    expect(await ctl.pay(), isTrue);
+    expect(await ctl.pay("1234"), isTrue);
     expect(s().pickup!.status, PickupStatus.done);
     expect(s().shownTotal, 1216);
   });
@@ -84,7 +84,7 @@ void main() {
     expect(s().pickup!.status, PickupStatus.disputed);
     expect(s().pickup!.past, isFalse); // still an active order
     expect(s().pickup!.dispute!.reason, 'weight');
-    expect(await ctl.pay(), isFalse); // cannot pay while under review
+    expect(await ctl.pay("1234"), isFalse); // cannot pay while under review
     expect(s().pickup!.status, PickupStatus.disputed);
 
     expect(await ctl.reply('  I weighed it twice on my scale.  '), isTrue);
