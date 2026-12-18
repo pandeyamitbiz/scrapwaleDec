@@ -243,6 +243,15 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
               profiles,
               const SizedBox(height: Sp.s3),
               _Row(
+                icon: LucideIcons.keyRound,
+                title: ref.t('pinT'),
+                sub: ref.t(cs.pin == null ? 'pinNone' : 'pinN'),
+                trailing: Text(
+                  cs.pin ?? '',
+                  style: context.tt.titleMedium!.copyWith(letterSpacing: 3, fontWeight: FontWeight.w700),
+                ),
+              ),
+              _Row(
                 icon: LucideIcons.mapPin,
                 title: ref.t('acAddr'),
                 sub: ref.t('acAddrS', {'n': addrCount}),
