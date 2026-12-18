@@ -4,8 +4,12 @@ import { addEvent, matchOrder, respondOffer } from '../matching.js';
 import { nearOrder } from './proof.js';
 import { emitToCustomerOf } from '../notifications/emit.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
+import { requireFeeCleared } from './setupFee.js';
 
 const PHOTOS_NEEDED = 2;
+const PIN_TRIES = 5, PIN_LOCK_MIN = 15;
+const lockedError = (until: Date | string) =>
+  new HttpError(429, `Too many wrong PINs. Try again in ${Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60_000))} minutes.`, 'pin_locked');
 const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
 
 /** The caller's own assignment with its order, locked. Anyone else's id reads as not found. */
@@ -99,7 +103,7 @@ export function tripRoutes(app: FastifyInstance) {
   const answer = (accept: boolean) => async (req: FastifyRequest) => tx(async (db) => {
     await sweepSubscriptions(db);
     const { v, a, o } = await own(db, req, false); // respondOffer takes the locks
-    if (accept) requireCanReceive(v);
+    if (accept) { requireCanReceive(v); await requireFeeCleared(db, v); }
     if (a.status !== 'Offered' || (a.expires_at && new Date(a.expires_at) < new Date())) throw new HttpError(409, 'This offer is no longer open.', 'offer_closed');
     await respondOffer(db as any, a.id, accept, `vendor ${v.id}`);
     if (accept) await setStage(db, a.id, 'accepted');
@@ -194,15 +198,57 @@ export function tripRoutes(app: FastifyInstance) {
     await syncOrder(db, o.id);
   });
 
-  /** The vendor paid the customer directly (cash or UPI). Scrapwale takes no part in that money. */
-  step('paid', ['verifying'], async (db, req, { v, a, o }) => {
+  /**
+   * The vendor paid the customer directly (cash or UPI), and the customer gave them their 4-digit PIN. Scrapwale takes no part in that money.
+   * Served at pickups/:id/paid and orders/:id/complete (:id may be the pickup id or the order id). Wrong PINs are counted and locked.
+   */
+  const finish = async (req: FastifyRequest) => {
+    const out = await tx(async (db) => {
+      const idParam = String((req.params as any).id);
+      if (!/^\d+$/.test(idParam)) {
+        const v = await requireVendor(db, req);
+        const row = (await db.query(`select id from order_assignments where order_id = $1 and vendor_id = $2 and status = 'Accepted'`, [idParam, v.id])).rows[0];
+        if (!row) throw notFound();
+        (req.params as any).id = String(row.id);
+      }
+      const ctx = await own(db, req);
+      if (ctx.a.status !== 'Accepted') throw new HttpError(409, 'This pickup is no longer yours.', 'gone');
+      if (stageOf(ctx.a, ctx.o, ctx.t) !== 'verifying') throw new HttpError(409, 'This pickup has already moved on. Pull to refresh.', 'wrong_stage');
+      const pin = text(body(req).pin, 12);
+      if (!/^\d{4}$/.test(pin)) throw bad('Enter the 4-digit PIN from the customer.');
+      if (ctx.t.pin_locked_until && new Date(ctx.t.pin_locked_until) > new Date()) return { err: lockedError(ctx.t.pin_locked_until) };
+      const real = (await db.query('select pin from customers where id = $1', [ctx.o.customer_id])).rows[0]?.pin as string | undefined;
+      if (!real || pin !== real) {
+        const fails = (ctx.t.pin_fails ?? 0) + 1;
+        if (fails >= PIN_TRIES) {
+          await db.query(`update vendor_trips set pin_fails = 0, pin_locked_until = now() + interval '${PIN_LOCK_MIN} minutes' where assignment_id = $1`, [ctx.a.id]);
+          await addEvent(db, ctx.o.id, 'Wrong completion PIN entered too many times', `vendor ${ctx.v.id}`, `Locked for ${PIN_LOCK_MIN} minutes`);
+          return { err: lockedError(new Date(Date.now() + PIN_LOCK_MIN * 60_000)) };
+        }
+        await db.query('update vendor_trips set pin_fails = $2 where assignment_id = $1', [ctx.a.id, fails]);
+        return { err: new HttpError(422, `That PIN is not right. Ask the customer again. ${PIN_TRIES - fails} ${PIN_TRIES - fails === 1 ? 'try' : 'tries'} left.`, 'wrong_pin') };
+      }
+      await completeStep(db, req, ctx);
+      await db.query('update vendor_trips set pin_fails = 0, pin_locked_until = null where assignment_id = $1', [ctx.a.id]);
+      const o = (await db.query('select * from orders where id = $1', [ctx.o.id])).rows[0];
+      const a = (await db.query('select * from order_assignments where id = $1', [ctx.a.id])).rows[0];
+      const t = (await db.query('select * from vendor_trips where assignment_id = $1', [ctx.a.id])).rows[0];
+      return { ok: await view(db, a, o, t) };
+    });
+    // Thrown after the commit, so the wrong-PIN count is kept.
+    if ('err' in out) throw out.err;
+    return out.ok;
+  };
+  app.post('/v1/vendor/pickups/:id/paid', finish);
+  app.post('/v1/vendor/orders/:id/complete', finish);
+  const completeStep = async (db: Db, req: FastifyRequest, { v, a, o }: { v: any; a: any; o: any }) => {
     const fix = await nearOrder(db, body(req).location, o);
     await setStage(db, a.id, 'done');
     await db.query('update vendor_trips set paid_lat=$2, paid_lng=$3, paid_acc_m=$4, paid_at=$5, paid_dist_m=$6 where assignment_id=$1', [a.id, fix.lat, fix.lng, fix.accuracyM, fix.at, fix.distanceM]);
     await db.query('update vendors set completed = completed + 1 where id = $1', [v.id]);
     await addEvent(db, o.id, `${v.shop} paid the customer`, `vendor ${v.id}`, fix.distanceM === null ? undefined : `${fix.distanceM} m from the address`);
     await syncOrder(db, o.id);
-  });
+  };
 
   step('dispute-reply', ['disputed'], async (db, req, { v, a, o }) => {
     const reply = text(body(req).reply, 600);

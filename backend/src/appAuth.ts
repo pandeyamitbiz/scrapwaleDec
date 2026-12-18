@@ -51,12 +51,23 @@ export function requireApp(app?: AppName) {
   };
 }
 
+/** A mobile number is either a customer or a vendor, never both. */
+export async function assertRoleFree(db: Db, app: AppName, phone: string) {
+  const other = app === 'vendor' ? 'customers' : 'vendors';
+  const hit = (await db.query(`select 1 from ${other} where right(regexp_replace(phone, '\\D', '', 'g'), 10) = $1 limit 1`, [phone.slice(-10)])).rowCount;
+  if (hit) {
+    throw new HttpError(409, app === 'vendor' ? 'This number is already registered as a customer. Use a different number for the vendor app.'
+      : 'This number is already registered as a vendor. Use a different number for the customer app.', 'number_in_use');
+  }
+}
+
 async function requestCode(req: FastifyRequest) {
   const b = (req.body ?? {}) as Record<string, unknown>;
   const phone = waPhone(str(b.phone, 20)), app = appName(b.app);
   const lang: Lang = b.language === 'hi' ? 'hi' : 'en';
   const device = str(b.deviceId, 64) || null;
   if (b.consent !== true) throw new HttpError(400, 'Please accept the terms and WhatsApp messages to continue.', 'consent_required');
+  await assertRoleFree(pool, app, phone);
 
   const { reviewPhone, reviewOtp, devFixedOtp, dailyCap } = config.appAuth;
   const review = !!reviewPhone && !!reviewOtp && phone.slice(-10) === reviewPhone.slice(-10);
@@ -151,6 +162,7 @@ async function verifyCode(req: FastifyRequest) {
        on conflict (phone) do update set language = excluded.language, whatsapp_consent_at = now(), consent_version = excluded.consent_version, consent_source = excluded.consent_source
        returning id, status, language`, [newId('U'), phone, c.language, CONSENT_VERSION, source])).rows[0];
     if (u.status !== 'Active') throw new HttpError(403, 'This account is blocked. Please contact support.', 'blocked');
+    await assertRoleFree(db, app, phone);
     // Unticked means "not asked again", never "withdraw": that is done from Account settings.
     if (c.marketing) await db.query('update users set marketing_consent_at = now(), marketing_version = $2, marketing_source = $3 where id = $1', [u.id, CONSENT_VERSION, source]);
     await db.query('delete from whatsapp_optouts where phone = $1', [phone]);

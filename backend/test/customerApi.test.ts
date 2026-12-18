@@ -178,7 +178,10 @@ describe('orders', () => {
     const mid = (await get(`orders/${o.id}`)).json();
     expect(mid).toMatchObject({ status: 'verifying', canCancel: false });
     expect(mid.lines.map((l: any) => l.actualKg)).toEqual([4.5, 3]);
-    await vpost(`pickups/${offer.id}/paid`, VP, loc);
+    const pin = (await get('me')).json().pin;
+    expect(pin).toMatch(/^\d{4}$/);
+    expect((await vpost(`pickups/${offer.id}/paid`, VP, loc)).statusCode).toBe(400); // no PIN, no completion
+    await vpost(`pickups/${offer.id}/paid`, VP, { ...loc, pin });
     const done = (await get(`orders/${o.id}`)).json();
     expect(done).toMatchObject({ status: 'completed', totalPaise: 7500 });
     expect((await post(`orders/${o.id}/rate`, { stars: 6 })).statusCode).toBe(400);

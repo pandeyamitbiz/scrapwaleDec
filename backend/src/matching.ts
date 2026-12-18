@@ -40,8 +40,9 @@ export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], 
        from vendors v
       where ($1::text is null and v.city = $6 or exists (select 1 from vendor_service_pincodes sp where sp.vendor_id = v.id and sp.pincode = $1))
         and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2) and $3 = any(v.segments)
-        and ($4 = false or v.online) and not (v.id = any($5))`,
-    [outside ? null : o.pincode, CAN_RECEIVE, o.segment, opts.onlineOnly, opts.excludeVendors ?? [], o.city]);
+        and ($4 = false or v.online) and not (v.id = any($5))
+        and (not $7::boolean or v.setup_fee_paid_at is not null or v.setup_fee_waived_at is not null)`,
+    [outside ? null : o.pincode, CAN_RECEIVE, o.segment, opts.onlineOnly, opts.excludeVendors ?? [], o.city, (await setting(db, 'vendor_setup_fee', 0)) > 0]);
   return rows.map((v): Candidate => ({
     vendorId: v.id, shop: v.shop, online: v.online, km: Math.round(km(v, o) * 100) / 100,
     covers: wantIdx.filter((i) => { const it = items.find((x) => x.idx === i); return it?.category_id && v.cats.includes(it.category_id); }),

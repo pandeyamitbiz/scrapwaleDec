@@ -3,7 +3,8 @@ export type OrderStatus =
   | 'Verifying' | 'Completed' | 'Cancelled' | 'NoVendorFound' | 'Disputed';
 
 export type Segment = 'Household' | 'Industry';
-export type KycStatus = 'Pending' | 'Approved' | 'Rejected';
+/** Incomplete = signed up without sending KYC yet. */
+export type KycStatus = 'Incomplete' | 'Pending' | 'Approved' | 'Rejected';
 export type SubState = 'Trial' | 'Active' | 'Grace' | 'Expired' | 'Free';
 
 export interface OrderEvent { id: number; type: string; actor: string; at: string; note?: string }
@@ -64,12 +65,19 @@ export interface Vendor {
   planEnds?: string; rating: number; completed: number; cancelRate: number;
   categories: string[]; segments: Segment[]; servicePincodes: string[]; joinedAt: string;
   /** Hub (shop) location */ lat: number; lng: number;
+  /** One-time setup fee. `amount` is the current fee in rupees; paid is also true when an admin waived it (or the vendor joined before the fee). */
+  setupFee: { amount: number; paid: boolean; paidAt?: string; waived: boolean };
+  kycComplete: boolean; onboardingSkipped: boolean;
+  /** True while the vendor gets no new orders: setup fee unpaid, or KYC not sent. */
+  pending: boolean;
 }
 /** When the oldest KYC file was uploaded. For a Pending vendor this is how long they have been waiting. */
 export const waitingSince = (v: Vendor) => v.kycDocs.map((d) => d.uploadedAt).sort()[0] ?? v.joinedAt;
 export interface Customer {
   id: string; name: string; phone: string; segment: Segment; city: string;
   orders: number; kyc: KycStatus | 'NA'; joinedAt: string; status: 'Active' | 'Suspended';
+  /** Fixed 4-digit PIN the customer gives the vendor to complete an order. */
+  pin: string;
 }
 export interface Subtype { id: string; name: string; active?: boolean; unit?: string }
 /** Units an item can be priced and counted in. */

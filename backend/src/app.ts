@@ -29,10 +29,11 @@ export async function buildApp() {
   // The app routes (/v1/auth, /v1/vendor) use Bearer tokens, not cookies, so they are exempt.
   // A browser form on another site cannot set this header, and CORS only lets our admin origin send it.
   app.addHook('preHandler', async (req) => {
-    if (req.method === 'POST' && !['/v1/public/', '/v1/auth/', '/v1/vendor/', '/v1/customer/', '/v1/pay/'].some((p) => req.url.startsWith(p)) && req.routeOptions.url !== WEBHOOK_PATH && req.routeOptions.url !== RAZORPAY_WEBHOOK_PATH && req.headers['x-requested-with'] !== 'scrapwale-admin') throw new HttpError(403, 'Request not allowed.', 'csrf');
+    if (req.method === 'POST' && !['/v1/public/', '/v1/auth/', '/v1/vendor/', '/v1/customer/', '/v1/pay/', '/v1/fee-pay/'].some((p) => req.url.startsWith(p)) && req.routeOptions.url !== WEBHOOK_PATH && req.routeOptions.url !== RAZORPAY_WEBHOOK_PATH && req.headers['x-requested-with'] !== 'scrapwale-admin') throw new HttpError(403, 'Request not allowed.', 'csrf');
   });
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ code: err.code, message: err.message });
+    if (err?.code === '23505' && /already registered as a (vendor|customer)/.test(err.message)) return reply.status(409).send({ code: 'number_in_use', message: `${err.message}.` });
     if (err?.code === '23505') return reply.status(409).send({ code: 'duplicate', message: 'That already exists.' });
     if (err?.code === '23503') return reply.status(409).send({ code: 'in_use', message: 'This is still used by other records, so it cannot be changed this way.' });
     if (err?.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ code: 'bad_request', message: 'Bad request.' });

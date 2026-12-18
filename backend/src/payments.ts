@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from './db.js';
+import { confirmSetupFee } from './vendor/setupFee.js';
 import { activeKeys, addMonths, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, validWebhook, webhookSecretFor, type Mode } from './razorpay.js';
 
 export const RAZORPAY_WEBHOOK_PATH = '/v1/webhooks/razorpay';
@@ -94,6 +95,43 @@ b.onclick = open; open();
 </script>`);
   });
 
+  // The one-time vendor setup fee uses the same Razorpay page, opened from the Vendor app.
+  app.get('/v1/fee-pay/:token', { logLevel: 'warn' }, async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const o = (await pool.query(
+      `select f.*, v.phone, v.owner from setup_fee_orders f join vendors v on v.id = f.vendor_id where f.token = $1 and f.created_at > now() - interval '1 hour'`, [token])).rows[0];
+    reply.type('text/html').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');
+    const keys = o && o.mode === razorpayMode() ? keysFor(o.mode) : null;
+    if (!o || !keys) return page('<h2>This link has expired</h2><p>Go back to the Scrapwale Vendor app and tap Pay again.</p>');
+    if (o.status === 'Paid') return page('<h2>Payment received</h2><p>You can go back to the app.</p>');
+    const options = { key: keys.keyId, order_id: o.id, name: 'Scrapwale', description: 'One-time setup fee', prefill: { name: o.owner, contact: o.phone } };
+    return page(`<h2>${o.mode === 'test' ? 'TEST MODE, no money moves' : 'Scrapwale setup fee'}</h2><p id="m">Opening secure payment…</p><button id="b">Pay now</button>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+const o = ${js(options)}, m = document.getElementById('m'), b = document.getElementById('b');
+o.handler = async (r) => {
+  b.hidden = true; m.textContent = 'Confirming your payment…';
+  try {
+    const res = await fetch(location.pathname + '/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(r) });
+    if (!res.ok) throw new Error();
+    m.textContent = 'Payment received. Go back to the Scrapwale app.';
+  } catch { m.textContent = 'We could not confirm it yet. If money left your account, the app updates on its own shortly.'; }
+};
+const open = () => { m.textContent = 'Complete the payment to continue.'; new Razorpay(o).open(); };
+b.onclick = open; open();
+</script>`);
+  });
+  app.post('/v1/fee-pay/:token/verify', { logLevel: 'warn' }, async (req) => {
+    const { token } = req.params as { token: string };
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const order = (await pool.query('select * from setup_fee_orders where token = $1', [token])).rows[0];
+    if (!order) throw new HttpError(404, 'Payment not found.', 'not_found');
+    const paymentId = String(b.razorpay_payment_id ?? '');
+    if (!validPayment(order.id, paymentId, b.razorpay_signature, keysFor(order.mode)?.keySecret ?? '')) throw bad('The payment could not be verified.');
+    await confirmSetupFee(order, paymentId);
+    return { ok: true };
+  });
+
   app.post('/v1/pay/:token/verify', { logLevel: 'warn' }, async (req) => {
     const { token } = req.params as { token: string };
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -119,6 +157,8 @@ b.onclick = open; open();
       const p = event?.payload?.payment?.entity;
       if (!['payment.captured', 'order.paid'].includes(event?.event) || !p?.order_id) return { ok: true };
       const order = (await pool.query('select * from gateway_orders where id = $1', [p.order_id])).rows[0];
+      const fee = order ? null : (await pool.query('select * from setup_fee_orders where id = $1', [p.order_id])).rows[0];
+      if (fee && fee.status !== 'Paid' && fee.mode === mode && mode === razorpayMode()) await confirmSetupFee(fee, p.id);
       // Unknown or already handled orders are acknowledged so Razorpay stops resending them.
       if (order && order.status !== 'Paid' && order.mode === mode && mode === razorpayMode()) await confirm(order, p.id);
       return { ok: true };
