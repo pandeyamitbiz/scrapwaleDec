@@ -47,6 +47,7 @@ textarea.input { height: auto; padding: 8px 10px; min-height: 70px; resize: vert
 .input:disabled { background: var(--color-disabled-bg); color: var(--color-disabled-text); }
 .hint { color: var(--color-text-muted); font-size: var(--text-caption); } .err { color: var(--color-danger-text); font-size: var(--text-small); }
 .banner { padding: 8px 12px; border-radius: var(--radius-crm); font-size: var(--text-small); }
+.banner.warn { background: var(--color-warning-subtle); }
 .banner.err { background: var(--color-danger-subtle); } .banner.ok { background: var(--color-success-subtle); color: var(--color-success); } .banner.info { background: var(--color-info-subtle); color: var(--color-info); }
 
 /* table */

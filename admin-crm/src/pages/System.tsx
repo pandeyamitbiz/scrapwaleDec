@@ -63,6 +63,44 @@ const FIELDS: { key: string; label: string; hint: string; group: string }[] = [
 ];
 
 /** Google Maps key: typed once, stored encrypted on the server, only the last 4 characters are shown afterwards. */
+/** The one-time fee a new vendor pays after sign-up. Saved on its own (not with Save settings) and audited. 0 means no fee. */
+function SetupFeeCard() {
+  const qc = useQueryClient();
+  const { data, error } = useQuery({ queryKey: ['setup-fee'], queryFn: () => repo.settings.getSetupFee() });
+  const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { if (data) setV(String(data.amount)); }, [data]);
+  if (error) return <ErrorBox error={error} />;
+  const amount = Number(v);
+  const valid = /^\d{1,6}$/.test(v.trim()) && amount <= 100000;
+  const save = async (n: number) => {
+    setBusy(true); setMsg(null);
+    try {
+      await repo.settings.setSetupFee(n);
+      setMsg({ ok: true, text: n === 0 ? 'Saved. New vendors are not charged.' : `Saved. New vendors pay ₹${n} once.` });
+      await qc.invalidateQueries({ queryKey: ['setup-fee'] });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack">
+      <h2>Vendor setup fee (one time)</h2>
+      <div className="row" style={{ gap: 8 }}>
+        <span>Now:</span>
+        {data ? <Badge tone={data.amount > 0 ? 'info' : 'mute'}>{data.amount > 0 ? `₹${data.amount}` : 'No fee'}</Badge> : <span className="muted">Loading</span>}
+      </div>
+      <div className="field"><label htmlFor="setupFee">Amount in rupees</label>
+        <input id="setupFee" className="input" inputMode="numeric" value={v} onChange={(e) => setV(e.target.value)} />
+        <span className="hint">Paid once by each new vendor after sign-up, through Razorpay. Set 0 to skip charging. Vendors who joined earlier are never charged. Vendors who have not paid stay Pending and get no new orders.</span></div>
+      {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn primary" disabled={busy || !valid || (data && amount === data.amount)} onClick={() => save(amount)}>Save fee</button>
+        <button className="btn" disabled={busy || data?.amount === 0} onClick={() => { setV('0'); save(0); }}>Set to 0 (no fee)</button>
+      </div>
+    </div>
+  );
+}
+
 function MapsKeyCard() {
   const qc = useQueryClient();
   const { data, error } = useQuery({ queryKey: ['secrets'], queryFn: () => repo.secrets.status() });
@@ -203,7 +241,8 @@ export function SettingsPage() {
     <>
       <PageHead title="Settings" sub="Changes apply to new orders and new vendor plans. Each save is audited."
         actions={<button className="btn primary" onClick={async () => {
-          try { await repo.settings.save(s); setMsg({ ok: true, text: 'Saved.' }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+          // The setup fee has its own card, so a stale copy here must never overwrite it.
+          try { const { vendor_setup_fee: _fee, ...rest } = s; await repo.settings.save(rest); setMsg({ ok: true, text: 'Saved.' }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
         }}>Save settings</button>} />
       {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status" style={{ marginBottom: 12 }}>{msg.text}</div>}
       <div className="grid g2">
@@ -219,6 +258,7 @@ export function SettingsPage() {
             ))}
           </div>
         ))}
+        <SetupFeeCard />
         <RazorpayCard />
         <MapsKeyCard />
         <PushCard />

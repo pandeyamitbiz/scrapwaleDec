@@ -54,6 +54,8 @@ export interface Repo {
     /** The pincodes this vendor serves. Matching offers a vendor only orders from these. */
     setServicePincodes(id: string, pincodes: string[]): Promise<void>;
     setCategories(id: string, categoryNames: string[]): Promise<void>;
+    /** Marks the one-time setup fee as handled by hand (paid offline, or forgiven). Audited. */
+    waiveSetupFee(id: string): Promise<void>;
     /** The vendor's own price list next to our pay-out price. */
     priceList(id: string): Promise<VendorPriceRow[]>;
     /** Ask for a short-lived link to one KYC file. Every call is written to the audit log. */
@@ -66,7 +68,11 @@ export interface Repo {
     /** keep = dismiss a report; hide-comment = stars stay, words hidden; remove = stars and words out; restore = back to visible. */
     moderate(id: string, action: 'keep' | 'hide-comment' | 'remove' | 'restore', note: string): Promise<void>;
   };
-  customers: { list(p: ListParams): Promise<Page<Customer>> };
+  customers: {
+    list(p: ListParams): Promise<Page<Customer>>;
+    /** Gives the customer a new random 4-digit order PIN (shared by both profiles of one number). The old PIN stops working at once. */
+    resetPin(customerId: string): Promise<{ pin: string }>;
+  };
   catalog: {
     categories(): Promise<Category[]>;
     prices(): Promise<PriceMatrix>;
@@ -151,7 +157,11 @@ export interface Repo {
     exportCsv(p: Pick<ListParams, 'q' | 'filters'>): Promise<{ fileName: string; csv: string; rows: number }>;
   };
   health(): Promise<Health>;
-  settings: { get(): Promise<Settings>; save(s: Settings): Promise<void> };
+  settings: {
+    get(): Promise<Settings>; save(s: Settings): Promise<void>;
+    /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
+    getSetupFee(): Promise<{ amount: number }>; setSetupFee(amount: number): Promise<{ amount: number }>;
+  };
   /** Third-party keys. The value is sent once and never comes back; status only says whether a key is set. */
   secrets: { status(): Promise<Record<string, { set: boolean; hint?: string; updatedAt?: string; by?: string }>>; set(name: string, value: string): Promise<void> };
   prices: {
