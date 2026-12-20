@@ -21,11 +21,12 @@ export function registerPublic(app: FastifyInstance) {
     const pin = String((req.params as any).pin ?? '').trim();
     if (!/^[1-9][0-9]{5}$/.test(pin)) throw new HttpError(400, 'A pincode has 6 digits.', 'bad_pincode');
     const row = (await pool.query(
-      `select p.pincode, p.area, p.city, p.active as p_active, z.active as z_active,
+      `select p.pincode, p.area, p.city, c.active as c_active,
          exists (select 1 from vendors v join vendor_service_pincodes sp on sp.vendor_id = v.id
                  where sp.pincode = p.pincode and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2)) as has_vendor
-       from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1`, [pin, CAN_RECEIVE])).rows[0];
-    if (!row || !row.p_active || !row.z_active) return { pincode: pin, status: 'not_served' };
+       from pincodes p join cities c on c.name = p.city where p.pincode = $1`, [pin, CAN_RECEIVE])).rows[0];
+    // Any pincode in an active city is accepted. With no vendor yet it shows as coming soon and orders go to an admin.
+    if (!row || !row.c_active) return { pincode: pin, status: 'not_served' };
     return { pincode: pin, area: row.area, city: row.city, status: row.has_vendor ? 'served' : 'coming_soon' };
   });
 
