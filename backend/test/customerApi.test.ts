@@ -93,6 +93,26 @@ describe('orders', () => {
     expect(o.lines.map((l: any) => [l.subtypeId, l.ratePaise])).toEqual([['iron', 1000], ['news', 1000]]);
     expect((await pool.query(`select status from order_assignments where order_id = $1`, [o.id])).rows[0].status).toBe('Offered');
   });
+  it('accepts a pincode in an active city with no vendor and sends the order to an admin', async () => {
+    const addr = await household(); // no vendors exist
+    const o = (await place(addr)).json();
+    expect(o.adminReview).toBe(true);
+    expect((await pool.query('select needs_admin from orders where id = $1', [o.id])).rows[0].needs_admin).toBe(true);
+  });
+  it('still accepts the address when the zone is switched off, but the order waits for an admin', async () => {
+    await pool.query(`update zones set active = false where id = (select zone_id from pincodes where pincode = '110085')`);
+    await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
+    const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085' });
+    expect(a.statusCode).toBe(200);
+    const o = (await place(a.json().id)).json();
+    expect(o.adminReview).toBe(true);
+    expect((await pool.query('select needs_admin from orders where id = $1', [o.id])).rows[0].needs_admin).toBe(true);
+  });
+  it('rejects an address in a city that is switched off', async () => {
+    await pool.query(`update cities set active = false where name = (select city from pincodes where pincode = '110085')`);
+    await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
+    expect((await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085' })).statusCode).toBe(422);
+  });
   it('gives the same order back when the app retries a request', async () => {
     const addr = await household();
     const a = (await place(addr, { requestId: 'r1' })).json(), b = (await place(addr, { requestId: 'r1' })).json();

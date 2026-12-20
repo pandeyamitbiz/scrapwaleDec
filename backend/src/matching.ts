@@ -91,7 +91,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
   const pin = o.pincode ? (await db.query('select p.active as pa, z.active as za from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1', [o.pincode])).rows[0] : undefined;
   if (!pin || !pin.pa || !pin.za) {
     await db.query(`update orders set status = 'NoVendorFound', handled_by = 'Admin', needs_admin = true where id = $1`, [orderId]);
-    await addEvent(db, orderId, 'Pincode not served. Waiting for an admin', actor);
+    await addEvent(db, orderId, 'Pincode has no active zone. Waiting for an admin to assign a vendor', actor);
     await emitToCustomerOf(db, orderId, 'order.no_vendor', 'none');
     return { offered: 0, unassigned: pending };
   }
