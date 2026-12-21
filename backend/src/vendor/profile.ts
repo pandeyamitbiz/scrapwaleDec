@@ -167,7 +167,10 @@ export function profileRoutes(app: FastifyInstance) {
     const [cats, subs, pins, plans] = await Promise.all([
       pool.query('select id, name from categories where active order by sort'),
       pool.query('select id, category_id, name from subtypes where active order by sort'),
-      pool.query('select p.pincode, p.area, p.city from pincodes p join zones z on z.id = p.zone_id where p.active and z.active order by p.pincode'),
+      // District and state come from the India Post library when the city is linked to it, so the app can group pincodes.
+      pool.query(`select p.pincode, p.area, p.city, d.name as district, s.name as state from pincodes p join zones z on z.id = p.zone_id
+                    left join cities c on c.name = p.city left join geo_districts d on d.id = c.district_id left join geo_states s on s.id = d.state_id
+                   where p.active and z.active order by p.city, p.pincode`),
       pool.query(`select id, name, period, price_paise from fee_plans where active and kind = 'Subscription' order by price_paise`),
     ]);
     return {

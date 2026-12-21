@@ -8,6 +8,7 @@
     "start": "tsx src/server.ts",
     "migrate": "tsx src/migrate.ts",
     "seed": "tsx src/seed.ts",
+    "geo:load": "tsx src/geo/cli.ts",
     "bootstrap": "tsx src/bootstrap.ts",
     "phones:check": "tsx src/phoneConflicts.ts",
     "typecheck": "tsc --noEmit",

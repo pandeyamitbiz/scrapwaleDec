@@ -116,7 +116,8 @@ export const system: Record<string, Handler> = {
     const v = String(value ?? '').trim();
     if (name === 'fcm_service_account') {
       if (v) { try { parseServiceAccount(v); } catch (e) { throw bad((e as Error).message); } }
-    } else need(v === '' || /^[A-Za-z0-9_\-]{20,128}$/.test(v), 'That does not look like a Google API key. Paste only the key.');
+    } else if (name === 'data_gov_in_key') need(v === '' || /^[A-Za-z0-9]{20,128}$/.test(v), 'That does not look like a data.gov.in API key. Paste only the key.');
+    else need(v === '' || /^[A-Za-z0-9_\-]{20,128}$/.test(v), 'That does not look like a Google API key. Paste only the key.');
     await setSecret(ctx.db, name as SecretName, v || null, ctx.actor);
     await audit(ctx.db, ctx.actor, v ? 'Secret set' : 'Secret removed', name);
   }),

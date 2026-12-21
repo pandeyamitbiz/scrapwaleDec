@@ -103,7 +103,26 @@ export const UNITS: { code: string; label: string; short: string }[] = [
 ];
 export const unitShort = (u?: string) => UNITS.find((x) => x.code === (u ?? 'kg'))?.short ?? 'kg';
 export interface Category { id: string; name: string; subtypes: Subtype[]; active?: boolean }
-export interface City { id: string; name: string; active: boolean }
+/** A city is a district. When linked to the pincode library, `districtId` names it and its pincodes come from India Post. */
+export interface City { id: string; name: string; active: boolean; districtId?: string | null; district?: string | null; state?: string | null; pincodes?: number }
+/** Pincode library (India Post). */
+export interface GeoLoadReport {
+  districtId: string; name: string; state: string; source: 'snapshot' | 'datagov'; pincodes: number; offices: number; inferred: number;
+  noCentre: string[]; leftToChild: string[]; notFound: string[]; added: number; removed: number;
+}
+export interface GeoDistrict {
+  id: string; name: string; state: string; regions: string; pincodes: number; offices: number; inferred: number; carvedFrom: string[];
+  source: string | null; loadedAt: string | null; loadedBy: string | null; city: { id: string; name: string; active: boolean } | null;
+}
+export interface GeoPincode {
+  id: string; pincode: string; area: string; district: string; districtId: string; state: string; region: string; division: string;
+  lat: number | null; lng: number | null; offices: number; delivery: boolean; origin: 'indiapost' | 'inferred'; note: string;
+  city: string | null; zoneId: string | null; zoneName: string | null;
+}
+export interface GeoLookup {
+  pincode: string; area: string; district: string; districtId: string; state: string; region: string | null; lat: number | null; lng: number | null;
+  origin: string; offices: number; city: string | null; cityActive: boolean | null;
+}
 /** A price group inside a city. Every pincode belongs to exactly one zone; prices are set per zone. */
 export interface Zone { id: string; city: string; name: string; active: boolean; pincodeCount?: number }
 /** The unit of service area: a 6-digit Indian pincode with a centre point (used for distance). */

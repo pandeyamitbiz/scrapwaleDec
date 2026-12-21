@@ -9,11 +9,14 @@ import { loadFcm } from './notifications/fcm.js';
 import { alertCrmNoVendor } from './notifications/adminStream.js';
 import { cleanup, sendQueued } from './notifications/sender.js';
 import { releaseScheduled } from './customer/index.js';
+import { seedGeoIfEmpty } from './handlers/geo.js';
 
 // In production migrations run as the owner role via deploy/server/30-migrate.sh; the API role cannot change the schema.
 if (!process.env.SKIP_MIGRATE) await migrate();
 await loadRazorpay(pool);
 await loadFcm(pool);
+// First start with the pincode library: load the NCR districts once (reference data only; nothing else changes).
+seedGeoIfEmpty().then((r) => r && console.log('pincode library loaded', r)).catch((e) => console.error('pincode library', e));
 const app = await buildApp();
 // Offer timeouts. One process runs this; with several API instances move it to the worker.
 setInterval(() => { alertAdminNoVendor().catch((e) => console.error('alertAdminNoVendor', e)); }, 15000).unref();

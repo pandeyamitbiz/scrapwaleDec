@@ -215,8 +215,11 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             const SizedBox(height: Sp.s4),
             Text(ref.ta('pinL'), style: context.tt.labelMedium),
             const SizedBox(height: Sp.s2),
+            for (final g in pinGroups(catalog.pincodes).entries) ...[
+              if (pinGroups(catalog.pincodes).length > 1)
+                Padding(padding: const EdgeInsets.only(top: Sp.s2, bottom: Sp.s1), child: Text(g.key, style: context.tt.labelSmall)),
             Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
-              for (final p in catalog.pincodes)
+              for (final p in g.value)
                 ChoiceChipX(
                   label: '${p.pincode} ${p.area}',
                   selected: d.pincode == p.pincode,
@@ -224,12 +227,16 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                   onTap: () => ref.read(draftProvider.notifier).update((s) => s.copyWith(pincode: p.pincode, servicePins: {...s.servicePins, p.pincode})),
                 ),
             ]),
+            ],
             if (_e['pin'] != null) FieldMsg(ref.ta(_e['pin']!)),
             const SizedBox(height: Sp.s4),
             Text(ref.ta('pinsL'), style: context.tt.labelMedium),
             const SizedBox(height: Sp.s2),
+            for (final g in pinGroups(catalog.pincodes).entries) ...[
+              if (pinGroups(catalog.pincodes).length > 1)
+                Padding(padding: const EdgeInsets.only(top: Sp.s2, bottom: Sp.s1), child: Text(g.key, style: context.tt.labelSmall)),
             Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
-              for (final p in catalog.pincodes)
+              for (final p in g.value)
                 ChoiceChipX(
                   label: '${p.pincode} ${p.area}',
                   selected: d.servicePins.contains(p.pincode),
@@ -240,6 +247,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                   }),
                 ),
             ]),
+            ],
             if (_e['pins'] != null) FieldMsg(ref.ta(_e['pins']!)),
             const SizedBox(height: Sp.s4),
             LabeledField(label: ref.ta('upiL'), controller: _upi, hint: 'name@bank', help: ref.ta('upiH'), error: _err('upi')),

@@ -32,7 +32,7 @@ async function shape(r: any) {
     locality: part(comps, 'sublocality_level_1', 'sublocality', 'neighborhood', 'sublocality_level_2'),
     city: part(comps, 'locality', 'administrative_area_level_2'),
     state: part(comps, 'administrative_area_level_1'),
-    served: !!place, servedArea: place?.known ? place.area : null,
+    served: !!place, servedArea: place && place.source !== 'guess' ? place.area : null, servedCity: place?.city ?? null, district: place?.district ?? null,
   };
 }
 
