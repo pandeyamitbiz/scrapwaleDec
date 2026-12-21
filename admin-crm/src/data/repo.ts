@@ -185,6 +185,8 @@ export interface Repo {
     zones(city: string, p: ListParams): Promise<Page<ZoneRateRow>>;
     zone(zoneId: string, segment: Segment): Promise<ZoneRates>;
     item(zoneId: string, subtypeId: string, p: ListParams): Promise<Page<ItemVendorRate>>;
+    /** Every vendor serving the zone (who buys this segment) with their price for each item, to compare side by side. Capped at 40 vendors, best-rated first. */
+    compare(zoneId: string, segment: Segment): Promise<ZoneCompare>;
   };
   /** Orders waiting for a vendor to be picked by hand. Feeds the header bell; the live stream (/v1/admin/stream) says when to ask again. */
   alerts: { list(): Promise<{ count: number; items: { orderId: string; area: string; pincode: string; city: string; status: string; slot: string; at: string }[] }> };
@@ -211,6 +213,8 @@ export interface BulkPreview { count: number; zones: number; sample: { zone: str
 export interface CityRateRow { id: string; name: string; vendors: number; withRates: number }
 export interface ZoneRateRow { id: string; name: string; city: string; vendors: number; withRates: number }
 export interface ZoneRates { zone: { id: string; city: string; name: string }; ours: Record<string, number>; rates: Record<string, ZoneQuote> }
+export interface CompareVendor { id: string; shop: string; owner: string; kyc: string; sub: string; rating: number; items: number }
+export interface ZoneCompare { zone: { id: string; city: string; name: string }; ours: Record<string, number>; vendors: CompareVendor[]; total: number; rates: Record<string, Record<string, number>> }
 export interface ItemVendorRate { id: string; shop: string; owner: string; phone: string; kyc: string; sub: string; paise: number; updatedAt: string }
 export type RazorpaySource = 'crm' | 'env' | null;
 export interface RazorpayModeStatus { keyIdHint?: string; keyIdSource: RazorpaySource; secretSet: boolean; secretSource: RazorpaySource; webhookSet: boolean; webhookSource: RazorpaySource; ready: boolean }

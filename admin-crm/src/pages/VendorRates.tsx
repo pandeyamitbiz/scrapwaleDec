@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { unitShort } from '../data/types';
+import type { ZoneCompare } from '../data/repo';
 import { rupees, when } from '../format';
 import { Badge, ErrorBox, KycBadge, Modal, PageHead, Skeleton, SubBadge } from '../components/ui';
 import { DataTable, useDebounced, type Column } from '../components/DataTable';
@@ -51,8 +52,10 @@ export function RateZonePage() {
   const [cat, setCat] = useState('');
   const [onlyRated, setOnlyRated] = useState(true);
   const [page, setPage] = useState(1);
+  const [view, setView] = useState<'summary' | 'compare'>('compare');
   const [who, setWho] = useState<{ id: string; name: string } | null>(null);
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => repo.catalog.categories() });
+  const cmp = useQuery({ queryKey: ['vr-compare', zoneId, segment], queryFn: () => repo.vrates.compare(zoneId, segment), enabled: view === 'compare' });
   const zr = useQuery({ queryKey: ['vr-zone', zoneId, segment], queryFn: () => repo.vrates.zone(zoneId, segment) });
   const flat = useMemo(() => {
     if (!cats.data || !zr.data) return [];
@@ -78,7 +81,14 @@ export function RateZonePage() {
           <option value="">All categories</option>{cats.data.filter((c) => c.active !== false).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <label className="row small"><input type="checkbox" checked={onlyRated} onChange={(e) => { setOnlyRated(e.target.checked); setPage(1); }} /> Only items a vendor has priced</label>
       </div>
-      <div className="tablewrap">
+      <div className="row" role="tablist" aria-label="View" style={{ marginBottom: 12 }}>
+        <button role="tab" aria-selected={view === 'compare'} className={`btn sm ${view === 'compare' ? 'primary' : ''}`} onClick={() => setView('compare')}>Compare vendors</button>
+        <button role="tab" aria-selected={view === 'summary'} className={`btn sm ${view === 'summary' ? 'primary' : ''}`} onClick={() => setView('summary')}>Summary per item</button>
+      </div>
+      {view === 'compare' && (cmp.error ? <ErrorBox error={cmp.error} /> : !cmp.data ? <Skeleton n={6} /> : (
+        <CompareTable data={cmp.data} items={flat.map(({ c, s }) => ({ cat: c.name, id: s.id, name: s.name, unit: s.unit }))} />
+      ))}
+      {view === 'summary' && <div className="tablewrap">
         <table>
           <thead><tr><th>Item</th><th className="right">Our price ({segment})</th><th className="right">Vendor average</th><th className="right">Lowest</th><th className="right">Highest</th><th className="right">Vendors</th><th /></tr></thead>
           <tbody>
@@ -97,8 +107,50 @@ export function RateZonePage() {
         {flat.length === 0 && <div className="empty">{onlyRated ? 'No vendor in this zone has priced an item yet. Untick the box to see every item.' : 'No items match.'}</div>}
         <div className="pager"><span>{flat.length} items</span><span className="row"><button className="btn sm" disabled={cur <= 1} onClick={() => setPage(cur - 1)}>Previous</button><span>Page {cur} of {pages}</span>
           <button className="btn sm" disabled={cur >= pages} onClick={() => setPage(cur + 1)}>Next</button></span></div>
-      </div>
+      </div>}
       {who && <WhoDialog zoneId={zone.id} item={who} ours={ours[who.id]} onClose={() => setWho(null)} />}
+    </>
+  );
+}
+
+/** Items down the side, vendors across the top. Lowest price in a row is green, highest is amber; the first column is our own price. */
+function CompareTable({ data, items }: { data: ZoneCompare; items: { cat: string; id: string; name: string; unit?: string }[] }) {
+  const rows = items.filter((i) => data.rates[i.id]);
+  let last = '';
+  if (data.vendors.length === 0) return <div className="empty">No vendor with a price list serves this zone for this segment yet.</div>;
+  return (
+    <>
+      {data.total > data.vendors.length && <div className="banner" style={{ marginBottom: 8 }}>Showing the {data.vendors.length} best-rated of {data.total} vendors with a price list.</div>}
+      <div className="tablewrap" style={{ overflow: 'auto', maxHeight: '70vh' }}>
+        <table>
+          <thead><tr>
+            <th style={{ position: 'sticky', left: 0, background: 'var(--color-surface, #fff)' }}>Item</th>
+            <th className="right">Our price</th>
+            {data.vendors.map((v) => <th key={v.id} className="right"><Link to={`/vendors/${v.id}`}>{v.shop}</Link>
+              <div className="muted small" style={{ fontWeight: 400 }}>{v.owner} · ★ {v.rating}</div>
+              <div style={{ fontWeight: 400 }}><KycBadge s={v.kyc as 'Approved'} /> <SubBadge s={v.sub as 'Active'} /></div></th>)}
+          </tr></thead>
+          <tbody>
+            {rows.map((i) => {
+              const r = data.rates[i.id], vals = Object.values(r), lo = Math.min(...vals), hi = Math.max(...vals), own = data.ours[i.id];
+              const head = i.cat !== last ? (last = i.cat, <tr className="cat" key={`c-${i.cat}`}><td colSpan={2 + data.vendors.length}>{i.cat}</td></tr>) : null;
+              return <Fragment key={i.id}>{head}<tr>
+                <td style={{ position: 'sticky', left: 0, background: 'var(--color-surface, #fff)' }}>{i.name} <span className="muted small">per {unitShort(i.unit)}</span></td>
+                <td className="right">{own ? <b>{rupees(own)}</b> : <span className="muted">no price</span>}</td>
+                {data.vendors.map((v) => {
+                  const p = r[v.id];
+                  if (p === undefined) return <td key={v.id} className="right muted">-</td>;
+                  const tone = vals.length > 1 && p === lo ? 'var(--color-success-text, #1b6e2d)' : vals.length > 1 && p === hi ? 'var(--color-warning-text, #8a5a00)' : undefined;
+                  return <td key={v.id} className="right" style={{ color: tone, fontWeight: tone ? 600 : undefined }}
+                    title={own ? `${p >= own ? '+' : '-'}${rupees(Math.abs(p - own))} against our price` : undefined}>{rupees(p)}</td>;
+                })}
+              </tr></Fragment>;
+            })}
+          </tbody>
+        </table>
+        {rows.length === 0 && <div className="empty">No item matches. Clear the search or category.</div>}
+      </div>
+      <div className="hint" style={{ marginTop: 8 }}>Green is the lowest rate in the row, amber the highest. A dash means that vendor has not priced the item. Hover a rate to see how far it is from our price.</div>
     </>
   );
 }
