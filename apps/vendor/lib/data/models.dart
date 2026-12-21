@@ -157,6 +157,7 @@ class ShopDraft {
   List<String> get requiredDocs => [
         'selfie',
         'id_proof',
+        'id_proof_back',
         'shop_photo',
         if (serve != Serve.household || vendorType == 'Business') ...['pan', 'business_proof'],
       ];

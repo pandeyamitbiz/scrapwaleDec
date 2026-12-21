@@ -4,7 +4,7 @@ insert into roles (id, name, locked) values
   ('finance', 'Finance', false), ('marketing', 'Marketing', false);
 insert into role_permissions (role_id, permission) values
   ('operations','orders.view'),('operations','orders.dispatch'),('operations','orders.disputes'),('operations','ratings.moderate'),('operations','vendors.view'),('operations','customers.view'),('operations','leads.view'),('operations','health.view'),
-  ('kyc-reviewer','vendors.view'),('kyc-reviewer','vendors.kyc'),('kyc-reviewer','customers.view'),
+  ('kyc-reviewer','vendors.view'),('kyc-reviewer','vendors.kyc'),('kyc-reviewer','vendors.edit'),('kyc-reviewer','customers.view'),
   ('finance','payments.view'),('finance','payments.refund'),('finance','plans.edit'),('finance','vendors.view'),
   ('marketing','coupons.manage'),('marketing','vendors.view'),('marketing','leads.view');
 insert into settings (key, value) values

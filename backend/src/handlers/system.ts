@@ -11,7 +11,7 @@ import { setupFeeRupees } from '../vendor/setupFee.js';
 import { hashPassword, newToken } from '../security.js';
 import type { AuditEntry, Lead, NotificationTemplate, Permission, Role } from '../../../admin-crm/src/data/types.js';
 
-const ALL_PERMS: Permission[] = ['orders.view', 'orders.dispatch', 'orders.disputes', 'ratings.moderate', 'vendors.view', 'vendors.kyc', 'customers.view', 'catalog.edit', 'pricing.edit',
+const ALL_PERMS: Permission[] = ['orders.view', 'orders.dispatch', 'orders.disputes', 'ratings.moderate', 'vendors.view', 'vendors.kyc', 'vendors.edit', 'customers.view', 'catalog.edit', 'pricing.edit',
   'templates.edit', 'plans.edit', 'coupons.manage', 'payments.view', 'payments.refund', 'leads.view', 'deletions.manage', 'audit.view', 'health.view', 'settings.edit', 'roles.edit'];
 
 const activeSupers = async (ctx: Ctx) => (await ctx.db.query(`select s.email from staff s join roles r on r.id = s.role_id where r.locked and s.active`)).rows.map((r) => r.email as string);

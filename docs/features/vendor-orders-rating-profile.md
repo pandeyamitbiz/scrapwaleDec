@@ -1,6 +1,6 @@
 # Vendor app: pinned order, rating, edit mode, item requests
 
-Status: built and tested (backend 150 tests, Flutter 49, CRM builds); not deployed, apps not rebuilt. Migration `020`.
+Status: built and tested (backend 150 tests, Flutter 49, CRM builds); not deployed, apps not rebuilt. Migration `021`.
 
 - Pinned order: Home keeps the open pickup in a card above the tab bar until completed (`_PinnedOrder` in `home_screen.dart`). The customer holds the PIN, so the card tells the vendor to ask for it; tap opens `/trip` where it is entered.
 - Offer window: `offer_timeout_s`, default 300 s. Only a Super Admin changes it (CRM Settings > Offer window, RPC `settings.setOfferTimeout`, 30 to 1800 s). Offers return `totalSeconds` so the app timer and bar follow it.

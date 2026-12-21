@@ -25,7 +25,7 @@ const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString()
 async function household(phone = PHONE) {
   await user(phone);
   expect((await post('profile', { segment: 'Household', name: 'Asha Verma' }, phone)).statusCode).toBe(200);
-  const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085' }, phone);
+  const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085', lat: 28.5, lng: 77.0 }, phone);
   expect(a.statusCode).toBe(200);
   return a.json().id as string;
 }
@@ -53,7 +53,7 @@ describe('profile and addresses', () => {
   });
   it('keeps the first address as default, validates pincode, and moves the default on delete', async () => {
     await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
-    const add = (pincode: string, label = 'Home') => post('addresses', { segment: 'Household', label, line: 'Flat 4, Main Road', pincode });
+    const add = (pincode: string, label = 'Home') => post('addresses', { segment: 'Household', label, line: 'Flat 4, Main Road', pincode, lat: 28.5, lng: 77.0 });
     expect((await add('999999')).statusCode).toBe(422);
     const a = (await add('110085')).json(), b = (await add('110086', 'Work')).json();
     expect(a.isDefault).toBe(true); expect(b.isDefault).toBe(false); expect(a.area).toBe('Rohini 8');
@@ -102,7 +102,7 @@ describe('orders', () => {
   it('still accepts the address when the zone is switched off, but the order waits for an admin', async () => {
     await pool.query(`update zones set active = false where id = (select zone_id from pincodes where pincode = '110085')`);
     await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
-    const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085' });
+    const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085', lat: 28.5, lng: 77.0 });
     expect(a.statusCode).toBe(200);
     const o = (await place(a.json().id)).json();
     expect(o.adminReview).toBe(true);
@@ -111,7 +111,7 @@ describe('orders', () => {
   it('rejects an address in a city that is switched off', async () => {
     await pool.query(`update cities set active = false where name = (select city from pincodes where pincode = '110085')`);
     await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
-    expect((await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085' })).statusCode).toBe(422);
+    expect((await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110085', lat: 28.5, lng: 77.0 })).statusCode).toBe(422);
   });
   it('gives the same order back when the app retries a request', async () => {
     const addr = await household();
@@ -130,7 +130,7 @@ describe('orders', () => {
   it('keeps Industry closed until the business is approved', async () => {
     const addr = await household();
     await post('profile', { segment: 'Industry' });
-    const ia = (await post('addresses', { segment: 'Industry', label: 'Warehouse', line: 'Plot 9, Industrial Area', pincode: '110085' })).json().id;
+    const ia = (await post('addresses', { segment: 'Industry', label: 'Warehouse', line: 'Plot 9, Industrial Area', pincode: '110085', lat: 28.5, lng: 77.0 })).json().id;
     const order = () => post('orders', { segment: 'Industry', addressId: ia, items: [{ subtypeId: 'iron', kg: 200 }] });
     expect((await order()).json().code).toBe('kyc_required');
     const kyc = { biz: 'Metal Works', type: 'Pvt Ltd', owner: 'Rahul', gst: '07ABCDE1234F1Z5', pan: 'ABCDE1234F', addressId: ia };
@@ -275,9 +275,12 @@ describe('units, address details and the wait for a vendor', () => {
     await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
     const a = (await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Floor 2, Near temple, Gali 3', pincode: '110085', house: 'B-12', floor: '2', landmark: 'Near temple', lat: 28.51, lng: 77.01 })).json();
     expect(a).toMatchObject({ house: 'B-12', floor: '2', landmark: 'Near temple', lat: 28.51, lng: 77.01 });
-    // A pin far from the pincode is ignored and the pincode's centre is used.
-    const b = (await post('addresses', { segment: 'Household', label: 'Work', line: 'Plot 9, Ring Road', pincode: '110085', lat: 19.07, lng: 72.87 })).json();
-    expect(b).toMatchObject({ lat: 28.5, lng: 77 });
+    // The map pin is required: no pin, or a pin far from the pincode, is refused.
+    const base = { segment: 'Household', label: 'Work', line: 'Plot 9, Ring Road', pincode: '110085' };
+    const none = await post('addresses', base);
+    expect(none.statusCode).toBe(400);
+    expect(none.json().code).toBe('pin_required');
+    expect((await post('addresses', { ...base, lat: 19.07, lng: 72.87 })).json().code).toBe('pin_required');
   });
   it('reads the address under a pin and says whether we pick up there', async () => {
     const { registry } = await import('../src/app.js');

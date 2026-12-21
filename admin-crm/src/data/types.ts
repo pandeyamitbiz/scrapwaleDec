@@ -68,6 +68,8 @@ export interface ItemRequest {
 export interface Vendor {
   kycDocs: KycDoc[];
   id: string; shop: string; owner: string; phone: string; city: string; gstin?: string;
+  /** Individual or Business. Older vendors may have none. */ vendorType?: 'Individual' | 'Business'; biz?: string; upiId?: string;
+  /** Shop address as typed, and its home pincode. */ address?: string; pincode?: string;
   kyc: KycStatus; kycReason?: string; suspended?: Suspension; online: boolean; sub: SubState; planName: string;
   planEnds?: string; rating: number; completed: number; cancelRate: number;
   categories: string[]; segments: Segment[]; servicePincodes: string[]; joinedAt: string;
@@ -77,6 +79,11 @@ export interface Vendor {
   kycComplete: boolean; onboardingSkipped: boolean;
   /** True while the vendor gets no new orders: setup fee unpaid, or KYC not sent. */
   pending: boolean;
+}
+/** Fields an admin can change on a vendor. Leave a key out to keep it. */
+export interface VendorPatch {
+  shop?: string; owner?: string; phone?: string; biz?: string; vendorType?: 'Individual' | 'Business'; gstin?: string; upiId?: string;
+  address?: string; pincode?: string; lat?: number; lng?: number; serve?: 'household' | 'industry' | 'both';
 }
 /** When the oldest KYC file was uploaded. For a Pending vendor this is how long they have been waiting. */
 export const waitingSince = (v: Vendor) => v.kycDocs.map((d) => d.uploadedAt).sort()[0] ?? v.joinedAt;
@@ -160,7 +167,7 @@ export interface Page<T> { rows: T[]; total: number }
 
 export type Permission =
   | 'orders.view' | 'orders.dispatch' | 'orders.disputes' | 'ratings.moderate'
-  | 'vendors.view' | 'vendors.kyc' | 'customers.view'
+  | 'vendors.view' | 'vendors.kyc' | 'vendors.edit' | 'customers.view'
   | 'catalog.edit' | 'pricing.edit' | 'templates.edit' | 'plans.edit' | 'coupons.manage' | 'payments.view' | 'payments.refund'
   | 'leads.view' | 'deletions.manage' | 'audit.view' | 'health.view' | 'settings.edit' | 'roles.edit';
 
@@ -170,6 +177,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
     { key: 'orders.disputes', label: 'Resolve reviews' }, { key: 'ratings.moderate', label: 'Hide or remove ratings' }] },
   { group: 'People', items: [
     { key: 'vendors.view', label: 'See vendors' }, { key: 'vendors.kyc', label: 'Decide KYC, suspend' },
+    { key: 'vendors.edit', label: 'Edit vendor details, address, prices' },
     { key: 'customers.view', label: 'See customers' }] },
   { group: 'Catalog', items: [
     { key: 'catalog.edit', label: 'Edit scrap catalog and cities' }, { key: 'pricing.edit', label: 'Edit prices' }] },
