@@ -25,8 +25,8 @@ class ShopDetails {
         addr: addr ?? this.addr,
       );
 
-  /// Business name, GST and address are what the reviewer checked, so changing them needs a re-check.
-  bool needsRecheck(ShopDetails old) => biz.trim() != old.biz.trim() || gst.trim() != old.gst.trim() || addr.trim() != old.addr.trim();
+  /// Business name and GST are what the reviewer checked, so changing them needs a re-check. The address is locked and never changes here.
+  bool needsRecheck(ShopDetails old) => biz.trim() != old.biz.trim() || gst.trim() != old.gst.trim();
 
   /// Field -> i18n error key. Reuses the onboarding rules.
   Map<String, String> validate(Serve serve) =>

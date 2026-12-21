@@ -8,7 +8,7 @@ interface Def extends Text {
   app: 'customer' | 'vendor';
   urgent?: boolean;
   /** Android channel. Created by the app on first launch; the ids must match what the apps create. */
-  channel: 'new_orders' | 'order_updates' | 'account';
+  channel: 'new_orders' | 'order_updates' | 'account' | 'order_assigned' | 'order_cancelled';
   /** Inbox only: no push (the person is already in the app or it is noise). */
   inboxOnly?: boolean;
 }
@@ -24,7 +24,7 @@ export const EVENTS = {
   'offer.expired': { app: 'vendor', channel: 'new_orders', inboxOnly: true,
     title: { en: 'Pickup request expired', hi: 'पिकअप अनुरोध समाप्त' },
     body: { en: 'You did not answer in time, so it went to another vendor.', hi: 'आपने समय पर जवाब नहीं दिया, इसलिए यह दूसरे वेंडर को भेजा गया।' } },
-  'order.cancelled_vendor': { app: 'vendor', urgent: true, channel: 'order_updates',
+  'order.cancelled_vendor': { app: 'vendor', urgent: true, channel: 'order_cancelled',
     title: { en: 'Pickup cancelled', hi: 'पिकअप रद्द हुआ' },
     body: { en: 'The customer cancelled order {order}. You do not need to go.', hi: 'ग्राहक ने ऑर्डर {order} रद्द कर दिया। आपको जाने की ज़रूरत नहीं।' } },
   'kyc.approved': { app: 'vendor', channel: 'account',
@@ -33,7 +33,7 @@ export const EVENTS = {
   'kyc.rejected': { app: 'vendor', channel: 'account',
     title: { en: 'Action needed on your documents', hi: 'आपके दस्तावेज़ों पर कार्रवाई ज़रूरी' },
     body: { en: 'Open the app to see what to fix and resubmit.', hi: 'क्या ठीक करना है यह देखने के लिए ऐप खोलें और फिर से जमा करें।' } },
-  'order.assigned': { app: 'vendor', urgent: true, channel: 'new_orders',
+  'order.assigned': { app: 'vendor', urgent: true, channel: 'order_assigned',
     title: { en: 'Pickup assigned to you', hi: 'आपको पिकअप सौंपा गया' },
     body: { en: 'Scrapwale assigned you order {order} in {area}. Open the app for details.', hi: 'Scrapwale ने आपको {area} में ऑर्डर {order} सौंपा है। जानकारी के लिए ऐप खोलें।' } },
   'order.accepted': { app: 'customer', channel: 'order_updates',

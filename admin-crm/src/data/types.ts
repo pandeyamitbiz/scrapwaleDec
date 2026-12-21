@@ -57,6 +57,13 @@ export interface Rating {
   fromName: string; aboutName: string; vendorId: string; stars: number; comment: string; at: string;
   status: RatingStatus; report?: { by: string; reason: string };
   moderation?: { by: string; at: string; note: string };
+  /** Vendor to customer only: each question 1 to 5 (behaviour, ready, accuracy, payment, access). */
+  params?: Record<string, number>;
+}
+/** A vendor asking for a scrap item that is not in the catalog. Only the admin creates items. */
+export interface ItemRequest {
+  id: string; vendorId: string; vendor: string; phone: string; name: string; categoryId?: string; category?: string; unit: string; note: string;
+  status: 'Pending' | 'Approved' | 'Mapped' | 'Rejected'; subtypeId?: string; item?: string; adminNote?: string; decidedBy?: string; decidedAt?: string; at: string;
 }
 export interface Vendor {
   kycDocs: KycDoc[];

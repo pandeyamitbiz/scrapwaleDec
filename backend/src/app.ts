@@ -10,6 +10,7 @@ import { catalog } from './handlers/catalog.js';
 import { money } from './handlers/money.js';
 import { system } from './handlers/system.js';
 import { prices } from './handlers/prices.js';
+import { itemRequests } from './handlers/itemRequests.js';
 import { registerPublic } from './public.js';
 import { registerAppAuth } from './appAuth.js';
 import { vendorApi } from './vendor/index.js';
@@ -19,7 +20,7 @@ import { WEBHOOK_PATH, whatsappWebhook } from './whatsapp.js';
 import { adminStream } from './notifications/adminStream.js';
 import type { Handler } from './rpc.js';
 
-export const registry: Record<string, Handler> = { ...orders, ...vendors, ...ratings, ...customers, ...catalog, ...money, ...system, ...prices };
+export const registry: Record<string, Handler> = { ...orders, ...vendors, ...ratings, ...customers, ...catalog, ...money, ...system, ...prices, ...itemRequests };
 
 export async function buildApp() {
   const app = Fastify({ logger: config.production, bodyLimit: 2 * 1024 * 1024, trustProxy: '127.0.0.1' }); // Caddy is the only proxy, so req.ip is the real caller

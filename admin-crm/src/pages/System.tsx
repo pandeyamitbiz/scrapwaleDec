@@ -64,7 +64,6 @@ const FIELDS: { key: string; label: string; hint: string; section: string }[] = 
   { key: 'grace_days', label: 'Grace period (days)', hint: 'After expiry the vendor can still work this long.', section: 'fees' },
   { key: 'reminder_days', label: 'Reminders (days before)', hint: 'Comma separated. 0 means on the day.', section: 'fees' },
   { key: 'price_hold_min', label: 'Price hold (minutes)', hint: 'A price shown to a customer is kept this long. If they place the order later, it is re-quoted at the current price.', section: 'orders' },
-  { key: 'offer_timeout_s', label: 'Offer timeout (seconds)', hint: 'How long a vendor has to accept.', section: 'orders' },
   { key: 'match_radius_km', label: 'Match radius (km)', hint: 'Automatic matching offers a pickup only to vendors this close to the customer. Further away needs an admin.', section: 'orders' },
   { key: 'customer_wait_s', label: 'Customer wait (seconds)', hint: 'How long the customer app counts down while we find a vendor. After this the pickup goes to an admin. 600 is 10 minutes.', section: 'orders' },
   { key: 'radius_steps_km', label: 'Radius steps (km)', hint: 'Comma separated, widest last.', section: 'orders' },
@@ -76,6 +75,36 @@ const FIELDS: { key: string; label: string; hint: string; section: string }[] = 
 ];
 
 /** Google Maps key: typed once, stored encrypted on the server, only the last 4 characters are shown afterwards. */
+/** How long a vendor has to accept a pickup before it moves to the next vendor. Only a Super Admin can change it. */
+function OfferWindowCard() {
+  const qc = useQueryClient();
+  const { data, error } = useQuery({ queryKey: ['offer-timeout'], queryFn: () => repo.settings.getOfferTimeout() });
+  const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { if (data) setV(String(Math.round(data.seconds / 60 * 100) / 100)); }, [data]);
+  if (error) return <ErrorBox error={error} />;
+  const minutes = Number(v);
+  const valid = v.trim() !== '' && Number.isFinite(minutes) && minutes >= 0.5 && minutes <= 30;
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try { await repo.settings.setOfferTimeout(Math.round(minutes * 60)); setMsg({ ok: true, text: 'Saved. New offers use this window.' }); setEditing(false); await qc.invalidateQueries({ queryKey: ['offer-timeout'] }); }
+    catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack">
+      {data?.canEdit ? <CardHead title="Offer window" editing={editing} busy={busy} onToggle={() => { if (editing && data) setV(String(Math.round(data.seconds / 60 * 100) / 100)); setEditing(!editing); setMsg(null); }} /> : <h2>Offer window</h2>}
+      <div className="row" style={{ gap: 8 }}><span>Now:</span>{data ? <Badge tone="info">{data.seconds / 60} min ({data.seconds} s)</Badge> : <span className="muted">Loading</span>}</div>
+      <div className="field"><label htmlFor="offerWindow">Minutes a vendor has to accept</label>
+        <input id="offerWindow" className="input" inputMode="decimal" value={v} disabled={!data?.canEdit || !editing} onChange={(e) => setV(e.target.value)} />
+        <span className="hint">After this time the pickup goes to the next nearest vendor. Between 0.5 and 30 minutes; the default is 5. {data && !data.canEdit ? 'Only a Super Admin can change this.' : 'Only Super Admins can change this.'}</span></div>
+      {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+      {editing && <div className="row"><button className="btn primary" disabled={busy || !data?.canEdit || !valid || Math.round(minutes * 60) === data?.seconds} onClick={() => void save()}>Save offer window</button></div>}
+    </div>
+  );
+}
+
 /** The one-time fee a new vendor pays after sign-up. Saved on its own (not with Save settings) and audited. 0 means no fee. */
 function SetupFeeCard() {
   const qc = useQueryClient();
@@ -307,7 +336,7 @@ export function SettingsPage() {
         {SECTIONS.map((x) => <NavLink key={x.key} to={`/settings/${x.key}`} className={`btn sm ${x.key === cur.key ? 'primary' : ''}`}>{x.label}</NavLink>)}
       </nav>
       <div className="grid g2">
-        {cur.key === 'orders' && <FieldsCard title="Orders and matching" section="orders" data={data} />}
+        {cur.key === 'orders' && <><OfferWindowCard /><FieldsCard title="Orders and matching" section="orders" data={data} /></>}
         {cur.key === 'fees' && <><FieldsCard title="Trial, grace and reminders" section="fees" data={data} /><SetupFeeCard /></>}
         {cur.key === 'payments' && <RazorpayCard />}
         {cur.key === 'integrations' && <><MapsKeyCard /><PushCard /></>}

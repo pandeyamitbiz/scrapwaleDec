@@ -1,12 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bad, HttpError, pool, tx, type Db } from '../db.js';
-import { addEvent, matchOrder, respondOffer } from '../matching.js';
+import { addEvent, matchOrder, respondOffer, setting } from '../matching.js';
 import { nearOrder } from './proof.js';
 import { emitToCustomerOf } from '../notifications/emit.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { requireFeeCleared } from './setupFee.js';
 
 const PHOTOS_NEEDED = 2;
+/** Questions a vendor answers about a customer. Keys are stored with the rating, so only add to this list. */
+export const CUSTOMER_RATING_PARAMS = ['behaviour', 'ready', 'accuracy', 'payment', 'access'] as const;
 const PIN_TRIES = 5, PIN_LOCK_MIN = 15;
 const lockedError = (until: Date | string) =>
   new HttpError(429, `Too many wrong PINs. Try again in ${Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60_000))} minutes.`, 'pin_locked');
@@ -44,7 +46,9 @@ async function view(db: Db, a: any, o: any, t: any) {
     ? items.reduce((s, i) => s + Math.round((i.actual_kg ?? 0) * i.rate_paise), 0) : null;
   // What a line the vendor adds or changes at the door will be priced at: the order's zone, not the shop's.
   const rates = live ? (await db.query('select subtype_id, paise from prices where zone_id = $1 and segment = $2', [o.zone_id, o.segment])).rows : [];
+  const given = (await db.query(`select stars, params, comment from ratings where id = $1`, [`R-${o.id}-V`])).rows[0];
   return {
+    customerRating: given ? { stars: given.stars, params: given.params ?? {}, comment: given.comment } : null,
     ratesPaise: Object.fromEntries(rates.map((r) => [r.subtype_id, r.paise])),
     id: String(a.id), orderId: o.id, stage, customer: o.customer, phone: live ? o.phone : null,
     area: o.area, address: live ? o.address_line ?? null : null, pincode: o.pincode, lat: live ? o.lat : null, lng: live ? o.lng : null,
@@ -88,11 +92,12 @@ export function tripRoutes(app: FastifyInstance) {
       `select a.id, a.order_id, a.distance_km, extract(epoch from a.expires_at - now()) as left, o.area, o.pincode, o.segment, o.slot
          from order_assignments a join orders o on o.id = a.order_id
         where a.vendor_id = $1 and a.status = 'Offered' and a.expires_at > now() order by a.expires_at`, [v.id])).rows;
+    const totalSeconds = await setting(pool, 'offer_timeout_s', 300);
     const offers = [];
     for (const r of rows) {
       const items = (await pool.query('select category, subtype, est_kg, rate_paise, unit from order_items where order_id = $1 and assignment_id = $2 order by idx', [r.order_id, r.id])).rows;
       offers.push({
-        id: String(r.id), area: r.area, pincode: r.pincode, segment: r.segment, slot: r.slot, distanceKm: r.distance_km, secondsLeft: Math.floor(Number(r.left)),
+        id: String(r.id), area: r.area, pincode: r.pincode, segment: r.segment, slot: r.slot, distanceKm: r.distance_km, secondsLeft: Math.floor(Number(r.left)), totalSeconds,
         estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0),
         items: items.map((i) => ({ category: i.category, subtype: i.subtype, estKg: i.est_kg, unit: i.unit })),
       });
@@ -256,6 +261,28 @@ export function tripRoutes(app: FastifyInstance) {
     await db.query('update vendor_trips set reply = $2, updated_at = now() where assignment_id = $1', [a.id, reply]);
     await addEvent(db, o.id, 'Vendor replied to the dispute', `vendor ${v.id}`, reply);
   });
+
+  /** What a vendor scores a customer on. Each 1 to 5; the stars shown in the CRM are their rounded average. */
+  app.post('/v1/vendor/pickups/:id/rate-customer', async (req) => tx(async (db) => {
+    const { v, a, o, t } = await own(db, req);
+    if (a.status !== 'Accepted' || o.status !== 'Completed' || stageOf(a, o, t) !== 'done') throw new HttpError(409, 'You can rate the customer once the pickup is complete.', 'cannot_rate');
+    const given = body(req).params;
+    if (!given || typeof given !== 'object') throw bad('Rate the customer.');
+    const params: Record<string, number> = {};
+    for (const k of CUSTOMER_RATING_PARAMS) {
+      const n = Number((given as any)[k]);
+      if (!Number.isInteger(n) || n < 1 || n > 5) throw bad('Give every question 1 to 5 stars.');
+      params[k] = n;
+    }
+    const stars = Math.min(5, Math.max(1, Math.round(Object.values(params).reduce((s, n) => s + n, 0) / CUSTOMER_RATING_PARAMS.length)));
+    const done = await db.query(
+      `insert into ratings (id, order_id, direction, from_name, about_name, vendor_id, stars, comment, at, params)
+       values ($1,$2,'Vendor to customer',$3,$4,$5,$6,$7,now(),$8) on conflict (id) do nothing`,
+      [`R-${o.id}-V`, o.id, v.shop, o.customer, v.id, stars, text(body(req).comment, 300), JSON.stringify(params)]);
+    if (!done.rowCount) throw new HttpError(409, 'You already rated this customer.', 'already_rated');
+    await addEvent(db, o.id, `${v.shop} rated the customer ${stars} star${stars === 1 ? '' : 's'}`, `vendor ${v.id}`);
+    return { stars, params };
+  }));
 
   /** The vendor gives the job back. It goes to the next vendor and is never offered to this one again. */
   app.post('/v1/vendor/pickups/:id/release', async (req) => tx(async (db) => {

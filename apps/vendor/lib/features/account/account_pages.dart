@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
+import '../../core/i18n/strings_work.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/account_data.dart';
@@ -289,21 +290,35 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
   late final _owner = TextEditingController(text: widget.initial.owner);
   late final _biz = TextEditingController(text: widget.initial.biz);
   late final _gst = TextEditingController(text: widget.initial.gst);
-  late final _addr = TextEditingController(text: widget.initial.addr);
   Map<String, String> _errs = {};
   bool _busy = false;
 
+  /// The form is read-only until the pencil is tapped.
+  bool _editing = false;
+
+  void _stopEditing() {
+    _shop.text = widget.initial.shop;
+    _owner.text = widget.initial.owner;
+    _biz.text = widget.initial.biz;
+    _gst.text = widget.initial.gst;
+    setState(() {
+      _editing = false;
+      _errs = {};
+    });
+  }
+
   @override
   void dispose() {
-    for (final c in [_shop, _owner, _biz, _gst, _addr]) {
+    for (final c in [_shop, _owner, _biz, _gst]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  ShopDetails _cur() => widget.initial.copyWith(shop: _shop.text, owner: _owner.text, biz: _biz.text, gst: _gst.text.trim().toUpperCase(), addr: _addr.text);
+  ShopDetails _cur() => widget.initial.copyWith(shop: _shop.text, owner: _owner.text, biz: _biz.text, gst: _gst.text.trim().toUpperCase());
 
   bool get _dirty {
+    if (!_editing) return false;
     final a = _cur(), b = widget.initial;
     return a.shop.trim() != b.shop || a.owner.trim() != b.owner || a.needsRecheck(b);
   }
@@ -341,9 +356,15 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
     }
   }
 
-  Future<void> _leave() async {
+  /// Asks before throwing edits away. [stay]: only leave edit mode (Cancel), do not close the screen.
+  Future<void> _leave({bool stay = false}) async {
     final discard = await confirmSheet(context, title: ref.t('sdDiscT'), body: ref.t('sdDiscB'), keepLabel: ref.t('sdKeep'), actLabel: ref.t('sdDisc'), destructive: true);
-    if (discard == true && mounted) context.pop();
+    if (discard != true || !mounted) return;
+    if (stay) {
+      _stopEditing();
+    } else {
+      context.pop();
+    }
   }
 
   @override
@@ -361,13 +382,25 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
       child: FlowScaffold(
         leading: BackBtn(onTap: () => _dirty ? _leave() : context.pop()),
         body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(ref.t('aShop'), style: context.tt.titleLarge),
+          Row(children: [
+            Expanded(child: Text(ref.t('aShop'), style: context.tt.titleLarge)),
+            // Details are read-only until the vendor asks to change them.
+            if (!_editing)
+              IconButton.filledTonal(
+                tooltip: ref.tw('sdEdit'),
+                icon: const Icon(Icons.edit_outlined),
+                constraints: const BoxConstraints(minWidth: Sp.s12, minHeight: Sp.s12),
+                onPressed: () => setState(() => _editing = true),
+              )
+            else
+              TextButton(onPressed: _busy ? null : () => _dirty ? _leave(stay: true) : _stopEditing(), child: Text(ref.tw('sdCancelEdit'))),
+          ]),
           const SizedBox(height: Sp.s2),
           Text(ref.t('sdB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
           const SizedBox(height: Sp.s6),
-          LabeledField(label: ref.t('shop'), controller: _shop, error: err('shop'), onChanged: (_) => setState(() {})),
+          LabeledField(label: ref.t('shop'), controller: _shop, enabled: _editing, error: err('shop'), onChanged: (_) => setState(() {})),
           const SizedBox(height: Sp.s4),
-          LabeledField(label: ref.t('owner'), controller: _owner, error: err('owner'), onChanged: (_) => setState(() {})),
+          LabeledField(label: ref.t('owner'), controller: _owner, enabled: _editing, error: err('owner'), onChanged: (_) => setState(() {})),
           const SizedBox(height: Sp.s4),
           Text(ref.t('contact'), style: context.tt.labelMedium),
           const SizedBox(height: Sp.s1),
@@ -386,15 +419,34 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
           ]),
           if (needsBiz) ...[
             const SizedBox(height: Sp.s2),
-            LabeledField(label: ref.t('biz'), controller: _biz, error: err('biz'), onChanged: (_) => setState(() {})),
+            LabeledField(label: ref.t('biz'), controller: _biz, enabled: _editing, error: err('biz'), onChanged: (_) => setState(() {})),
             const SizedBox(height: Sp.s4),
-            LabeledField(label: ref.t('gst'), controller: _gst, error: err('gst'), maxLength: 15, capitalize: true, onChanged: (_) => setState(() {})),
+            LabeledField(label: ref.t('gst'), controller: _gst, enabled: _editing, error: err('gst'), maxLength: 15, capitalize: true, onChanged: (_) => setState(() {})),
           ],
           const SizedBox(height: Sp.s4),
-          LabeledField(label: ref.t('loc'), controller: _addr, error: err('loc'), help: ref.t('sdAddrH'), minLines: 2, maxLines: 3, maxLength: 200, onChanged: (_) => setState(() {})),
+          // The address was pinned on the map and checked, so only support can change it.
+          Text(ref.t('loc'), style: context.tt.labelMedium),
+          const SizedBox(height: Sp.s1),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(Sp.s4),
+            decoration: BoxDecoration(color: c.sunken, borderRadius: Rd.mdR, border: Border.all(color: c.border)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: Text(widget.initial.addr.isEmpty ? '-' : widget.initial.addr, style: context.tt.bodyLarge!.copyWith(color: c.textMuted))),
+              const SizedBox(width: Sp.s2),
+              Icon(Icons.lock_outline, size: 16, color: c.textMuted),
+            ]),
+          ),
+          Row(children: [
+            Expanded(child: Text(ref.tw('sdAddrLockB'), style: context.tt.bodySmall)),
+            TextButton(
+              onPressed: () => context.push('/help/new', extra: {'topic': 'other', 'message': ref.tw('sdAddrMsg')}),
+              child: Text(ref.tw('sdAddrAsk'), style: context.tt.labelMedium!.copyWith(color: c.info)),
+            ),
+          ]),
           if (recheck) ...[const SizedBox(height: Sp.s4), MessageBanner(kind: MsgKind.info, body: ref.t('sdRecheckB'))],
         ]),
-        footer: PrimaryButton(label: ref.t('sdSave'), loading: _busy, onPressed: _save),
+        footer: _editing ? PrimaryButton(label: ref.t('sdSave'), loading: _busy, onPressed: _save) : null,
       ),
     );
   }

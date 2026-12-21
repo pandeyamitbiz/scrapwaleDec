@@ -467,6 +467,7 @@ class ApiHomeRepository implements HomeRepository {
       sub: ApiVendorRepository.subStatus((me['subscription'] as Json?)?['state'] as String?),
       online: me['online'] == true,
       active: open.firstOrNull,
+      moreOpen: open.length > 1 ? open.length - 1 : 0,
       planEnds: vendor.plan.ends,
       todayPickups: today['pickups'] as int?,
       todayPaid: _rupees(today['paidPaise']),
@@ -489,6 +490,7 @@ class ApiHomeRepository implements HomeRepository {
       items: _list(o['items']).map((i) => '${i['subtype']} ~${_kg(i['estKg'])} ${_unitName(i['unit'])}').join(', '),
       industry: o['segment'] == 'Industry',
       secondsLeft: o['secondsLeft'] as int,
+      totalSeconds: (o['totalSeconds'] as num?)?.toInt() ?? offerSeconds,
     );
   }
 
@@ -521,7 +523,7 @@ class ApiShopRepository implements ShopRepository {
 
   @override
   Future<bool> save(ShopDetails d) async {
-    final r = await _api.post('profile', {'shop': d.shop.trim(), 'owner': d.owner.trim(), 'biz': d.biz.trim(), 'gstin': d.gst.trim().toUpperCase(), 'address': d.addr.trim()});
+    final r = await _api.post('profile', {'shop': d.shop.trim(), 'owner': d.owner.trim(), 'biz': d.biz.trim(), 'gstin': d.gst.trim().toUpperCase()});
     await (ref.read(vendorRepoProvider) as ApiVendorRepository).refreshMe();
     return r['recheck'] == true;
   }

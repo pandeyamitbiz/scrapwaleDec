@@ -1,7 +1,7 @@
 import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
-  Vendor, VendorPatch, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption,
+  Vendor, VendorPatch, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, ItemRequest,
 } from './types';
 
 /**
@@ -167,6 +167,16 @@ export interface Repo {
     get(): Promise<Settings>; save(s: Settings): Promise<void>;
     /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
     getSetupFee(): Promise<{ amount: number }>; setSetupFee(amount: number): Promise<{ amount: number }>;
+    /** How long a vendor has to accept an offer. Only a Super Admin can set it (canEdit says whether you are one). */
+    getOfferTimeout(): Promise<{ seconds: number; canEdit: boolean }>; setOfferTimeout(seconds: number): Promise<{ seconds: number }>;
+  };
+  /** Scrap items vendors ask for. Approve adds the item to a category; map points it at an existing item. */
+  itemRequests: {
+    list(status?: ItemRequest['status']): Promise<ItemRequest[]>;
+    pendingCount(): Promise<{ n: number }>;
+    approve(id: string, d: { categoryId: string; name?: string; unit?: string; note?: string }): Promise<{ subtypeId: string }>;
+    map(id: string, subtypeId: string, note?: string): Promise<void>;
+    reject(id: string, note: string): Promise<void>;
   };
   /** Third-party keys. The value is sent once and never comes back; status only says whether a key is set. */
   secrets: { status(): Promise<Record<string, { set: boolean; hint?: string; updatedAt?: string; by?: string }>>; set(name: string, value: string): Promise<void> };
@@ -259,7 +269,7 @@ export const httpRepo = {
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
-  audit: namespace('audit'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), alerts: namespace('alerts'), prices: namespace('prices'), vrates: namespace('vrates'),
+  audit: namespace('audit'), itemRequests: namespace('itemRequests'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), alerts: namespace('alerts'), prices: namespace('prices'), vrates: namespace('vrates'),
 } as unknown as Repo;
 
 export const repo: Repo = httpRepo;

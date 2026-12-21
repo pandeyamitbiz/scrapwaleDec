@@ -7,11 +7,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
+import '../../core/i18n/strings_work.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/account_data.dart' show fmtDate;
+import '../../data/alert_sounds.dart';
 import '../../data/inbox.dart';
 import '../../data/push_service.dart';
 import '../../data/vendor_data.dart';
@@ -24,11 +26,11 @@ import '../rates/rates_screen.dart';
 enum HomePhase { loading, error, idle, offer, expired, active }
 
 class HomeState {
-  const HomeState({this.phase = HomePhase.loading, this.online = false, this.sub = SubStatus.active, this.left = offerSeconds, this.shop = '', this.owner = '', this.offer, this.active, this.planEnds, this.today, this.problem, this.busy = false});
+  const HomeState({this.phase = HomePhase.loading, this.online = false, this.sub = SubStatus.active, this.left = offerSeconds, this.total = offerSeconds, this.moreOpen = 0, this.shop = '', this.owner = '', this.offer, this.active, this.planEnds, this.today, this.problem, this.busy = false});
   final HomePhase phase;
   final bool online, busy;
   final SubStatus sub;
-  final int left;
+  final int left, total, moreOpen;
   final String shop, owner;
   final Offer? offer;
   final Pickup? active;
@@ -38,11 +40,13 @@ class HomeState {
   /// Set while the server cannot be reached.
   final Object? problem;
 
-  HomeState copyWith({HomePhase? phase, bool? online, SubStatus? sub, int? left, String? shop, String? owner, Offer? offer, bool? busy, Object? Function()? problem}) => HomeState(
+  HomeState copyWith({HomePhase? phase, bool? online, SubStatus? sub, int? left, int? total, String? shop, String? owner, Offer? offer, bool? busy, Object? Function()? problem}) => HomeState(
         phase: phase ?? this.phase,
         online: online ?? this.online,
         sub: sub ?? this.sub,
         left: left ?? this.left,
+        total: total ?? this.total,
+        moreOpen: moreOpen,
         shop: shop ?? this.shop,
         owner: owner ?? this.owner,
         offer: offer ?? this.offer,
@@ -92,6 +96,7 @@ class HomeController extends Notifier<HomeState> {
       sub: s.sub,
       online: s.online,
       active: s.active,
+      moreOpen: s.moreOpen,
       planEnds: s.planEnds,
       today: (pickups: s.todayPickups, paid: s.todayPaid, rating: s.rating),
     );
@@ -169,7 +174,8 @@ class HomeController extends Notifier<HomeState> {
 
   void _newOffer(Offer o) {
     HapticFeedback.heavyImpact();
-    state = state.copyWith(phase: HomePhase.offer, offer: o, left: o.secondsLeft);
+    ref.read(alertSoundsProvider).play(AlertKind.newOrder);
+    state = state.copyWith(phase: HomePhase.offer, offer: o, left: o.secondsLeft, total: o.totalSeconds);
     _tick = Timer.periodic(const Duration(seconds: 1), (t) {
       final l = state.left - 1;
       if (l <= 0) {
@@ -231,7 +237,7 @@ Future<void> _goOnline(BuildContext context, WidgetRef ref, HomeController ctl, 
   await ctl.toggleOnline();
 }
 
-String _mmss(int n) => '0:${n.toString().padLeft(2, '0')}';
+String _mmss(int n) => '${n ~/ 60}:${(n % 60).toString().padLeft(2, '0')}';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -323,12 +329,10 @@ class HomeScreen extends ConsumerWidget {
 
     Widget main;
     if (h.phase == HomePhase.offer && on) {
-      main = _OfferCard(offer: h.offer!, left: h.left, onAccept: ctl.accept, onDecline: () {
+      main = _OfferCard(offer: h.offer!, left: h.left, total: h.total, onAccept: ctl.accept, onDecline: () {
         ctl.decline();
         showToast(context, ref.t('declined'));
       });
-    } else if (h.phase == HomePhase.active) {
-      main = _ActiveCard(pickup: h.active);
     } else if (!on) {
       main = AppCard(
         padding: const EdgeInsets.all(Sp.s6),
@@ -386,6 +390,8 @@ class HomeScreen extends ConsumerWidget {
           ]),
         ),
       ),
+      // The open pickup stays here until it is completed, so the PIN step is always one tap away.
+      if (h.phase == HomePhase.active) _PinnedOrder(pickup: h.active, more: h.moreOpen),
     ]);
   }
 }
@@ -404,9 +410,9 @@ class BigTileX extends StatelessWidget {
 }
 
 class _OfferCard extends ConsumerWidget {
-  const _OfferCard({required this.offer, required this.left, required this.onAccept, required this.onDecline});
+  const _OfferCard({required this.offer, required this.left, required this.total, required this.onAccept, required this.onDecline});
   final Offer offer;
-  final int left;
+  final int left, total;
   final VoidCallback onAccept, onDecline;
 
   @override
@@ -435,7 +441,7 @@ class _OfferCard extends ConsumerWidget {
           const SizedBox(height: Sp.s2),
           ClipRRect(
             borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(value: left / offerSeconds, minHeight: Sp.s1, color: c.warning, backgroundColor: c.sunken),
+            child: LinearProgressIndicator(value: total <= 0 ? 0 : left / total, minHeight: Sp.s1, color: c.warning, backgroundColor: c.sunken),
           ),
           const SizedBox(height: Sp.s4),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -466,44 +472,82 @@ class _OfferCard extends ConsumerWidget {
   }
 }
 
-class _ActiveCard extends ConsumerWidget {
-  const _ActiveCard({this.pickup});
+/// The open pickup, pinned above the tab bar until it is completed. One tap opens the order, where the PIN is entered.
+class _PinnedOrder extends ConsumerWidget {
+  const _PinnedOrder({this.pickup, this.more = 0});
   final Pickup? pickup; // null for the sample offer
+  final int more;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(ref.t('aTitle'), style: context.tt.titleMedium),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: Sp.s2, vertical: 2),
-            decoration: BoxDecoration(color: c.infoSubtle, borderRadius: BorderRadius.circular(999)),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.check, size: 16, color: c.info),
-              const SizedBox(width: Sp.s1),
-              Text(ref.t('aChip'), style: context.tt.bodySmall!.copyWith(color: c.info)),
+    final p = pickup;
+    final first = p?.name.split(' ').first ?? ref.t('aName');
+    final status = switch (p?.status) {
+      PickupStatus.ontheway => ref.tw('pinnedS1'),
+      PickupStatus.arrived => ref.tw('pinnedS2'),
+      PickupStatus.verifying => ref.tw('pinnedS3', {'t': p!.price}),
+      PickupStatus.disputed => ref.tw('pinnedS4'),
+      _ => ref.tw('pinnedS0'),
+    };
+    void open() => context.push('/trip', extra: p?.id ?? 'o1').then((_) => ref.read(homeProvider.notifier).afterTrip());
+    return Material(
+      color: c.surface,
+      elevation: 8,
+      shadowColor: Colors.black54,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(Sp.s5)),
+      child: InkWell(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(Sp.s5)),
+        onTap: open,
+        child: Semantics(
+          button: true,
+          label: '${ref.tw('pinnedT')}: ${p?.name ?? ''}. $status',
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s3, Sp.s2, Sp.s3),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Text(ref.tw('pinnedT'), style: context.tt.labelMedium!.copyWith(color: c.textMuted)),
+                if (more > 0) ...[const SizedBox(width: Sp.s2), Text(ref.tw('pinnedMore', {'n': more}), style: context.tt.bodySmall!.copyWith(color: c.info))],
+                const Spacer(),
+                if (p != null && p.phone.isNotEmpty)
+                  IconButton(
+                    tooltip: ref.t('aCall'),
+                    icon: const Icon(Icons.phone_outlined),
+                    constraints: const BoxConstraints(minWidth: Sp.s12, minHeight: Sp.s12),
+                    onPressed: () => callNumber(context, ref, p.phone),
+                  ),
+              ]),
+              Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(p?.name ?? ref.t('aName'), style: context.tt.titleMedium),
+                    Text(p?.area ?? ref.t('aAddr'), style: context.tt.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: Sp.s1),
+                    Text(status, style: context.tt.labelMedium!.copyWith(color: c.primary)),
+                  ]),
+                ),
+                Icon(Icons.chevron_right, color: c.textMuted),
+                const SizedBox(width: Sp.s2),
+              ]),
+              const SizedBox(height: Sp.s2),
+              // The customer holds the PIN. It is the last step, so say so right here.
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: Sp.s3, vertical: Sp.s2),
+                decoration: BoxDecoration(color: c.infoSubtle, borderRadius: Rd.mdR),
+                child: Row(children: [
+                  Icon(Icons.pin_outlined, size: 20, color: c.info),
+                  const SizedBox(width: Sp.s2),
+                  Expanded(child: Text(p == null ? ref.tw('pinnedPinShort') : ref.tw('pinnedPin', {'n': first}), style: context.tt.bodySmall!.copyWith(color: c.info, fontWeight: FontWeight.w600))),
+                  const SizedBox(width: Sp.s2),
+                  Text('• • • •', style: context.tt.titleMedium!.copyWith(color: c.info, letterSpacing: 2)),
+                ]),
+              ),
+              const SizedBox(height: Sp.s2),
+              Padding(padding: const EdgeInsets.only(right: Sp.s2), child: PrimaryButton(label: ref.tw('pinnedOpen'), icon: Icons.local_shipping_outlined, onPressed: open)),
             ]),
           ),
-        ]),
-        const SizedBox(height: Sp.s3),
-        Text(pickup == null ? ref.t('oEst') : ref.ta('estAmt', {'a': pickup!.price}), style: context.tt.titleMedium),
-        Text(ref.t('oNote'), style: context.tt.bodySmall),
-        const SizedBox(height: Sp.s2),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const IconTile(Icons.place_outlined, size: 16),
-          const SizedBox(width: Sp.s3),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(pickup?.name ?? ref.t('aName'), style: context.tt.labelMedium),
-            Text(pickup?.addr ?? ref.t('aAddr'), style: context.tt.bodyMedium),
-          ])),
-        ]),
-        const SizedBox(height: Sp.s3),
-        MessageBanner(kind: MsgKind.info, body: ref.t('aInfo')),
-        const SizedBox(height: Sp.s3),
-        PrimaryButton(label: ref.t('aStart'), icon: Icons.local_shipping_outlined, onPressed: () => context.push('/trip', extra: pickup?.id ?? 'o1').then((_) => ref.read(homeProvider.notifier).afterTrip())),
-        Center(child: TextBtn(label: ref.t('aCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup?.phone ?? kCustomerPhone))),
-      ]),
+        ),
+      ),
     );
   }
 }

@@ -16,6 +16,7 @@ import '../../data/geo_service.dart';
 import '../../data/location_proof.dart';
 import '../../data/vendor_data.dart';
 import 'dispute_widgets.dart';
+import 'rate_customer.dart';
 
 const maxPhotos = 4;
 const minPhotos = 2;
@@ -498,6 +499,7 @@ class _StageView extends ConsumerWidget {
           AnimatedSwitcher(duration: Motion.base, switchInCurve: Motion.curve, child: KeyedSubtree(key: ValueKey(st), child: hero)),
           if (st == PickupStatus.ontheway && !ref.watch(catalogProvider).server) ...[const SizedBox(height: Sp.s3), _TrackingCard(name: first)],
           if (st == PickupStatus.verifying || st == PickupStatus.disputed || st == PickupStatus.done) ...[const SizedBox(height: Sp.s3), const _TotalsCard()],
+          if (st == PickupStatus.done && ref.watch(catalogProvider).server) ...[const SizedBox(height: Sp.s3), RateCustomerCard(pickupId: pickup.id)],
           if (pickup.dispute != null) ...[
             const SizedBox(height: Sp.s3),
             DisputeCard(

@@ -392,8 +392,12 @@ class LabeledField extends StatelessWidget {
     this.onChanged,
     this.minLines,
     this.maxLines = 1,
+    this.enabled = true,
   });
   final int? minLines, maxLines;
+
+  /// False shows the value read-only (greyed, no keyboard).
+  final bool enabled;
   final String label;
   final TextEditingController controller;
   final String? hint, help, error, prefix;
@@ -412,6 +416,7 @@ class LabeledField extends StatelessWidget {
       const SizedBox(height: Sp.s1),
       TextField(
         controller: controller,
+        enabled: enabled,
         keyboardType: keyboard,
         maxLength: maxLength,
         minLines: minLines,
