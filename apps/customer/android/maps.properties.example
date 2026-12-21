@@ -1,0 +1,2 @@
+# Copy to maps.properties (gitignored) and paste the Google Maps key. Build with --dart-define=MAPS_KEY_PRESENT=true
+MAPS_API_KEY=

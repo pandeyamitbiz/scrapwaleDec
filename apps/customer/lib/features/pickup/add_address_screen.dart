@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
@@ -21,6 +22,10 @@ import '../home/common.dart';
 const _fallbackCenter = LatLng(28.6139, 77.2090);
 
 /// Tiles come from OpenStreetMap, as in the vendor app. Swap this for a paid tile service before heavy traffic.
+/// True when the build was given a Google Maps key (`--dart-define=MAPS_KEY_PRESENT=true`, see android/maps.properties.example).
+/// Without it the screen falls back to OpenStreetMap tiles.
+const _google = bool.fromEnvironment('MAPS_KEY_PRESENT');
+
 const _tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 /// Add a pickup address the way quick-commerce apps do it: a full-screen map with the pin in the middle,
@@ -35,6 +40,8 @@ class AddAddressScreen extends ConsumerStatefulWidget {
 
 class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   final _map = MapController();
+  gm.GoogleMapController? _gmap;
+  bool _programmatic = false;
   LatLng _center = _fallbackCenter;
   bool _mapReady = false;
   // True once the pin was put somewhere on purpose: dragged, searched or taken from GPS. The first guess at New Delhi is not a choice.
@@ -84,6 +91,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     _pin.dispose();
     _manual.dispose();
     _map.dispose();
+    _gmap?.dispose();
     super.dispose();
   }
 
@@ -134,10 +142,55 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   void _moveTo(LatLng p, {double zoom = 17}) {
     _center = p;
     _placed = true;
-    if (_mapReady) {
+    if (_google) {
+      _programmatic = true;
+      _gmap?.animateCamera(gm.CameraUpdate.newLatLngZoom(gm.LatLng(p.latitude, p.longitude), zoom));
+    } else if (_mapReady) {
       _map.move(p, zoom);
     }
   }
+
+  // Google Maps camera callbacks: same behaviour as the OSM version (pin sits on the camera centre).
+  void _gStart() {
+    if (_programmatic) return;
+    _placed = true;
+    _settle?.cancel();
+    if (!_moving) setState(() => _moving = true);
+  }
+
+  void _gMove(gm.CameraPosition c) => _center = LatLng(c.target.latitude, c.target.longitude);
+
+  void _gIdle() {
+    if (_programmatic) {
+      _programmatic = false;
+      _resolve(_center);
+      return;
+    }
+    if (!_moving) return;
+    _settle?.cancel();
+    setState(() => _moving = false);
+    _resolve(_center);
+  }
+
+  Widget _googleMap(bool interactive) => gm.GoogleMap(
+    initialCameraPosition: gm.CameraPosition(target: gm.LatLng(_center.latitude, _center.longitude), zoom: 17),
+    minMaxZoomPreference: const gm.MinMaxZoomPreference(5, 20),
+    myLocationEnabled: false,
+    myLocationButtonEnabled: false,
+    zoomControlsEnabled: false,
+    mapToolbarEnabled: false,
+    rotateGesturesEnabled: false,
+    tiltGesturesEnabled: false,
+    scrollGesturesEnabled: interactive,
+    zoomGesturesEnabled: interactive,
+    onMapCreated: (c) {
+      _gmap = c;
+      _mapReady = true;
+    },
+    onCameraMoveStarted: _gStart,
+    onCameraMove: _gMove,
+    onCameraIdle: _gIdle,
+  );
 
   Future<void> _locate({bool silent = false}) async {
     setState(() {
@@ -347,7 +400,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     );
   }
 
-  Widget _mapView(bool interactive) => FlutterMap(
+  Widget _mapView(bool interactive) => _google ? _googleMap(interactive) : FlutterMap(
     mapController: _map,
     options: MapOptions(
       initialCenter: _center,
