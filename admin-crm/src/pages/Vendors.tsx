@@ -3,10 +3,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import { waitingSince, type KycDoc, type Rating, type Vendor } from '../data/types';
+import { waitingSince, type KycDoc, type Rating, type Vendor, type VendorPatch, type VendorPriceRow } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { ChangePlanDialog, ExtendTrialDialog } from './Subscriptions';
+
+/** The file kind as the reviewer reads it. Aadhaar has two photos, front and back. */
+const DOC_LABELS: Record<string, string> = { id_proof: 'Aadhaar front', id_proof_back: 'Aadhaar back' };
+const docLabel = (kind: string) => DOC_LABELS[kind] ?? kind;
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, PendingBadge, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
 
 /** Setup fee state for one vendor. Waived covers vendors who joined before the fee and fees an admin forgave. */
@@ -69,13 +73,13 @@ function DocViewer({ vendorId, doc, onClose }: { vendorId: string; doc: KycDoc; 
     return () => { live = false; if (t) clearTimeout(t); };
   }, [vendorId, doc.id, n]);
   return (
-    <Modal title={doc.kind} onClose={onClose}>
+    <Modal title={docLabel(doc.kind)} onClose={onClose}>
       {err && <div className="banner err" role="alert">{err}</div>}
       {!file && !err && !expired && <Skeleton n={3} />}
       {expired && <div className="banner">The link ran out after 5 minutes. Open the file again to keep reading it.</div>}
       {file && (file.mime === 'application/pdf'
-        ? <iframe title={doc.kind} src={file.url} style={{ width: '100%', height: 420, border: 0 }} />
-        : <img src={file.url} alt={`${doc.kind}, ${doc.fileName}`} style={{ width: '100%', borderRadius: 8 }} />)}
+        ? <iframe title={docLabel(doc.kind)} src={file.url} style={{ width: '100%', height: 420, border: 0 }} />
+        : <img src={file.url} alt={`${docLabel(doc.kind)}, ${doc.fileName}`} style={{ width: '100%', borderRadius: 8 }} />)}
       <div className="hint" style={{ marginTop: 8 }}>This view was written to the audit log. Do not copy, forward or screenshot KYC files.</div>
       <div className="actions">
         {expired && <button className="btn" onClick={() => setN(n + 1)}>Open again</button>}
@@ -86,7 +90,7 @@ function DocViewer({ vendorId, doc, onClose }: { vendorId: string; doc: KycDoc; 
 }
 
 function FlagDialog({ doc, onSave, onClose }: { doc: KycDoc; onSave(note: string): Promise<unknown>; onClose(): void }) {
-  return <ConfirmDialog title={`${doc.kind}: needs a new photo`} danger confirmLabel="Save" reasonLabel="What is wrong with this file? (the vendor will see this)" reasonRequired
+  return <ConfirmDialog title={`${docLabel(doc.kind)}: needs a new photo`} danger confirmLabel="Save" reasonLabel="What is wrong with this file? (the vendor will see this)" reasonRequired
     onConfirm={(r) => onSave(r)} onClose={onClose} />;
 }
 
@@ -159,6 +163,98 @@ function ServiceDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): 
   );
 }
 
+/** Admin edits every detail of a vendor. The shop address cannot be changed in the vendor app, so this is the only place it changes. */
+function EditDetailsDialog({ vendor: v, onDone, onClose }: { vendor: Vendor; onDone(): Promise<void>; onClose(): void }) {
+  const serveOf = (segs: string[]): 'household' | 'industry' | 'both' => (segs.length > 1 ? 'both' : segs[0] === 'Industry' ? 'industry' : 'household');
+  const start = { shop: v.shop, owner: v.owner, phone: v.phone.replace(/\D/g, '').slice(-10), biz: v.biz ?? '', vendorType: v.vendorType ?? 'Individual', gstin: v.gstin ?? '',
+    upiId: v.upiId ?? '', address: v.address ?? '', pincode: v.pincode ?? '', serve: serveOf(v.segments), lat: String(v.lat), lng: String(v.lng) };
+  const [f, setF] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set = (k: keyof typeof start) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  async function go() {
+    const patch: Record<string, unknown> = {};
+    for (const k of Object.keys(start) as (keyof typeof start)[]) {
+      if (f[k] === start[k]) continue;
+      patch[k] = k === 'lat' || k === 'lng' ? Number(f[k]) : f[k];
+    }
+    if (!Object.keys(patch).length) { setErr('Nothing changed.'); return; }
+    setBusy(true); setErr('');
+    try { await repo.vendors.update(v.id, patch as VendorPatch); await onDone(); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
+  const field = (k: keyof typeof start, label: string, extra?: { hint?: string; mono?: boolean }) => (
+    <div className="field"><label htmlFor={`ev-${k}`}>{label}</label>
+      <input id={`ev-${k}`} className={`input${extra?.mono ? ' mono' : ''}`} value={f[k]} onChange={set(k)} />
+      {extra?.hint && <div className="hint">{extra.hint}</div>}</div>);
+  return (
+    <Modal title={`Edit ${v.shop}`} onClose={onClose}>
+      <div className="small">Every change is written to the audit log. Only the fields you change are saved.</div>
+      {field('shop', 'Shop name')}
+      {field('owner', 'Owner name')}
+      {field('phone', 'Mobile number (10 digits)', { mono: true, hint: 'This is how the vendor signs in. If you change it, they must sign in with the new number.' })}
+      <div className="field"><label htmlFor="ev-type">Vendor type</label>
+        <select id="ev-type" className="input" value={f.vendorType} onChange={set('vendorType')}><option>Individual</option><option>Business</option></select></div>
+      {field('biz', 'Business name')}
+      <div className="field"><label htmlFor="ev-serve">Buys from</label>
+        <select id="ev-serve" className="input" value={f.serve} onChange={set('serve')}>
+          <option value="household">Households</option><option value="industry">Industry (Business only)</option><option value="both">Households and industry (Business only)</option></select></div>
+      {field('gstin', 'GSTIN (optional)', { mono: true })}
+      {field('upiId', 'UPI ID (optional)')}
+      <div className="field"><label htmlFor="ev-address">Shop address</label>
+        <textarea id="ev-address" className="input" rows={3} value={f.address} onChange={set('address')} />
+        <div className="hint">Vendors cannot change this in the app. They ask support, and you change it here.</div></div>
+      {field('pincode', 'Shop pincode', { mono: true, hint: 'Must be a pincode we know. Changing it also moves the shop location and city to that pincode unless you edit the location below.' })}
+      <div className="row" style={{ gap: 8 }}>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="ev-lat">Latitude</label><input id="ev-lat" className="input mono" value={f.lat} onChange={set('lat')} /></div>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="ev-lng">Longitude</label><input id="ev-lng" className="input mono" value={f.lng} onChange={set('lng')} /></div>
+      </div>
+      {err && <div className="banner err" role="alert">{err}</div>}
+      <div className="actions">
+        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Edit the vendor's own price per item, in rupees. Clear a box to remove that price. */
+function PriceListDialog({ vendor, rows, onDone, onClose }: { vendor: Vendor; rows: VendorPriceRow[]; onDone(): Promise<void>; onClose(): void }) {
+  const init = Object.fromEntries(rows.map((r) => [r.subtypeId, r.vendorPaise ? String(r.vendorPaise / 100) : '']));
+  const [vals, setVals] = useState<Record<string, string>>(init);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function go() {
+    const out: { subtypeId: string; paise: number | null }[] = [];
+    for (const r of rows) {
+      const t = (vals[r.subtypeId] ?? '').trim();
+      if (t === init[r.subtypeId]) continue;
+      if (t === '') { out.push({ subtypeId: r.subtypeId, paise: null }); continue; }
+      const n = Math.round(Number(t) * 100);
+      if (!Number.isFinite(n) || n <= 0) { setErr(`Enter a price above 0 for ${r.subtype}, or clear it.`); return; }
+      out.push({ subtypeId: r.subtypeId, paise: n });
+    }
+    if (!out.length) { setErr('Nothing changed.'); return; }
+    setBusy(true); setErr('');
+    try { await repo.vendors.setPriceList(vendor.id, out); await onDone(); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
+  return (
+    <Modal title={`${vendor.shop}: price list`} onClose={onClose}>
+      <div className="small">The price this vendor says they pay per unit, in rupees. Customers are quoted our zone price, not this.</div>
+      <div className="stack" style={{ maxHeight: 340, overflow: 'auto', gap: 4 }}>
+        {rows.map((r) => <div key={r.subtypeId} className="row small" style={{ justifyContent: 'space-between' }}>
+          <label htmlFor={`pl-${r.subtypeId}`}>{r.subtype} <span className="muted">{r.category}</span></label>
+          <input id={`pl-${r.subtypeId}`} className="input" style={{ width: 110 }} inputMode="decimal" placeholder="not set" value={vals[r.subtypeId] ?? ''}
+            onChange={(e) => setVals({ ...vals, [r.subtypeId]: e.target.value })} /></div>)}
+      </div>
+      {err && <div className="banner err" role="alert">{err}</div>}
+      <div className="actions">
+        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save'}</button>
+      </div>
+    </Modal>
+  );
+}
+
 /** Orders, ratings and payments for one vendor. A tab shows only if the signed-in role may see that data. */
 /** How many of each star the vendor has, counting what counts in the average (Visible and Comment hidden; not Removed). */
 function StarsHistogram({ rows }: { rows: Rating[] }) {
@@ -188,6 +284,8 @@ function StarsHistogram({ rows }: { rows: Rating[] }) {
 type Tab = 'orders' | 'ratings' | 'payments' | 'pricelist';
 function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(t: Tab): void }) {
   const { can } = useAuth();
+  const qc = useQueryClient();
+  const [plOpen, setPlOpen] = useState(false);
   const tabs = [
     { key: 'orders' as const, label: 'Orders', ok: can('orders.view') },
     { key: 'ratings' as const, label: 'Ratings', ok: can('ratings.moderate') },
@@ -236,6 +334,8 @@ function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(
               <td className="mono">{x.id}</td><td>{x.plan}</td><td className="right">{rupees(x.amountPaise)}</td><td>{x.status}</td><td>{when(x.at)}</td></tr>)}</tbody></>}
         </table>
       )}
+      {active === 'pricelist' && can('vendors.edit') && plist.data && <div style={{ marginTop: 8 }}><button className="btn sm" onClick={() => setPlOpen(true)}>Edit prices</button></div>}
+      {plOpen && plist.data && <PriceListDialog vendor={vendor} rows={plist.data} onDone={async () => { await qc.invalidateQueries(); }} onClose={() => setPlOpen(false)} />}
       {active === 'pricelist' && <div className="hint" style={{ marginTop: 8 }}>The vendor sees this in the app under My price list. Our price is the one customers are quoted, shown for the first pincode this vendor serves. Only admins see other vendors' lists.</div>}
       {q.data && q.data.length === 0 && <div className="empty">Nothing yet for this vendor.</div>}
     </div>
@@ -252,6 +352,7 @@ export function VendorDetailPage() {
   const [del, setDel] = useState<KycDoc | null>(null);
   const [rowErr, setRowErr] = useState('');
   const [svcOpen, setSvcOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('orders');
   const { data: v, error, isLoading, refetch } = useQuery({ queryKey: ['vendor', id], queryFn: () => repo.vendors.get(id) });
   const done = async () => { await qc.invalidateQueries(); };
@@ -264,7 +365,7 @@ export function VendorDetailPage() {
   };
   const flagged = v.kycDocs.filter((d) => d.review?.ok === false);
   const allOk = v.kycDocs.length > 0 && v.kycDocs.every((d) => d.review?.ok === true);
-  const draftReason = flagged.map((d) => `${d.kind}: ${d.review?.note}`).join('\n');
+  const draftReason = flagged.map((d) => `${docLabel(d.kind)}: ${d.review?.note}`).join('\n');
 
   return (
     <>
@@ -285,15 +386,20 @@ export function VendorDetailPage() {
         Suspended {when(v.suspended.at)} by {v.suspended.by}: {v.suspended.reason}. Their fee plan ({v.planName}, {v.sub}) is unchanged.</div>}
       <div className="grid g2">
         <div className="card">
-          <h2>Shop</h2>
+          <div className="row" style={{ justifyContent: 'space-between' }}><h2>Shop</h2>{can('vendors.edit') && <button className="btn sm" onClick={() => setEditOpen(true)}>Edit details</button>}</div>
           <dl className="kv">
             <dt>KYC</dt><dd><KycBadge s={v.kyc} /> {v.suspended && <SuspendedBadge />} {v.pending && <PendingBadge />}</dd>
             <dt>Setup fee</dt><dd><SetupFeeBadge v={v} />{v.setupFee.paidAt && <span className="muted small"> paid {when(v.setupFee.paidAt)}</span>}</dd>
+            <dt>Owner</dt><dd>{v.owner} · <span className="mono">{v.phone}</span></dd>
+            <dt>Type</dt><dd>{v.vendorType ?? <span className="muted">Not set</span>}{v.biz ? ` · ${v.biz}` : ''}</dd>
+            <dt>UPI</dt><dd>{v.upiId ?? <span className="muted">Not given</span>}</dd>
+            <dt>Address</dt><dd>{v.address ?? <span className="muted">Not given</span>}{v.pincode && <span className="muted"> · {v.pincode}</span>}</dd>
+            <dt>Location</dt><dd className="mono small">{v.lat.toFixed(5)}, {v.lng.toFixed(5)}</dd>
             <dt>City</dt><dd>{v.city}</dd>
             <dt>GSTIN</dt><dd>{v.gstin ?? <span className="muted">Not given</span>}</dd>
             <dt>Serves</dt><dd>{v.segments.join(' and ')}</dd>
             <dt>Takes</dt><dd>{v.categories.join(', ')}</dd>
-            <dt>Pincodes</dt><dd>{v.servicePincodes.length ? <span className="mono">{v.servicePincodes.join(', ')}</span> : <span className="muted">None. This vendor gets no orders.</span>} {can('vendors.kyc') && <button className="btn sm" onClick={() => setSvcOpen(true)}>Change</button>}</dd>
+            <dt>Pincodes</dt><dd>{v.servicePincodes.length ? <span className="mono">{v.servicePincodes.join(', ')}</span> : <span className="muted">None. This vendor gets no orders.</span>} {(can('vendors.edit') || can('vendors.kyc')) && <button className="btn sm" onClick={() => setSvcOpen(true)}>Change</button>}</dd>
             <dt>Joined</dt><dd>{when(v.joinedAt)}</dd>
           </dl>
           <h2 style={{ marginTop: 16 }}>KYC files</h2>
@@ -301,17 +407,17 @@ export function VendorDetailPage() {
             <tbody>
               {v.kycDocs.map((d) => (
                 <tr key={d.id}>
-                  <td>{d.kind}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div>
+                  <td>{docLabel(d.kind)}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div>
                     {d.review && <div className="small" style={{ marginTop: 4 }}>
                       <Badge tone={d.review.ok ? 'good' : 'bad'}>{d.review.ok ? 'OK' : 'Needs a new photo'}</Badge>{' '}
                       <span className="muted">{d.review.by}, {when(d.review.at)}{d.review.note ? `: ${d.review.note}` : ''}</span></div>}</td>
                   <td className="right">{can('vendors.kyc')
                     ? <div className="row" style={{ justifyContent: 'flex-end' }}>
                         <button className="btn sm" onClick={() => setDoc(d)}>View</button>
-                        <button className="btn sm" disabled={d.review?.ok === true} onClick={() => review(d, true)} aria-label={`Mark ${d.kind} OK`}>OK</button>
-                        <button className="btn sm danger" onClick={() => setFlag(d)} aria-label={`Mark ${d.kind} as needing a new photo`}>New photo</button>
-                        {d.review && <button className="btn sm" onClick={() => review(d, null)} aria-label={`Clear review of ${d.kind}`}>Clear</button>}
-                        <button className="btn sm danger" onClick={() => setDel(d)} aria-label={`Delete ${d.kind} permanently`}>Delete</button>
+                        <button className="btn sm" disabled={d.review?.ok === true} onClick={() => review(d, true)} aria-label={`Mark ${docLabel(d.kind)} OK`}>OK</button>
+                        <button className="btn sm danger" onClick={() => setFlag(d)} aria-label={`Mark ${docLabel(d.kind)} as needing a new photo`}>New photo</button>
+                        {d.review && <button className="btn sm" onClick={() => review(d, null)} aria-label={`Clear review of ${docLabel(d.kind)}`}>Clear</button>}
+                        <button className="btn sm danger" onClick={() => setDel(d)} aria-label={`Delete ${docLabel(d.kind)} permanently`}>Delete</button>
                       </div>
                     : <span className="muted small">Needs KYC permission</span>}</td>
                 </tr>
@@ -342,13 +448,14 @@ export function VendorDetailPage() {
       {dlg === 'plan' && <ChangePlanDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
       {dlg === 'trial' && <ExtendTrialDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
       <VendorTabs vendor={v} tab={tab} setTab={setTab} />
+      {editOpen && <EditDetailsDialog vendor={v} onDone={done} onClose={() => setEditOpen(false)} />}
       {svcOpen && <ServiceDialog vendor={v} onDone={done} onClose={() => setSvcOpen(false)} />}
       {doc && <DocViewer vendorId={v.id} doc={doc} onClose={() => setDoc(null)} />}
       {dlg === 'approve' && <ConfirmDialog title="Approve this vendor?" confirmLabel="Approve" body={`${v.shop} can go online and receive orders once their fee plan is in order.`}
         onConfirm={async () => { await repo.vendors.decideKyc(v.id, 'Approved', ''); await done(); }} onClose={() => setDlg(null)} />}
       {flag && <FlagDialog doc={flag} onSave={(note) => repo.vendors.reviewDoc(v.id, flag.id, false, note).then(done)} onClose={() => setFlag(null)} />}
-      {del && <ConfirmDialog title={`Delete ${del.kind} permanently?`} danger confirmLabel="Delete file"
-        body={<>The file <b>{del.fileName}</b> is erased and cannot be recovered. The vendor will see {del.kind} as missing and upload it again.{v.kyc !== 'Rejected' && ' Their KYC goes back to Rejected until they resubmit.'}</>}
+      {del && <ConfirmDialog title={`Delete ${docLabel(del.kind)} permanently?`} danger confirmLabel="Delete file"
+        body={<>The file <b>{del.fileName}</b> is erased and cannot be recovered. The vendor will see {docLabel(del.kind)} as missing and upload it again.{v.kyc !== 'Rejected' && ' Their KYC goes back to Rejected until they resubmit.'}</>}
         reasonLabel="Why is it being deleted? (the vendor sees this, and it is kept in the audit log)" reasonRequired
         onConfirm={async (r) => { await repo.vendors.deleteDoc(v.id, del.id, r); await done(); }} onClose={() => setDel(null)} />}
       {dlg === 'reject' && <RejectDialog vendor={v} draft={draftReason}

@@ -1,7 +1,7 @@
 import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
-  Vendor, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption,
+  Vendor, VendorPatch, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption,
 } from './types';
 
 /**
@@ -52,6 +52,12 @@ export interface Repo {
     /** Suspend needs a reason and an Approved vendor. Reinstate needs none. Does not touch the fee plan. */
     setSuspended(id: string, suspended: boolean, reason?: string): Promise<void>;
     /** The pincodes this vendor serves. Matching offers a vendor only orders from these. */
+    /** Edit any vendor detail. Only the fields given change; each change is audited old to new. Needs vendors.edit. Phone must be a free 10 digit number. */
+    update(id: string, patch: VendorPatch): Promise<Vendor>;
+    /** Set (paise) or clear (null) the vendor's own price per item. Audited. */
+    setPriceList(id: string, rows: { subtypeId: string; paise: number | null }[]): Promise<void>;
+    /** Support override: take a vendor online or offline. */
+    setOnline(id: string, online: boolean): Promise<void>;
     setServicePincodes(id: string, pincodes: string[]): Promise<void>;
     setCategories(id: string, categoryNames: string[]): Promise<void>;
     /** Marks the one-time setup fee as handled by hand (paid offline, or forgiven). Audited. */
@@ -179,6 +185,8 @@ export interface Repo {
     zones(city: string, p: ListParams): Promise<Page<ZoneRateRow>>;
     zone(zoneId: string, segment: Segment): Promise<ZoneRates>;
     item(zoneId: string, subtypeId: string, p: ListParams): Promise<Page<ItemVendorRate>>;
+    /** Every vendor serving the zone (who buys this segment) with their price for each item, to compare side by side. Capped at 40 vendors, best-rated first. */
+    compare(zoneId: string, segment: Segment): Promise<ZoneCompare>;
   };
   /** Orders waiting for a vendor to be picked by hand. Feeds the header bell; the live stream (/v1/admin/stream) says when to ask again. */
   alerts: { list(): Promise<{ count: number; items: { orderId: string; area: string; pincode: string; city: string; status: string; slot: string; at: string }[] }> };
@@ -205,6 +213,8 @@ export interface BulkPreview { count: number; zones: number; sample: { zone: str
 export interface CityRateRow { id: string; name: string; vendors: number; withRates: number }
 export interface ZoneRateRow { id: string; name: string; city: string; vendors: number; withRates: number }
 export interface ZoneRates { zone: { id: string; city: string; name: string }; ours: Record<string, number>; rates: Record<string, ZoneQuote> }
+export interface CompareVendor { id: string; shop: string; owner: string; kyc: string; sub: string; rating: number; items: number }
+export interface ZoneCompare { zone: { id: string; city: string; name: string }; ours: Record<string, number>; vendors: CompareVendor[]; total: number; rates: Record<string, Record<string, number>> }
 export interface ItemVendorRate { id: string; shop: string; owner: string; phone: string; kyc: string; sub: string; paise: number; updatedAt: string }
 export type RazorpaySource = 'crm' | 'env' | null;
 export interface RazorpayModeStatus { keyIdHint?: string; keyIdSource: RazorpaySource; secretSet: boolean; secretSource: RazorpaySource; webhookSet: boolean; webhookSource: RazorpaySource; ready: boolean }

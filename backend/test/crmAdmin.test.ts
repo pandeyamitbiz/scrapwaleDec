@@ -118,6 +118,13 @@ describe('price pages that scale', () => {
     const who = (await rpc(c, 'vrates.item', 'z1', 'news', { page: 1, pageSize: 10 })).json().result;
     expect(who.total).toBe(2);
     expect(who.rows.map((r: any) => r.id)).toEqual(['V2', 'V1']);
+    const cmp = (await rpc(c, 'vrates.compare', 'z1', 'Household')).json().result;
+    expect(cmp.total).toBe(2);
+    expect(cmp.vendors.map((v: any) => v.id).sort()).toEqual(['V1', 'V2']);
+    expect(cmp.rates.news).toEqual({ V1: 800, V2: 1000 });
+    expect(cmp.ours.news).toBe(1000);
+    expect((await rpc(await signIn('mkt@t.test'), 'vrates.compare', 'z1', 'Household')).statusCode).toBe(200); // marketing may see vendors
+    expect((await rpc(c, 'vrates.compare', 'z1', 'Bogus')).statusCode).toBe(400);
   });
 });
 
@@ -169,5 +176,46 @@ describe('settings sections save only what changed', () => {
     expect(log.length).toBe(1);
     expect(log[0].target).toContain('trial_days: 30 to 45');
     expect(log[0].target).not.toContain('9876543210');
+  });
+});
+
+describe('admin edits vendor details', () => {
+  it('changes any field, validates, audits old to new with secrets masked, and checks permissions', async () => {
+    const c = await signIn();
+    await addVendor('V1'); await addVendor('V2');
+    await pool.query(`update vendors set phone = '+91 98765 43210' where id = 'V2'`);
+    expect((await rpc(await signIn('ops@t.test'), 'vendors.update', 'V1', { shop: 'X' })).statusCode).toBe(403);
+    expect((await rpc(c, 'vendors.update', 'V1', { shop: ' ' })).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.update', 'V1', { phone: '12345' })).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.update', 'V1', { phone: '9876543210' })).statusCode).toBe(400); // belongs to V2
+    expect((await rpc(c, 'vendors.update', 'V1', { pincode: '999999' })).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.update', 'V1', { gstin: 'bad' })).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.update', 'V1', { vendorType: 'Individual', serve: 'both' })).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.update', 'V1', { shop: 'Shop V1' })).statusCode).toBe(400); // nothing changed
+    const r = await rpc(c, 'vendors.update', 'V1', { shop: 'New Kabadi', owner: 'Raju', phone: '9123456780', vendorType: 'Business', biz: 'Raju Traders',
+      upiId: 'raju@okaxis', address: '12 Market Rd, Rohini', pincode: '110086' });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().result).toMatchObject({ shop: 'New Kabadi', phone: '+91 9123456780', vendorType: 'Business', address: '12 Market Rd, Rohini', pincode: '110086', lat: 28.6, lng: 77.1 });
+    const log = (await pool.query(`select target from audit_log where action = 'Vendor details edited'`)).rows[0].target as string;
+    expect(log).toContain('shop: Shop V1 to New Kabadi');
+    expect(log).toContain('address: empty to 12 Market Rd, Rohini');
+    expect(log).toContain('...6780');
+    expect(log).not.toContain('9123456780');
+    expect(log).not.toContain('raju@okaxis');
+  });
+  it('edits the price list per item and sets a vendor offline, audited', async () => {
+    const c = await signIn();
+    await addVendor('V1');
+    expect((await rpc(await signIn('mkt@t.test'), 'vendors.setPriceList', 'V1', [{ subtypeId: 'news', paise: 900 }])).statusCode).toBe(403);
+    expect((await rpc(c, 'vendors.setPriceList', 'V1', [{ subtypeId: 'news', paise: 0 }])).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.setPriceList', 'V1', [{ subtypeId: 'nope', paise: 900 }])).statusCode).toBe(400);
+    expect((await rpc(c, 'vendors.setPriceList', 'V1', [{ subtypeId: 'news', paise: 900 }, { subtypeId: 'iron', paise: 2500 }])).statusCode).toBe(200);
+    expect((await rpc(c, 'vendors.setPriceList', 'V1', [{ subtypeId: 'iron', paise: null }])).statusCode).toBe(200);
+    const rows = (await pool.query(`select subtype_id, paise from vendor_price_list where vendor_id = 'V1'`)).rows;
+    expect(rows).toEqual([{ subtype_id: 'news', paise: 900 }]);
+    expect((await pool.query(`select count(*)::int as n from audit_log where action = 'Vendor price list edited'`)).rows[0].n).toBe(2);
+    expect((await rpc(c, 'vendors.setOnline', 'V1', false)).statusCode).toBe(200);
+    expect((await pool.query(`select online from vendors where id = 'V1'`)).rows[0].online).toBe(false);
+    expect((await rpc(c, 'vendors.setOnline', 'V1', false)).statusCode).toBe(400);
   });
 });
