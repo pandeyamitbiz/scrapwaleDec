@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { HttpError, bad, pool } from '../db.js';
 import { getSecret } from '../secrets.js';
 import { text } from './common.js';
+import { resolvePlace } from './locale.js';
 
 const hits = new Map<string, number[]>();
 function limit(user: string) {
@@ -15,15 +16,15 @@ const part = (comps: any[], ...types: string[]) => {
   return null;
 };
 
-/** One Google result, split into the pieces an address form wants. `served` says whether we pick up from its pincode. */
+/** One Google result, split into the pieces an address form wants. `served` says whether it is in an active city (any pincode there is accepted). */
 async function shape(r: any) {
   const comps = (r.address_components ?? []) as any[];
   const pincode = part(comps, 'postal_code');
-  const area = (pincode ? (await pool.query(
-    'select p.area, p.city from pincodes p join cities c on c.name = p.city where p.pincode = $1 and c.active', [pincode])).rows[0] : undefined) as { area: string; city: string } | undefined;
+  const lat = r.geometry.location.lat as number, lng = r.geometry.location.lng as number;
+  const place = pincode ? await resolvePlace(pool, pincode, { lat, lng }) : null;
   return {
     label: r.formatted_address as string,
-    lat: r.geometry.location.lat as number, lng: r.geometry.location.lng as number,
+    lat, lng,
     pincode,
     // The pieces Google knows. House, floor and landmark are what the customer adds.
     house: [part(comps, 'subpremise'), part(comps, 'street_number'), part(comps, 'premise')].filter(Boolean).join(', ') || null,
@@ -31,7 +32,7 @@ async function shape(r: any) {
     locality: part(comps, 'sublocality_level_1', 'sublocality', 'neighborhood', 'sublocality_level_2'),
     city: part(comps, 'locality', 'administrative_area_level_2'),
     state: part(comps, 'administrative_area_level_1'),
-    served: !!area, servedArea: area?.area ?? null,
+    served: !!place, servedArea: place?.known ? place.area : null,
   };
 }
 

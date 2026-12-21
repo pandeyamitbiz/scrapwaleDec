@@ -1,6 +1,7 @@
 import type { Db } from './db.js';
 import { HttpError, bad } from './db.js';
 import { km } from './geo.js';
+import { cityRate } from './customer/locale.js';
 import type { PoolClient } from 'pg';
 import { emitToCustomerOf, emitToVendor } from './notifications/emit.js';
 
@@ -235,7 +236,7 @@ export interface NewOrderItem { subtypeId: string; estKg: number }
  * No zone price for an item means that item cannot be priced and an admin must set the rate.
  */
 export async function createOrder(db: PoolClient, input: {
-  customerId: string; items: NewOrderItem[]; pincode?: string; lat: number; lng: number; area?: string; slot?: string; actor?: string; matchNow?: boolean;
+  customerId: string; items: NewOrderItem[]; pincode?: string; city?: string; lat: number; lng: number; area?: string; slot?: string; actor?: string; matchNow?: boolean;
 }) {
   const cust = (await db.query('select * from customers where id = $1', [input.customerId])).rows[0];
   if (!cust) throw bad('Unknown customer.');
@@ -246,19 +247,20 @@ export async function createOrder(db: PoolClient, input: {
   const served = pin && pin.active && pin.zactive;
   const why = !input.pincode ? 'No pincode on the order.' : !pin ? `Pincode ${input.pincode} is not in any zone.` : !served ? `Pincode ${input.pincode} is switched off.`
     : `Pincode ${pin.pincode} (${pin.area}) is in zone ${pin.zname}.`;
-  const lines: { s: any; kg: number; rate: number }[] = [];
+  const lines: { s: any; kg: number; rate: number; est: number }[] = [];
   for (const it of input.items) {
     const s = (await db.query('select s.*, c.name as cname from subtypes s join categories c on c.id = s.category_id where s.id = $1', [it.subtypeId])).rows[0];
     if (!s) throw bad(`Unknown item ${it.subtypeId}.`);
     const rate = served ? (await db.query('select paise from prices where subtype_id = $1 and zone_id = $2 and segment = $3', [it.subtypeId, pin.zone_id, cust.segment])).rows[0]?.paise ?? 0 : 0;
-    lines.push({ s, kg: it.estKg, rate });
+    // No zone for this pincode: show the lowest price in the city as an estimate. The order still goes to an admin, who sets the real rate.
+    lines.push({ s, kg: it.estKg, rate, est: rate || await cityRate(db, input.city ?? pin?.city ?? cust.city ?? null, it.subtypeId, cust.segment) });
   }
   const priced = served && lines.every((l) => l.rate > 0);
-  const est = lines.reduce((a, l) => a + Math.round(l.kg * l.rate), 0);
+  const est = lines.reduce((a, l) => a + Math.round(l.kg * l.est), 0);
   await db.query(
     `insert into orders (id, customer_id, customer, phone, segment, city, area, status, slot, estimate_paise, lat, lng, pincode, zone_id, zone_name, zone_why, handled_by, needs_admin)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-    [id, cust.id, cust.name, cust.phone, cust.segment, pin?.city ?? cust.city, input.area ?? pin?.area ?? 'Outside all zones',
+    [id, cust.id, cust.name, cust.phone, cust.segment, pin?.city ?? input.city ?? cust.city, input.area ?? pin?.area ?? 'Outside all zones',
       input.slot && input.slot !== 'ASAP' ? 'Scheduled' : 'Searching', input.slot ?? 'ASAP', est, input.lat, input.lng, served ? pin.pincode : (input.pincode ?? null),
       served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced]);
   let idx = 0;
