@@ -1,7 +1,7 @@
 import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
-  Vendor, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption,
+  Vendor, VendorPatch, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption,
 } from './types';
 
 /**
@@ -52,6 +52,12 @@ export interface Repo {
     /** Suspend needs a reason and an Approved vendor. Reinstate needs none. Does not touch the fee plan. */
     setSuspended(id: string, suspended: boolean, reason?: string): Promise<void>;
     /** The pincodes this vendor serves. Matching offers a vendor only orders from these. */
+    /** Edit any vendor detail. Only the fields given change; each change is audited old to new. Needs vendors.edit. Phone must be a free 10 digit number. */
+    update(id: string, patch: VendorPatch): Promise<Vendor>;
+    /** Set (paise) or clear (null) the vendor's own price per item. Audited. */
+    setPriceList(id: string, rows: { subtypeId: string; paise: number | null }[]): Promise<void>;
+    /** Support override: take a vendor online or offline. */
+    setOnline(id: string, online: boolean): Promise<void>;
     setServicePincodes(id: string, pincodes: string[]): Promise<void>;
     setCategories(id: string, categoryNames: string[]): Promise<void>;
     /** Marks the one-time setup fee as handled by hand (paid offline, or forgiven). Audited. */
