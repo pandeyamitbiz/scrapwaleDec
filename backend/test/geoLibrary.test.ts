@@ -7,7 +7,7 @@ import { reset } from './fixture.js';
 import { cleanOffice, groupPincodes, loadDistrict, lookupPincode, resolveDistrict } from '../src/geo/library.js';
 import { dataGovOffices, type OfficeRow } from '../src/geo/source.js';
 import { resolvePlace } from '../src/customer/locale.js';
-import { loadNcr } from '../src/handlers/geo.js';
+import { loadNcr, seedGeoIfEmpty } from '../src/handlers/geo.js';
 
 let app: FastifyInstance;
 beforeAll(async () => { app = await buildApp(); });
@@ -85,6 +85,10 @@ describe('loading the library', () => {
     expect(await count('geo_districts')).toBe(27);
     expect(await count('geo_states')).toBe(3);
     expect(await count('geo_pincodes')).toBe(461);
+  });
+  it('loads NCR on first start only when the library is empty', async () => {
+    expect(await seedGeoIfEmpty()).toEqual({ districts: 27, pincodes: 461, failed: [] });
+    expect(await seedGeoIfEmpty()).toBeNull();
   });
   it('reads the same columns from the data.gov.in API, a page at a time', async () => {
     const calls: string[] = [];
