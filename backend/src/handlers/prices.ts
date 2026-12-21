@@ -130,6 +130,23 @@ export const prices: Record<string, Handler> = {
     return { zone, ours: Object.fromEntries(ours.map((r) => [r.subtype_id, r.paise])),
       rates: Object.fromEntries(rows.map((r) => [r.subtype_id, { avgPaise: r.avg, minPaise: r.lo, maxPaise: r.hi, vendors: r.n }])) };
   }),
+  /** Every vendor in a zone with their price per item, for a side by side table. `rates[subtypeId][vendorId]` = paise. */
+  'vrates.compare': h(['pricing.edit', 'vendors.view'], async (ctx, zoneId: string, segment: string) => {
+    need(SEGMENTS.includes(segment), 'Pick a segment.');
+    const zone = (await ctx.db.query('select id, city, name from zones where id = $1', [zoneId])).rows[0];
+    need(zone, 'Zone not found.');
+    const inZone = `exists (select 1 from vendor_service_pincodes sp join pincodes x on x.pincode = sp.pincode where sp.vendor_id = v.id and x.zone_id = $1) and $2 = any(v.segments)`;
+    const total = (await ctx.db.query(`select count(*)::int as n from vendors v where ${inZone} and exists (select 1 from vendor_price_list pl where pl.vendor_id = v.id)`, [zoneId, segment])).rows[0].n as number;
+    const vs = (await ctx.db.query(
+      `select v.id, v.shop, v.owner, v.kyc, v.sub, v.rating, (select count(*)::int from vendor_price_list pl where pl.vendor_id = v.id) as items
+         from vendors v where ${inZone} and exists (select 1 from vendor_price_list pl where pl.vendor_id = v.id) order by v.rating desc, v.id limit 40`, [zoneId, segment])).rows;
+    const ours = (await ctx.db.query('select subtype_id, paise from prices where zone_id = $1 and segment = $2', [zoneId, segment])).rows;
+    const rows = (await ctx.db.query('select vendor_id, subtype_id, paise from vendor_price_list where vendor_id = any($1)', [vs.map((v) => v.id)])).rows;
+    const rates: Record<string, Record<string, number>> = {};
+    for (const r of rows) (rates[r.subtype_id] ??= {})[r.vendor_id] = r.paise;
+    return { zone, ours: Object.fromEntries(ours.map((r) => [r.subtype_id, r.paise])), total,
+      vendors: vs.map((v) => ({ id: v.id, shop: v.shop, owner: v.owner, kyc: v.kyc, sub: v.sub, rating: Number(v.rating), items: v.items })), rates };
+  }),
   /** Which vendors quote one item in one zone, and at what rate. */
   'vrates.item': h(['pricing.edit', 'vendors.view'], (ctx, zoneId: string, subtypeId: string, p) => paged(ctx, {
     select: '*', from: `(select v.id, v.shop, v.owner, v.phone, v.kyc, v.sub, pl.paise, pl.updated_at from vendor_price_list pl join vendors v on v.id = pl.vendor_id

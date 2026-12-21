@@ -61,15 +61,25 @@ export const system: Record<string, Handler> = {
     };
   }),
   'settings.get': h('settings.edit', async (ctx) => Object.fromEntries((await ctx.db.query('select * from settings')).rows.map((r) => [r.key, r.value]))),
+  /** Saves only the keys you send, and only those whose value changed. Each change is audited as old to new. */
   'settings.save': h('settings.edit', async (ctx, s: Record<string, string>) => {
-    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'shortlist_size', 'max_split_vendors']) need(/^\d+$/.test(s[k] ?? ''), `${k.replaceAll('_', ' ')} must be a whole number.`);
+    s = { ...s };
+    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'shortlist_size', 'max_split_vendors']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]), `${k.replaceAll('_', ' ')} must be a whole number.`);
     for (const k of ['match_radius_km', 'customer_wait_s']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]) && +s[k] > 0, `${k.replaceAll('_', ' ')} must be a whole number above 0.`);
-    need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
-    need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
+    if (s.shortlist_size !== undefined) need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
+    if (s.max_split_vendors !== undefined) need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
     if (s.admin_whatsapp !== undefined) s.admin_whatsapp = s.admin_whatsapp.trim() ? waPhone(s.admin_whatsapp) : '';
-    // The offer window has its own Super Admin call, so a stale copy here can never overwrite it.
-    for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_') && k !== 'offer_timeout_s') await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
-    await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
+    const old = Object.fromEntries((await ctx.db.query('select * from settings')).rows.map((r) => [r.key, r.value as string]));
+    const changes: string[] = [];
+    for (const [k, v] of Object.entries(s)) {
+      // The offer window has its own Super Admin call, so a stale copy here can never overwrite it.
+      if (k.startsWith('razorpay_') || k === 'vendor_setup_fee' || k === 'offer_timeout_s') continue;
+      if ((old[k] ?? '') === String(v)) continue;
+      await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
+      const show = (x: string | undefined) => (k === 'admin_whatsapp' ? (x ? `...${x.slice(-4)}` : 'empty') : x === undefined || x === '' ? 'empty' : x);
+      changes.push(`${k}: ${show(old[k])} to ${show(String(v))}`);
+    }
+    if (changes.length) await audit(ctx.db, ctx.actor, 'Settings changed', changes.join('; '));
   }),
   /** How long a vendor has to accept before the order goes to the next one. Anyone with settings can read it; only a Super Admin can change it. */
   'settings.getOfferTimeout': h('settings.edit', async (ctx) => ({ seconds: await setting(ctx.db, 'offer_timeout_s', 300), canEdit: await isSuperActor(ctx) })),
@@ -183,13 +193,14 @@ export const system: Record<string, Handler> = {
     await ctx.db.query('update notification_templates set title_en=$2, body_en=$3, title_hi=$4, body_hi=$5, active=$6, updated_at=now(), updated_by=$7 where id=$1',
       [t.id, t.titleEn.trim(), t.bodyEn.trim(), t.titleHi.trim(), t.bodyHi.trim(), t.active, ctx.actor]);
     await audit(ctx.db, ctx.actor, 'Template edited', `${cur.event} (${cur.channel})`);
+    if (cur.active !== t.active) await audit(ctx.db, ctx.actor, `Template ${t.active ? 'activated' : 'deactivated'}`, `${cur.event} (${cur.channel})`);
   }),
 
   'roles.list': h('roles.edit', async (ctx): Promise<Role[]> => {
     const sup = await isSuperActor(ctx);
     const rs = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as members from roles r order by r.locked desc, r.name')).rows.filter((r) => sup || !r.locked);
     const ps = (await ctx.db.query('select * from role_permissions')).rows;
-    return rs.map((r) => ({ id: r.id, name: r.name, locked: r.locked, members: r.members, permissions: r.locked ? [...ALL_PERMS] : ps.filter((p) => p.role_id === r.id).map((p) => p.permission) }));
+    return rs.map((r) => ({ id: r.id, name: r.name, locked: r.locked, active: r.active, members: r.members, permissions: r.locked ? [...ALL_PERMS] : ps.filter((p) => p.role_id === r.id).map((p) => p.permission) }));
   }),
   'roles.save': h('roles.edit', async (ctx, r: Role) => {
     const cur = (await ctx.db.query('select * from roles where id = $1', [r.id])).rows[0];
@@ -202,12 +213,14 @@ export const system: Record<string, Handler> = {
     for (const p of r.permissions) await ctx.db.query('insert into role_permissions (role_id, permission) values ($1,$2)', [r.id, p]);
     await audit(ctx.db, ctx.actor, cur ? 'Role changed' : 'Role added', `${name}: ${r.permissions.length} permissions`);
   }),
-  'roles.remove': h('roles.edit', async (ctx, id: string) => {
-    const r = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as n from roles r where id = $1', [id])).rows[0]; if (!r) throw notFound(id);
-    need(!r.locked, 'Super Admin cannot be deleted.');
-    need(r.n === 0, `${r.n} staff still have this role. Move them to another role first.`);
-    await ctx.db.query('delete from roles where id = $1', [id]);
-    await audit(ctx.db, ctx.actor, 'Role deleted', r.name);
+  /** Roles are switched off, never deleted. A role with active staff cannot be switched off, and an inactive role cannot be given to anyone. */
+  'roles.setActive': h('roles.edit', async (ctx, id: string, active: boolean) => {
+    const r = (await ctx.db.query(`select r.*, (select count(*) from staff s where s.role_id = r.id and s.active)::int as n from roles r where id = $1`, [id])).rows[0]; if (!r) throw notFound(id);
+    need(!r.locked, 'Super Admin cannot be switched off.');
+    need(r.active !== !!active, `${r.name} is already ${active ? 'active' : 'inactive'}.`);
+    if (!active) need(r.n === 0, `${r.n} active staff still have this role. Move or disable them first.`);
+    await ctx.db.query('update roles set active = $2 where id = $1', [id, !!active]);
+    await audit(ctx.db, ctx.actor, active ? 'Role activated' : 'Role deactivated', r.name);
   }),
   'staff.list': h('roles.edit', async (ctx) => (await ctx.db.query('select s.*, r.name as role from staff s join roles r on r.id = s.role_id where $1 or not r.locked order by s.added_at, s.email', [await isSuperActor(ctx)])).rows.map((s) => ({
     email: s.email, name: s.name, role: s.role, active: s.active, addedAt: iso(s.added_at)!, authenticatorResetAt: iso(s.authenticator_reset_at) }))),
@@ -219,6 +232,7 @@ export const system: Record<string, Handler> = {
     const sup = await isSuperActor(ctx);
     const cur = (await ctx.db.query('select s.*, r.name as role, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [mail])).rows[0];
     if (cur?.locked && !sup) throw notFound(mail);
+    need(role.active || cur?.role === role.name, `${role.name} is inactive. Activate it first or pick another role.`);
     need(sup || !role.locked, 'Only a Super Admin can give the Super Admin role.');
     if (!cur) {
       const pw = newToken().slice(0, 12);

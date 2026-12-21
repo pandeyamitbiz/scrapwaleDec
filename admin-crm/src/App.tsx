@@ -138,6 +138,7 @@ export function App() {
               <Route path="health" element={<Guard perm="health.view"><HealthPage /></Guard>} />
               <Route path="audit" element={<Guard perm="audit.view"><AuditPage /></Guard>} />
               <Route path="settings" element={<Guard perm="settings.edit"><SettingsPage /></Guard>} />
+              <Route path="settings/:section" element={<Guard perm="settings.edit"><SettingsPage /></Guard>} />
               <Route path="*" element={<div className="empty">This page does not exist.</div>} />
             </Routes>
           </Shell>

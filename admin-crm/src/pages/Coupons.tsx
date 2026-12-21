@@ -15,7 +15,7 @@ export function CouponsPage() {
   const refresh = async () => { await qc.invalidateQueries(); };
   if (error) return <ErrorBox error={error} retry={() => refetch()} />;
   if (isLoading || !data) return <Skeleton n={5} />;
-  const state = (c: Coupon) => !c.active ? ['Off', 'mute'] as const : c.validTo && c.validTo < new Date().toISOString().slice(0, 10) ? ['Expired', 'bad'] as const : c.used >= c.maxUses ? ['Used up', 'warn'] as const : ['Live', 'good'] as const;
+  const state = (c: Coupon) => !c.active ? ['Inactive', 'mute'] as const : c.validTo && c.validTo < new Date().toISOString().slice(0, 10) ? ['Expired', 'bad'] as const : c.used >= c.maxUses ? ['Used up', 'warn'] as const : ['Live', 'good'] as const;
   return (
     <>
       <PageHead title="Vendor coupons" sub="A coupon gives a vendor free subscription time, for example one month. It does not change what customers are paid."
@@ -68,7 +68,7 @@ function CouponDialog({ coupon, onClose, onDone }: { coupon: Coupon; onClose(): 
       </div>
       <div className="field"><label htmlFor="cv">Valid until (optional)</label><input id="cv" className="input" type="date" value={c.validTo} onChange={(e) => setC({ ...c, validTo: e.target.value })} /></div>
       <div className="field"><label htmlFor="cn">Note for the team</label><input id="cn" className="input" value={c.note} onChange={(e) => setC({ ...c, note: e.target.value })} /></div>
-      <label className="row small"><input type="checkbox" checked={c.active} onChange={(e) => setC({ ...c, active: e.target.checked })} /> On</label>
+      <label className="row small"><input type="checkbox" checked={c.active} onChange={(e) => setC({ ...c, active: e.target.checked })} /> Active</label>
       {err && <div className="banner err" role="alert">{err}</div>}
       <div className="actions"><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={go}>Save coupon</button></div>
     </Modal>

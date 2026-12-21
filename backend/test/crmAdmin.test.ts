@@ -118,6 +118,13 @@ describe('price pages that scale', () => {
     const who = (await rpc(c, 'vrates.item', 'z1', 'news', { page: 1, pageSize: 10 })).json().result;
     expect(who.total).toBe(2);
     expect(who.rows.map((r: any) => r.id)).toEqual(['V2', 'V1']);
+    const cmp = (await rpc(c, 'vrates.compare', 'z1', 'Household')).json().result;
+    expect(cmp.total).toBe(2);
+    expect(cmp.vendors.map((v: any) => v.id).sort()).toEqual(['V1', 'V2']);
+    expect(cmp.rates.news).toEqual({ V1: 800, V2: 1000 });
+    expect(cmp.ours.news).toBe(1000);
+    expect((await rpc(await signIn('mkt@t.test'), 'vrates.compare', 'z1', 'Household')).statusCode).toBe(200); // marketing may see vendors
+    expect((await rpc(c, 'vrates.compare', 'z1', 'Bogus')).statusCode).toBe(400);
   });
 });
 
@@ -151,6 +158,24 @@ describe('admin WhatsApp alert and location proof', () => {
     const r = (await rpc(c, 'orders.proof', 'NOPE')).json().result;
     expect(r.trips).toEqual([]);
     expect(r.allowedM).toBeGreaterThan(0);
+  });
+});
+
+describe('settings sections save only what changed', () => {
+  it('takes a partial save, audits old to new, skips unchanged values and refuses bad ones', async () => {
+    const c = await signIn();
+    expect((await rpc(await signIn('mkt@t.test'), 'settings.save', { trial_days: '10' })).statusCode).toBe(403);
+    expect((await rpc(c, 'settings.save', { trial_days: 'ten' })).statusCode).toBe(400);
+    expect((await rpc(c, 'settings.save', { shortlist_size: '9' })).statusCode).toBe(400);
+    expect((await rpc(c, 'settings.save', { trial_days: '45', admin_whatsapp: '9876543210' })).statusCode).toBe(200);
+    expect((await rpc(c, 'settings.save', { trial_days: '45' })).statusCode).toBe(200); // unchanged: no audit entry
+    const cur = (await rpc(c, 'settings.get')).json().result;
+    expect(cur.trial_days).toBe('45');
+    expect(cur.grace_days).toBe('3');
+    const log = (await pool.query(`select target from audit_log where action = 'Settings changed'`)).rows;
+    expect(log.length).toBe(1);
+    expect(log[0].target).toContain('trial_days: 30 to 45');
+    expect(log[0].target).not.toContain('9876543210');
   });
 });
 
@@ -192,5 +217,26 @@ describe('admin edits vendor details', () => {
     expect((await rpc(c, 'vendors.setOnline', 'V1', false)).statusCode).toBe(200);
     expect((await pool.query(`select online from vendors where id = 'V1'`)).rows[0].online).toBe(false);
     expect((await rpc(c, 'vendors.setOnline', 'V1', false)).statusCode).toBe(400);
+  });
+});
+
+describe('status instead of delete', () => {
+  it('switches roles and catalog rows on and off, audits it, and has no role delete', async () => {
+    const c = await signIn();
+    expect((await rpc(c, 'roles.remove', 'marketing')).statusCode).toBeGreaterThanOrEqual(400); // deleting no longer exists
+    expect((await rpc(c, 'roles.setActive', 'super-admin', false)).statusCode).toBe(400);
+    expect((await rpc(c, 'roles.setActive', 'marketing', false)).statusCode).toBe(400); // mkt@t.test is active in it
+    await pool.query(`update staff set active = false where email = 'mkt@t.test'`);
+    expect((await rpc(await signIn('ops@t.test'), 'roles.setActive', 'marketing', false)).statusCode).toBe(403);
+    expect((await rpc(c, 'roles.setActive', 'marketing', false)).statusCode).toBe(200);
+    expect((await rpc(c, 'roles.setActive', 'marketing', false)).statusCode).toBe(400); // already inactive
+    expect((await rpc(c, 'staff.save', { email: 'new@t.test', name: 'New', role: 'Marketing' })).statusCode).toBe(400);
+    expect((await rpc(c, 'roles.list')).json().result.find((r: any) => r.id === 'marketing').active).toBe(false);
+    expect((await rpc(c, 'roles.setActive', 'marketing', true)).statusCode).toBe(200);
+    expect((await rpc(c, 'catalog.saveCity', { id: 'delhi', name: 'Delhi', active: false })).statusCode).toBe(200);
+    expect((await rpc(c, 'catalog.saveCategory', { id: 'paper', name: 'Paper', active: false })).statusCode).toBe(200);
+    expect((await rpc(c, 'pincodes.save', { pincode: '110085', city: 'Delhi', area: 'Rohini 8', lat: 28.5, lng: 77, zoneId: 'z1', active: false })).statusCode).toBe(200);
+    const acts = (await pool.query(`select action, target from audit_log where action like '%activated'`)).rows.map((r) => `${r.action}: ${r.target}`);
+    expect(acts).toEqual(expect.arrayContaining(['Role deactivated: Marketing', 'Role activated: Marketing', 'City deactivated: Delhi', 'Category deactivated: Paper', 'Pincode deactivated: 110085 Rohini 8']));
   });
 });

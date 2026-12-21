@@ -30,7 +30,7 @@ export function ChangePlanDialog({ vendor, onClose, onDone }: { vendor: Vendor; 
           <option value="">Choose a plan</option>
           {options.map((p) => <option key={p.id} value={p.id} disabled={p.name === vendor.planName}>{p.name} · {rupees(p.pricePaise)} {p.period.toLowerCase()}{p.name === vendor.planName ? ' (current)' : ''}</option>)}
         </select>
-        <span className="hint">Only plans that are on sale are listed. Hidden plans cannot be given to a vendor.</span></div>
+        <span className="hint">Only active plans are listed. Inactive plans cannot be given to a vendor.</span></div>
       <div className="field"><label htmlFor="cp-why">Reason (kept in the audit log)</label>
         <textarea id="cp-why" className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
       {err && <div className="banner err" role="alert">{err}</div>}

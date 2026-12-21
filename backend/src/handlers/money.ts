@@ -46,7 +46,7 @@ export const money: Record<string, Handler> = {
     const old = (await ctx.db.query('select * from fee_plans where id = $1', [p.id])).rows[0];
     if (old) {
       const diff = ([['name', old.name, p.name], ['type', old.kind, p.kind], ['period', old.period, p.period], ['price', rupees(old.price_paise), rupees(p.pricePaise)],
-        ['must pay', old.requirement, p.requirement], ['on sale', old.active ? 'yes' : 'no', p.active ? 'yes' : 'no']] as const).filter(([, a, b]) => a !== b).map(([k, a, b]) => `${k} ${a} to ${b}`);
+        ['must pay', old.requirement, p.requirement], ['status', old.active ? 'active' : 'inactive', p.active ? 'active' : 'inactive']] as const).filter(([, a, b]) => a !== b).map(([k, a, b]) => `${k} ${a} to ${b}`);
       if (p.name !== old.name) await ctx.db.query('update vendors set plan_name = $2 where plan_name = $1', [old.name, p.name]);
       await ctx.db.query('update fee_plans set name=$2, kind=$3, period=$4, price_paise=$5, requirement=$6, active=$7 where id=$1', [p.id, p.name.trim(), p.kind, p.period, p.pricePaise, p.requirement, p.active]);
       await audit(ctx.db, ctx.actor, 'Fee plan saved', `${old.name}: ${diff.length ? diff.join(', ') : 'no change'}`);
@@ -72,7 +72,7 @@ export const money: Record<string, Handler> = {
     const plan = (await ctx.db.query('select * from fee_plans where id = $1', [planId])).rows[0]; if (!plan) throw notFound(planId);
     need(v.sub !== 'Free', 'This vendor is on the free tier and has no plan to change.');
     need(plan.kind === 'Subscription', 'Only a subscription plan can be given to a vendor.');
-    need(plan.active, `${plan.name} is hidden. Put it on sale first, or pick another plan.`);
+    need(plan.active, `${plan.name} is inactive. Activate it first, or pick another plan.`);
     need(plan.name !== v.plan_name, `This vendor is already on ${plan.name}.`);
     need(reason?.trim(), 'Give a reason. It is kept in the audit log.');
     await ctx.db.query('update vendors set plan_name = $2 where id = $1', [vendorId, plan.name]);
@@ -126,7 +126,8 @@ export const money: Record<string, Handler> = {
       need(c.maxUses >= old.used, `${old.used} vendors already used this coupon. Max uses cannot go below that.`);
       if (old.used > 0) need(c.freeDays === old.free_days, 'Free days cannot change once a vendor has used the coupon. Make a new coupon instead.');
       await ctx.db.query('update coupons set code=$2, free_days=$3, max_uses=$4, valid_to=$5, active=$6, note=$7 where id=$1', [c.id, code, c.freeDays, c.maxUses, c.validTo ?? null, c.active, c.note ?? '']);
-      await audit(ctx.db, ctx.actor, 'Coupon edited', `${code}: ${c.freeDays} days, max ${c.maxUses}, ${c.active ? 'on' : 'off'}`);
+      await audit(ctx.db, ctx.actor, 'Coupon edited', `${code}: ${c.freeDays} days, max ${c.maxUses}, ${c.active ? 'active' : 'inactive'}`);
+      if (old.active !== c.active) await audit(ctx.db, ctx.actor, `Coupon ${c.active ? 'activated' : 'deactivated'}`, code);
     } else {
       await ctx.db.query('insert into coupons (id, code, free_days, max_uses, valid_to, active, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8)', [c.id, code, c.freeDays, c.maxUses, c.validTo ?? null, c.active, c.note ?? '', ctx.actor]);
       await audit(ctx.db, ctx.actor, 'Coupon created', `${code}: ${c.freeDays} free days, max ${c.maxUses}`);

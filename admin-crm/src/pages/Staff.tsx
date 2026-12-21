@@ -60,7 +60,7 @@ export function StaffPage() {
           </tbody>
         </table>
       </div>
-      {editing && <StaffForm member={editing === 'new' ? null : editing} roleNames={roles.filter((r) => !r.locked || superAdminRoles.has(me?.role ?? '')).map((r) => r.name)}
+      {editing && <StaffForm member={editing === 'new' ? null : editing} roleNames={roles.filter((r) => (!r.locked || superAdminRoles.has(me?.role ?? '')) && (r.active || (editing !== 'new' && editing.role === r.name))).map((r) => r.name)}
         lockRole={editing !== 'new' && (editing.email === me?.email || isLastSuper(editing))}
         onClose={() => setEditing(null)} onDone={refresh} />}
       {toggling && <ConfirmDialog title={toggling.active ? `Disable ${toggling.name}?` : `Enable ${toggling.name}?`} danger={toggling.active}
