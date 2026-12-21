@@ -1,6 +1,4 @@
-import 'dart:io' show File;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -74,9 +72,7 @@ class CaptureThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final fallback = Center(child: Icon(Icons.image_outlined, color: c.textMuted));
-    final Widget img = path.isEmpty
-        ? fallback
-        : (kIsWeb ? Image.network(path, fit: BoxFit.cover) : Image.file(File(path), fit: BoxFit.cover, cacheWidth: 300, errorBuilder: (_, _, _) => fallback));
+    final Widget img = path.isEmpty ? fallback : LocalPicture(path: path, cacheWidth: 300, fallback: fallback);
     final box = Container(
       width: size,
       height: size,
