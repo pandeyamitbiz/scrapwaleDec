@@ -143,6 +143,8 @@ class ApiVendorRepository implements VendorRepository {
       'gstin': d.gst.trim().toUpperCase(),
       'address': d.addr.trim(),
       'pincode': d.pincode,
+      'lat': d.lat,
+      'lng': d.lng,
       'upiId': d.upi.trim(),
       'categories': d.cats.toList(),
       'servicePincodes': d.servicePins.toList(),

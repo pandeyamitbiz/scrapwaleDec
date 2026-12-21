@@ -1,11 +1,18 @@
 import { randomInt } from 'node:crypto';
 import { audit, bad, notFound } from '../db.js';
-import { h, paged, need, type Handler } from '../rpc.js';
+import { h, paged, need, rupees, type Handler } from '../rpc.js';
 import { loadVendors, ratingFromRow } from '../views.js';
 import { setting } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
 import { dataUrl, removeFile } from '../vendor/files.js';
 import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
+
+const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+const UPI = /^[\w.\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/;
+const SERVE: Record<string, string[]> = { household: ['Household'], industry: ['Industry'], both: ['Household', 'Industry'] };
+const digits10 = (s: string) => s.replace(/\D/g, '').slice(-10);
+/** Keeps secrets out of the audit log: phone, GSTIN and UPI show only their last 4 characters. */
+const mask = (s: unknown) => { const t = String(s ?? ''); return t ? `...${t.slice(-4)}` : 'empty'; };
 
 const getVendor = async (db: any, id: string): Promise<Vendor> => { const [v] = await loadVendors(db, 'v.id = $1', [id]); if (!v) throw notFound(id); return v; };
 
@@ -82,8 +89,106 @@ export const vendors: Record<string, Handler> = {
     }
     await audit(ctx.db, ctx.actor, suspended ? 'Vendor suspended' : 'Vendor reinstated', id);
   }),
+  /**
+   * Admin edits any detail of a vendor: owner, shop, business, phone, type, GSTIN, UPI, address, home pincode, location and who they buy from.
+   * Only fields present in `patch` change. Every changed field is written to the audit log as old to new (phone, GSTIN and UPI masked).
+   * The shop address cannot be changed in the vendor app (they ask support), so this is the only place it changes.
+   */
+  'vendors.update': h('vendors.edit', async (ctx, id: string, patch: Record<string, any>) => {
+    const { rows: [cur] } = await ctx.db.query('select * from vendors where id = $1 for update', [id]);
+    if (!cur) throw notFound(id);
+    patch = patch ?? {};
+    const str = (k: string, max: number) => { const x = patch[k]; return x === undefined ? undefined : String(x ?? '').trim().slice(0, max); };
+    const next: Record<string, any> = {};
+    const shop = str('shop', 80), owner = str('owner', 80), biz = str('biz', 120), address = str('address', 240);
+    if (shop !== undefined) { need(shop, 'Shop name cannot be empty.'); next.shop = shop; }
+    if (owner !== undefined) { need(owner, 'Owner name cannot be empty.'); next.owner = owner; }
+    if (address !== undefined) { need(address, 'Shop address cannot be empty.'); next.address = address; }
+    if (biz !== undefined) next.biz_name = biz || null;
+    if (patch.vendorType !== undefined) { need(patch.vendorType === 'Individual' || patch.vendorType === 'Business', 'Pick Individual or Business.'); next.vendor_type = patch.vendorType; }
+    if (patch.gstin !== undefined) { const g = String(patch.gstin ?? '').trim().toUpperCase(); need(!g || GSTIN.test(g), 'Enter a valid GSTIN.'); next.gstin = g || null; }
+    if (patch.upiId !== undefined) { const u = String(patch.upiId ?? '').trim(); need(!u || UPI.test(u), 'Enter a valid UPI ID.'); next.upi_id = u || null; }
+    if (patch.serve !== undefined) { need(SERVE[patch.serve], 'Pick who this vendor buys from.'); next.segments = SERVE[patch.serve]; }
+    if (patch.phone !== undefined) {
+      const ten = digits10(String(patch.phone));
+      need(/^[6-9]\d{9}$/.test(ten), 'Enter a valid 10 digit mobile number.');
+      if (ten !== digits10(cur.phone)) {
+        const taken = await ctx.db.query(`select id from vendors where id <> $1 and right(regexp_replace(phone, '\\D', '', 'g'), 10) = $2`, [id, ten]);
+        need(!taken.rowCount, `That number already belongs to vendor ${taken.rows[0]?.id}.`);
+        const cust = await ctx.db.query(`select id from customers where right(regexp_replace(phone, '\\D', '', 'g'), 10) = $1`, [ten]);
+        need(!cust.rowCount, 'That number is a customer account. One number cannot be both.');
+        next.phone = `+91 ${ten}`;
+      }
+    }
+    if (patch.pincode !== undefined) {
+      const pin = String(patch.pincode ?? '').trim();
+      const { rows: [p] } = await ctx.db.query('select * from pincodes where pincode = $1', [pin]);
+      need(p, 'Not a known pincode. Add it under Pincodes first.');
+      next.pincode = pin;
+      next.city = p.city;
+      // The hub position follows the pincode centre unless a map position is given too.
+      if (patch.lat === undefined && patch.lng === undefined) { next.lat = p.lat; next.lng = p.lng; }
+    }
+    if (patch.lat !== undefined || patch.lng !== undefined) {
+      const lat = Number(patch.lat ?? cur.lat), lng = Number(patch.lng ?? cur.lng);
+      need(Number.isFinite(lat) && lat >= 6 && lat <= 38 && Number.isFinite(lng) && lng >= 68 && lng <= 98, 'The shop location must be a point in India.');
+      next.lat = lat; next.lng = lng;
+    }
+    const vt = next.vendor_type ?? cur.vendor_type ?? 'Individual', seg: string[] = next.segments ?? cur.segments;
+    need(!(vt === 'Individual' && seg.includes('Industry')), 'Only a Business vendor can buy from industry.');
+    need(vt !== 'Business' || (next.biz_name ?? cur.biz_name), 'Enter the business name for a Business vendor.');
+
+    const labels: Record<string, string> = { shop: 'shop', owner: 'owner', phone: 'phone', city: 'city', gstin: 'GSTIN', upi_id: 'UPI', address: 'address', pincode: 'pincode',
+      biz_name: 'business name', vendor_type: 'type', segments: 'buys from', lat: 'latitude', lng: 'longitude' };
+    const secret = new Set(['phone', 'gstin', 'upi_id']);
+    const changes: string[] = [];
+    for (const [k, nv] of Object.entries(next)) {
+      const ov = cur[k];
+      if (JSON.stringify(ov ?? null) === JSON.stringify(nv ?? null)) { delete next[k]; continue; }
+      changes.push(`${labels[k]}: ${secret.has(k) ? `${mask(ov)} to ${mask(nv)}` : `${ov ?? 'empty'} to ${nv ?? 'empty'}`}`);
+    }
+    need(changes.length, 'Nothing changed.');
+    const keys = Object.keys(next);
+    await ctx.db.query(`update vendors set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where id = $1`, [id, ...keys.map((k) => next[k])]);
+    await audit(ctx.db, ctx.actor, 'Vendor details edited', `${id}: ${changes.join('; ')}`);
+    return getVendor(ctx.db, id);
+  }),
+  /** Sets or clears the vendor's own price for items. `paise` null removes the row. Audited per item. */
+  'vendors.setPriceList': h('vendors.edit', async (ctx, id: string, rows: { subtypeId: string; paise: number | null }[]) => {
+    await getVendor(ctx.db, id);
+    need(Array.isArray(rows) && rows.length > 0 && rows.length <= 500, 'Nothing to save.');
+    const names = new Map((await ctx.db.query('select id, name from subtypes where id = any($1)', [rows.map((r) => String(r.subtypeId))])).rows.map((r) => [r.id as string, r.name as string]));
+    const old = new Map((await ctx.db.query('select subtype_id, paise from vendor_price_list where vendor_id = $1', [id])).rows.map((r) => [r.subtype_id as string, r.paise as number]));
+    const changes: string[] = [];
+    for (const r of rows) {
+      const sid = String(r.subtypeId);
+      need(names.has(sid), 'That item is not in the catalog.');
+      const before = old.get(sid);
+      if (r.paise === null) {
+        if (before === undefined) continue;
+        await ctx.db.query('delete from vendor_price_list where vendor_id = $1 and subtype_id = $2', [id, sid]);
+        changes.push(`${names.get(sid)} ${rupees(before)} to none`);
+      } else {
+        need(Number.isInteger(r.paise) && r.paise > 0 && r.paise <= 10_000_000, 'Every price must be more than 0.');
+        if (before === r.paise) continue;
+        await ctx.db.query(`insert into vendor_price_list (vendor_id, subtype_id, paise) values ($1,$2,$3)
+          on conflict (vendor_id, subtype_id) do update set paise = excluded.paise, updated_at = now()`, [id, sid, r.paise]);
+        changes.push(`${names.get(sid)} ${before === undefined ? 'none' : rupees(before)} to ${rupees(r.paise)}`);
+      }
+    }
+    need(changes.length, 'Nothing changed.');
+    await audit(ctx.db, ctx.actor, 'Vendor price list edited', `${id}: ${changes.join('; ')}`);
+  }),
+  /** Takes a vendor online or offline for support. Going online still needs an approved, unsuspended vendor with a live plan. */
+  'vendors.setOnline': h('vendors.edit', async (ctx, id: string, online: boolean) => {
+    const v = await getVendor(ctx.db, id);
+    need(v.online !== !!online, `This vendor is already ${online ? 'online' : 'offline'}.`);
+    if (online) need(v.kyc === 'Approved' && !v.suspended && v.sub !== 'Expired', 'Only an approved vendor with a live plan can be set online.');
+    await ctx.db.query('update vendors set online = $2 where id = $1', [id, !!online]);
+    await audit(ctx.db, ctx.actor, online ? 'Vendor set online by admin' : 'Vendor set offline by admin', id);
+  }),
   /** Which pincodes this vendor serves. Matching only offers a vendor orders from these pincodes. */
-  'vendors.setServicePincodes': h('vendors.kyc', async (ctx, id: string, pincodes: string[]) => {
+  'vendors.setServicePincodes': h(['vendors.edit', 'vendors.kyc'], async (ctx, id: string, pincodes: string[]) => {
     const v = await getVendor(ctx.db, id);
     const list = [...new Set((pincodes ?? []).map((p) => String(p).trim()).filter(Boolean))];
     const known = (await ctx.db.query('select pincode from pincodes where pincode = any($1)', [list])).rows.map((r) => r.pincode);
@@ -94,7 +199,7 @@ export const vendors: Record<string, Handler> = {
     const added = list.filter((p) => !v.servicePincodes.includes(p)).length, removed = v.servicePincodes.filter((p) => !list.includes(p)).length;
     await audit(ctx.db, ctx.actor, 'Vendor service pincodes changed', `${id}: ${added} added, ${removed} removed, ${list.length} now`);
   }),
-  'vendors.setCategories': h('vendors.kyc', async (ctx, id: string, categoryNames: string[]) => {
+  'vendors.setCategories': h(['vendors.edit', 'vendors.kyc'], async (ctx, id: string, categoryNames: string[]) => {
     await getVendor(ctx.db, id);
     const cats = (await ctx.db.query('select id, name from categories where name = any($1)', [categoryNames ?? []])).rows;
     need(cats.length === new Set(categoryNames).size, 'Pick categories from the catalog.');

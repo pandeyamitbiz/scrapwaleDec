@@ -54,7 +54,7 @@ describe('sign-up', () => {
   it('stays a draft until every required file is in, then waits for review', async () => {
     await user(PHONE);
     expect((await get('me')).json().state).toBe('Draft');
-    await upload('selfie'); await upload('id_proof');
+    await upload('selfie'); await upload('id_proof'); await upload('id_proof_back');
     // Sign-up no longer needs KYC: the shop is saved as Incomplete and the documents are sent later.
     const first = await post('submit', details);
     expect(first.statusCode).toBe(200);
@@ -64,7 +64,7 @@ describe('sign-up', () => {
     const r = await post('kyc', {});
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ state: 'Pending', kycComplete: true });
-    expect((await pool.query('select count(*)::int as n from vendor_kyc_docs where path is not null')).rows[0].n).toBe(3);
+    expect((await pool.query('select count(*)::int as n from vendor_kyc_docs where path is not null')).rows[0].n).toBe(4);
     expect((await post('kyc', {})).statusCode).toBe(409);
     expect((await post('online', { online: true })).json().code).toBe('not_approved');
   });
@@ -82,12 +82,12 @@ describe('sign-up', () => {
   });
   it('makes a rejected vendor replace the file the reviewer turned down', async () => {
     await user(PHONE);
-    for (const k of ['selfie', 'id_proof', 'shop_photo']) await upload(k);
+    for (const k of ['selfie', 'id_proof', 'id_proof_back', 'shop_photo']) await upload(k);
     await post('submit', details);
     await pool.query(`update vendors set kyc = 'Rejected', kyc_reason = 'Blurred ID'`);
     await pool.query(`update vendor_kyc_docs set review_ok = false where kind = 'id_proof'`);
     expect((await post('submit', details)).statusCode).toBe(400);
-    await upload('id_proof');
+    await upload('id_proof'); await upload('id_proof_back');
     expect((await post('submit', details)).json().state).toBe('Pending');
     expect((await pool.query(`select review_ok from vendor_kyc_docs where kind = 'id_proof'`)).rows).toEqual([{ review_ok: null }]);
   });

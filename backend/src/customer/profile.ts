@@ -108,12 +108,13 @@ export function profileRoutes(app: FastifyInstance) {
     if ((await db.query('select count(*)::int as n from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rows[0].n >= 10) throw bad('You can save up to 10 addresses.');
     const first = !(await db.query('select 1 from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rowCount;
     const id = newId('A');
-    // The pin the customer dropped is used when it is in India and near the pincode; otherwise the middle of the pincode.
+    // The pin the customer dropped on the map is required: it must be in India and within 40 km of the pincode.
     const pinLat = Number(b.lat), pinLng = Number(b.lng);
     const good = Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98 && km({ lat: pinLat, lng: pinLng }, p) <= 40;
+    if (!good) throw new HttpError(400, 'Pick the pickup spot on the map. Search for a place or move the pin to your door.', 'pin_required');
     await db.query(
       'insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default, house, floor, landmark) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-      [id, profile.id, label, line, p.pincode, good ? pinLat : p.lat, good ? pinLng : p.lng, first, text(b.house, 60) || null, text(b.floor, 30) || null, text(b.landmark, 80) || null]);
+      [id, profile.id, label, line, p.pincode, pinLat, pinLng, first, text(b.house, 60) || null, text(b.floor, 30) || null, text(b.landmark, 80) || null]);
     if (!profile.city) await db.query('update customers set city = $2 where id = $1', [profile.id, p.city]);
     const a = (await db.query('select * from customer_addresses where id = $1', [id])).rows[0];
     return addressRow(a, segment, p.area, p.city);

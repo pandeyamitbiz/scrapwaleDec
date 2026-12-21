@@ -6,7 +6,7 @@ void main() {
 
   test('sign-up needs no UPI and no documents', () {
     expect(household.validateServer(), isEmpty);
-    expect(household.requiredDocs, ['selfie', 'id_proof', 'shop_photo']);
+    expect(household.requiredDocs, ['selfie', 'id_proof', 'id_proof_back', 'shop_photo']);
   });
 
   test('a business buying from industry needs a name; GST and UPI stay optional; KYC photos come later', () {

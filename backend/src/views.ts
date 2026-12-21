@@ -16,6 +16,7 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
   ]);
   return rows.map((r): Vendor => ({
     id: r.id, shop: r.shop, owner: r.owner, phone: r.phone, city: r.city, gstin: r.gstin ?? undefined,
+    vendorType: r.vendor_type ?? undefined, biz: r.biz_name ?? undefined, upiId: r.upi_id ?? undefined, address: r.address ?? undefined, pincode: r.pincode ?? undefined,
     kyc: r.kyc, kycReason: r.kyc_reason ?? undefined,
     suspended: r.suspended_at ? { reason: r.suspended_reason, by: r.suspended_by, at: iso(r.suspended_at)! } : undefined,
     online: r.online, sub: r.sub, planName: r.plan_name, planEnds: iso(r.plan_ends), rating: Number(r.rating), completed: r.completed,

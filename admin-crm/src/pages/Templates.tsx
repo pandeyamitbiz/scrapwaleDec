@@ -28,7 +28,9 @@ export function TemplatesPage() {
   const rows = useMemo(() => data?.filter((t) => (!aud || t.audience === aud) && (!ch || t.channel === ch)) ?? [], [data, aud, ch]);
 
   if (error) return <ErrorBox error={error} />;
-  if (isLoading || !data || !cur || !draft) return <Skeleton n={8} />;
+  if (isLoading || !data) return <Skeleton n={8} />;
+  if (!cur) return <><PageHead title="Notification templates" sub="The words in every push, WhatsApp and SMS." /><div className="empty">No templates found. Ask the developer to run the latest database migration.</div></>;
+  if (!draft) return <Skeleton n={8} />;
   const dirty = JSON.stringify({ ...draft, updatedAt: '', updatedBy: '' }) !== JSON.stringify({ ...cur, updatedAt: '', updatedBy: '' });
   const set = (p: Partial<NotificationTemplate>) => setDraft({ ...draft, ...p });
 
