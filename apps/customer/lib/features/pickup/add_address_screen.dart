@@ -40,6 +40,8 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   _Phase _phase = _Phase.map;
   LatLng _center = _fallbackCenter;
   bool _mapReady = false;
+  // True once the pin was put somewhere on purpose: dragged, searched or taken from GPS. The first guess at New Delhi is not a choice.
+  bool _placed = false;
 
   // What the pin sits on.
   PlaceHit? _place;
@@ -92,6 +94,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   void _onMove(MapCamera cam, bool byGesture) {
     _center = cam.center;
     if (!_mapReady) return;
+    if (byGesture) _placed = true;
     _settle?.cancel();
     if (!_moving) setState(() => _moving = true);
     _settle = Timer(const Duration(milliseconds: 450), () {
@@ -128,6 +131,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
 
   void _moveTo(LatLng p, {double zoom = 17}) {
     _center = p;
+    _placed = true;
     if (_mapReady) {
       _map.move(p, zoom);
     }
@@ -244,6 +248,10 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     final badPin = !RegExp(r'^[1-9][0-9]{5}$').hasMatch(pin);
     final badHouse = _house.text.trim().isEmpty;
     final badManual = _place == null && _manual.text.trim().length < 3;
+    if (!_placed && _place == null) {
+      setState(() => _phase = _Phase.map);
+      return;
+    }
     if (badPin || badHouse || badManual) {
       setState(() {
         _pinErr = badPin;
@@ -485,7 +493,8 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     final p = _place;
     final busy = _moving || _resolving;
     final notServed = !busy && p != null && p.pincode.isNotEmpty && !p.served;
-    final canGo = !busy && !notServed;
+    // The pickup spot must come from the map: a place Google named, or a pin the customer moved.
+    final canGo = !busy && !notServed && (p != null || _placed);
     return Container(
       padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s4, Sp.s4, Sp.s4),
       decoration: BoxDecoration(
@@ -521,7 +530,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                 children: [
                   Icon(LucideIcons.mapPin, size: 22, color: c.textMuted),
                   const SizedBox(width: Sp.s3),
-                  Expanded(child: Text(ref.t('adNoAddr'), style: context.tt.bodyMedium)),
+                  Expanded(child: Text(ref.t(_placed ? 'adNoAddr' : 'adPlace'), style: context.tt.bodyMedium)),
                 ],
               )
             else ...[

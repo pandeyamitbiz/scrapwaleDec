@@ -46,7 +46,7 @@ describe('onboarding without KYC', () => {
     expect(r.json()).toMatchObject({ state: 'Incomplete', kycComplete: false, onboardingSkipped: false, pending: true, setupFee: { amount: 0, paid: false } });
     expect((await pool.query('select count(*)::int as n from vendors where submitted_at is not null')).rows[0].n).toBe(0); // not in the review queue
     // KYC later: a business needs selfie, id, shop photo, PAN and business proof; GST and UPI are optional.
-    for (const k of ['selfie', 'id_proof', 'shop_photo', 'pan']) await upload(k);
+    for (const k of ['selfie', 'id_proof', 'id_proof_back', 'shop_photo', 'pan']) await upload(k);
     expect((await post('kyc', {})).json().code).toBe('missing_docs');
     await upload('business_proof');
     const k = await post('kyc', {});
@@ -61,7 +61,7 @@ describe('onboarding without KYC', () => {
   it('asks an individual for UPI when sending KYC, not at sign-up', async () => {
     await user(PHONE);
     expect((await post('submit', { ...details, vendorType: 'Individual', biz: '' })).json().state).toBe('Incomplete');
-    for (const k of ['selfie', 'id_proof', 'shop_photo']) await upload(k);
+    for (const k of ['selfie', 'id_proof', 'id_proof_back', 'shop_photo']) await upload(k);
     expect((await post('kyc', {})).statusCode).toBe(400);
     expect((await post('kyc', { upiId: 'ravi@okbank' })).json().state).toBe('Pending');
   });

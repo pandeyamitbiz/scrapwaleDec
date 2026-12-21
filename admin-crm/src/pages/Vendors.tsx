@@ -7,6 +7,10 @@ import { waitingSince, type KycDoc, type Rating, type Vendor } from '../data/typ
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { ChangePlanDialog, ExtendTrialDialog } from './Subscriptions';
+
+/** The file kind as the reviewer reads it. Aadhaar has two photos, front and back. */
+const DOC_LABELS: Record<string, string> = { id_proof: 'Aadhaar front', id_proof_back: 'Aadhaar back' };
+const docLabel = (kind: string) => DOC_LABELS[kind] ?? kind;
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, PendingBadge, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
 
 /** Setup fee state for one vendor. Waived covers vendors who joined before the fee and fees an admin forgave. */
@@ -69,13 +73,13 @@ function DocViewer({ vendorId, doc, onClose }: { vendorId: string; doc: KycDoc; 
     return () => { live = false; if (t) clearTimeout(t); };
   }, [vendorId, doc.id, n]);
   return (
-    <Modal title={doc.kind} onClose={onClose}>
+    <Modal title={docLabel(doc.kind)} onClose={onClose}>
       {err && <div className="banner err" role="alert">{err}</div>}
       {!file && !err && !expired && <Skeleton n={3} />}
       {expired && <div className="banner">The link ran out after 5 minutes. Open the file again to keep reading it.</div>}
       {file && (file.mime === 'application/pdf'
-        ? <iframe title={doc.kind} src={file.url} style={{ width: '100%', height: 420, border: 0 }} />
-        : <img src={file.url} alt={`${doc.kind}, ${doc.fileName}`} style={{ width: '100%', borderRadius: 8 }} />)}
+        ? <iframe title={docLabel(doc.kind)} src={file.url} style={{ width: '100%', height: 420, border: 0 }} />
+        : <img src={file.url} alt={`${docLabel(doc.kind)}, ${doc.fileName}`} style={{ width: '100%', borderRadius: 8 }} />)}
       <div className="hint" style={{ marginTop: 8 }}>This view was written to the audit log. Do not copy, forward or screenshot KYC files.</div>
       <div className="actions">
         {expired && <button className="btn" onClick={() => setN(n + 1)}>Open again</button>}
@@ -86,7 +90,7 @@ function DocViewer({ vendorId, doc, onClose }: { vendorId: string; doc: KycDoc; 
 }
 
 function FlagDialog({ doc, onSave, onClose }: { doc: KycDoc; onSave(note: string): Promise<unknown>; onClose(): void }) {
-  return <ConfirmDialog title={`${doc.kind}: needs a new photo`} danger confirmLabel="Save" reasonLabel="What is wrong with this file? (the vendor will see this)" reasonRequired
+  return <ConfirmDialog title={`${docLabel(doc.kind)}: needs a new photo`} danger confirmLabel="Save" reasonLabel="What is wrong with this file? (the vendor will see this)" reasonRequired
     onConfirm={(r) => onSave(r)} onClose={onClose} />;
 }
 
@@ -264,7 +268,7 @@ export function VendorDetailPage() {
   };
   const flagged = v.kycDocs.filter((d) => d.review?.ok === false);
   const allOk = v.kycDocs.length > 0 && v.kycDocs.every((d) => d.review?.ok === true);
-  const draftReason = flagged.map((d) => `${d.kind}: ${d.review?.note}`).join('\n');
+  const draftReason = flagged.map((d) => `${docLabel(d.kind)}: ${d.review?.note}`).join('\n');
 
   return (
     <>
@@ -301,17 +305,17 @@ export function VendorDetailPage() {
             <tbody>
               {v.kycDocs.map((d) => (
                 <tr key={d.id}>
-                  <td>{d.kind}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div>
+                  <td>{docLabel(d.kind)}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div>
                     {d.review && <div className="small" style={{ marginTop: 4 }}>
                       <Badge tone={d.review.ok ? 'good' : 'bad'}>{d.review.ok ? 'OK' : 'Needs a new photo'}</Badge>{' '}
                       <span className="muted">{d.review.by}, {when(d.review.at)}{d.review.note ? `: ${d.review.note}` : ''}</span></div>}</td>
                   <td className="right">{can('vendors.kyc')
                     ? <div className="row" style={{ justifyContent: 'flex-end' }}>
                         <button className="btn sm" onClick={() => setDoc(d)}>View</button>
-                        <button className="btn sm" disabled={d.review?.ok === true} onClick={() => review(d, true)} aria-label={`Mark ${d.kind} OK`}>OK</button>
-                        <button className="btn sm danger" onClick={() => setFlag(d)} aria-label={`Mark ${d.kind} as needing a new photo`}>New photo</button>
-                        {d.review && <button className="btn sm" onClick={() => review(d, null)} aria-label={`Clear review of ${d.kind}`}>Clear</button>}
-                        <button className="btn sm danger" onClick={() => setDel(d)} aria-label={`Delete ${d.kind} permanently`}>Delete</button>
+                        <button className="btn sm" disabled={d.review?.ok === true} onClick={() => review(d, true)} aria-label={`Mark ${docLabel(d.kind)} OK`}>OK</button>
+                        <button className="btn sm danger" onClick={() => setFlag(d)} aria-label={`Mark ${docLabel(d.kind)} as needing a new photo`}>New photo</button>
+                        {d.review && <button className="btn sm" onClick={() => review(d, null)} aria-label={`Clear review of ${docLabel(d.kind)}`}>Clear</button>}
+                        <button className="btn sm danger" onClick={() => setDel(d)} aria-label={`Delete ${docLabel(d.kind)} permanently`}>Delete</button>
                       </div>
                     : <span className="muted small">Needs KYC permission</span>}</td>
                 </tr>
@@ -347,8 +351,8 @@ export function VendorDetailPage() {
       {dlg === 'approve' && <ConfirmDialog title="Approve this vendor?" confirmLabel="Approve" body={`${v.shop} can go online and receive orders once their fee plan is in order.`}
         onConfirm={async () => { await repo.vendors.decideKyc(v.id, 'Approved', ''); await done(); }} onClose={() => setDlg(null)} />}
       {flag && <FlagDialog doc={flag} onSave={(note) => repo.vendors.reviewDoc(v.id, flag.id, false, note).then(done)} onClose={() => setFlag(null)} />}
-      {del && <ConfirmDialog title={`Delete ${del.kind} permanently?`} danger confirmLabel="Delete file"
-        body={<>The file <b>{del.fileName}</b> is erased and cannot be recovered. The vendor will see {del.kind} as missing and upload it again.{v.kyc !== 'Rejected' && ' Their KYC goes back to Rejected until they resubmit.'}</>}
+      {del && <ConfirmDialog title={`Delete ${docLabel(del.kind)} permanently?`} danger confirmLabel="Delete file"
+        body={<>The file <b>{del.fileName}</b> is erased and cannot be recovered. The vendor will see {docLabel(del.kind)} as missing and upload it again.{v.kyc !== 'Rejected' && ' Their KYC goes back to Rejected until they resubmit.'}</>}
         reasonLabel="Why is it being deleted? (the vendor sees this, and it is kept in the audit log)" reasonRequired
         onConfirm={async (r) => { await repo.vendors.deleteDoc(v.id, del.id, r); await done(); }} onClose={() => setDel(null)} />}
       {dlg === 'reject' && <RejectDialog vendor={v} draft={draftReason}

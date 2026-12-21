@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { audit, bad, HttpError, pool, tx, type Db } from '../db.js';
+import { km } from '../geo.js';
 import { setting } from '../matching.js';
 import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
@@ -9,10 +10,11 @@ import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
 import { requireFeeCleared, setupFeeRupees, vendorFlags } from './setupFee.js';
 
-export const DOC_KINDS = ['selfie', 'id_proof', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
+export const DOC_KINDS = ['selfie', 'id_proof', 'id_proof_back', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
 /** plans/whatsapp-auth-vendor-approval.md section 3. */
 export function requiredDocs(type: string, serve: string) {
-  const out = ['selfie', 'id_proof', 'shop_photo'];
+  // Aadhaar (or other photo ID): id_proof is the front, id_proof_back the back. Both are required.
+  const out = ['selfie', 'id_proof', 'id_proof_back', 'shop_photo'];
   // GST is optional for everyone: a certificate is only checked when the vendor chooses to send one.
   if (type === 'Business') out.push('pan', 'business_proof');
   void serve;
@@ -107,7 +109,10 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
   const status = complete ? 'Pending' : 'Incomplete';
 
   const id = existing?.id ?? newId('V');
-  const values = [id, shop, owner, home.city, gst || null, SEGMENTS[serve], home.lat, home.lng, type, biz || null, address, pincode, upi || null];
+  // The pin the vendor dropped on the map is used when it is in India and near the home pincode; otherwise the middle of the pincode.
+  const pinLat = Number(b.lat), pinLng = Number(b.lng);
+  const goodPin = b.lat != null && b.lng != null && Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98 && km({ lat: pinLat, lng: pinLng }, home) <= 40;
+  const values = [id, shop, owner, home.city, gst || null, SEGMENTS[serve], goodPin ? pinLat : home.lat, goodPin ? pinLng : home.lng, type, biz || null, address, pincode, upi || null];
   if (existing) {
     // The phone number is never changed here: it is the vendor's login.
     await db.query(
