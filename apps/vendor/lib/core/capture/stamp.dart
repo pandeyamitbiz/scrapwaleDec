@@ -49,6 +49,9 @@ Future<String> stampFile(String path, List<String> lines) async {
   if (kIsWeb || path.isEmpty) return path;
   final f = File(path);
   final out = await compute(_stamp, {'bytes': await f.readAsBytes(), 'lines': lines});
-  await f.writeAsBytes(out, flush: true);
-  return path;
+  // A new file, so nothing still holding the untouched picture (the picker's cache, an image cache) can show it.
+  final dot = path.lastIndexOf('.');
+  final stamped = File('${dot > path.lastIndexOf('/') && dot > 0 ? path.substring(0, dot) : path}.stamped.jpg');
+  await stamped.writeAsBytes(out, flush: true);
+  return stamped.path;
 }

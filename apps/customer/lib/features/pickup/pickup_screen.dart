@@ -166,6 +166,12 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
     });
     if (_err.isNotEmpty) HapticFeedback.mediumImpact();
     if (_step == _Step.when) _refreshPrices();
+    // First pickup: no saved address yet, so go straight to the map instead of an empty list.
+    if (_step == _Step.addr && !ref.read(addressesProvider).any((a) => a.profile == ref.read(customerProvider).active)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _newAddress();
+      });
+    }
   }
 
   /// The estimate should use the zone price of the chosen address, not the range.

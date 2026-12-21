@@ -66,6 +66,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     final c = context.c;
     final cur = ref.watch(tabProvider);
+    final cs = ref.watch(customerProvider);
+    final dock = cur == 0
+        ? ref.watch(ordersProvider).where((o) => o.profile == cs.active && o.isActive).firstOrNull
+        : null;
     void setI(int v) => ref.read(tabProvider.notifier).set(v);
     const tabs = [
       (LucideIcons.house, 'tHome'),
@@ -87,7 +91,11 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
           ],
         ),
       ),
-      bottomNavigationBar: Container(
+      bottomNavigationBar: Column(
+       mainAxisSize: MainAxisSize.min,
+       children: [
+        if (dock != null) ActiveOrderDock(order: dock, pin: ref.watch(customerProvider).pin),
+        Container(
         decoration: BoxDecoration(
           color: c.bg,
           border: Border(top: BorderSide(color: c.border)),
@@ -129,6 +137,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
             ),
           ),
         ),
+      ),
+       ],
       ),
     );
   }
@@ -183,9 +193,6 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
         .watch(ordersProvider)
         .where((o) => o.profile == cs.active)
         .toList();
-    final active = orders
-        .where((o) => o.isActive && o.slot == null)
-        .firstOrNull;
     final addrs = ref
         .watch(addressesProvider)
         .where((a) => a.profile == cs.active)
@@ -295,7 +302,6 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
                   ],
                 ),
               ),
-              if (active != null) _ActiveCard(order: active),
               if (ind && cs.kyc != KycStatus.approved) _kycMsg(cs),
               const SizedBox(height: Sp.s6),
               Text(ref.t('adT'), style: context.tt.labelMedium),
@@ -463,61 +469,71 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
   }
 }
 
-/// A pickup in progress: chip, title, vendor line, progress bar, "Track pickup".
-class _ActiveCard extends ConsumerWidget {
-  const _ActiveCard({required this.order});
+/// Pinned above the tab bar on Home while a pickup is not completed: status and the order PIN in big digits
+/// so the customer can read it out to the vendor. Tapping opens the order details.
+class ActiveOrderDock extends ConsumerWidget {
+  const ActiveOrderDock({super.key, required this.order, required this.pin});
   final Order order;
+  final String? pin;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
-    final (title, sub, pct) = switch (order.status) {
-      OrderStatus.searching => ('aSearchT', ref.t('aSearchB'), .25),
-      OrderStatus.assigned => ('aAsgT', ref.t('aAsgB'), .55),
-      OrderStatus.enroute => ('aEnrT', ref.t('aEnrB'), .8),
-      OrderStatus.arrived => ('aArrT', order.vendor, .9),
-      _ => ('aVerT', order.vendor, .95),
+    final title = switch (order.status) {
+      OrderStatus.searching => order.canReschedule && order.slot != null ? order.slot! : ref.t('aSearchT'),
+      OrderStatus.assigned => ref.t('aAsgT'),
+      OrderStatus.enroute => ref.t('aEnrT'),
+      OrderStatus.arrived => ref.t('aArrT'),
+      _ => ref.t('aVerT'),
     };
-    return Padding(
-      padding: const EdgeInsets.only(top: Sp.s3),
-      child: AppCard(
-        onTap: () => context.push('/track/${order.id}'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final p = pin;
+    return Semantics(
+      button: true,
+      label: '$title. ${p == null ? '' : '${ref.t('pinT')} ${p.split('').join(' ')}'}',
+      child: Material(
+        color: c.surface,
+        elevation: 8,
+        shadowColor: Colors.black45,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: InkWell(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          onTap: () => context.push('/order/${order.id}'),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s3, Sp.s3, Sp.s3),
+            child: Row(
               children: [
-                orderPill(context, ref, order),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      orderPill(context, ref, order),
+                      const SizedBox(height: Sp.s1 + 2),
+                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+                      if (order.vendor.isNotEmpty)
+                        Text(order.vendor, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall!.copyWith(color: c.textMuted)),
+                    ],
+                  ),
+                ),
+                if (p != null)
+                  Container(
+                    margin: const EdgeInsets.only(left: Sp.s3),
+                    padding: const EdgeInsets.symmetric(horizontal: Sp.s3, vertical: Sp.s2),
+                    decoration: BoxDecoration(color: c.sunken, borderRadius: BorderRadius.circular(Rd.md)),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('PIN', style: context.tt.labelSmall!.copyWith(color: c.textMuted)),
+                        Text(
+                          p.split('').join(' '),
+                          style: context.tt.headlineSmall!.copyWith(letterSpacing: 2, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                  ),
                 Icon(LucideIcons.chevronRight, size: 20, color: c.text),
               ],
             ),
-            const SizedBox(height: Sp.s2),
-            Text(ref.t(title), style: context.tt.titleMedium),
-            Text(
-              sub,
-              style: context.tt.bodyMedium!.copyWith(color: c.textMuted),
-            ),
-            const SizedBox(height: Sp.s3),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(end: pct),
-                duration: Motion.slow,
-                curve: Motion.curve,
-                builder: (_, v, _) => LinearProgressIndicator(
-                  value: v,
-                  minHeight: Sp.s1,
-                  color: c.primary,
-                  backgroundColor: c.sunken,
-                ),
-              ),
-            ),
-            const SizedBox(height: Sp.s3),
-            Text(
-              ref.t('aTrack'),
-              style: context.tt.labelMedium!.copyWith(color: c.primary),
-            ),
-          ],
+          ),
         ),
       ),
     );
