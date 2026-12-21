@@ -2,7 +2,8 @@ import { parseServiceAccount, loadFcm, pushClient, pushProject } from '../notifi
 import { emit } from '../notifications/emit.js';
 import { SECRET_NAMES, getSecret, setSecret, type SecretName } from '../secrets.js';
 import { keyValue, keysFor, loadRazorpay, razorpayMode, razorpaySecretName, type KeyField, type Mode } from '../razorpay.js';
-import { audit, bad, notFound } from '../db.js';
+import { audit, bad, HttpError, notFound } from '../db.js';
+import { setting } from '../matching.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
 import { waPhone } from '../whatsapp.js';
@@ -61,13 +62,24 @@ export const system: Record<string, Handler> = {
   }),
   'settings.get': h('settings.edit', async (ctx) => Object.fromEntries((await ctx.db.query('select * from settings')).rows.map((r) => [r.key, r.value]))),
   'settings.save': h('settings.edit', async (ctx, s: Record<string, string>) => {
-    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'offer_timeout_s', 'shortlist_size', 'max_split_vendors']) need(/^\d+$/.test(s[k] ?? ''), `${k.replaceAll('_', ' ')} must be a whole number.`);
+    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'shortlist_size', 'max_split_vendors']) need(/^\d+$/.test(s[k] ?? ''), `${k.replaceAll('_', ' ')} must be a whole number.`);
     for (const k of ['match_radius_km', 'customer_wait_s']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]) && +s[k] > 0, `${k.replaceAll('_', ' ')} must be a whole number above 0.`);
     need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
     need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
     if (s.admin_whatsapp !== undefined) s.admin_whatsapp = s.admin_whatsapp.trim() ? waPhone(s.admin_whatsapp) : '';
-    for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_')) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
+    // The offer window has its own Super Admin call, so a stale copy here can never overwrite it.
+    for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_') && k !== 'offer_timeout_s') await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
     await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
+  }),
+  /** How long a vendor has to accept before the order goes to the next one. Anyone with settings can read it; only a Super Admin can change it. */
+  'settings.getOfferTimeout': h('settings.edit', async (ctx) => ({ seconds: await setting(ctx.db, 'offer_timeout_s', 300), canEdit: await isSuperActor(ctx) })),
+  'settings.setOfferTimeout': h('settings.edit', async (ctx, seconds: number) => {
+    if (!(await isSuperActor(ctx))) throw new HttpError(403, 'Only a Super Admin can change the offer window.', 'forbidden');
+    need(Number.isInteger(seconds) && seconds >= 30 && seconds <= 1800, 'The offer window must be 30 to 1800 seconds (half a minute to 30 minutes).');
+    const before = await setting(ctx.db, 'offer_timeout_s', 300);
+    await ctx.db.query(`insert into settings (key, value) values ('offer_timeout_s', $1) on conflict (key) do update set value = excluded.value`, [String(seconds)]);
+    await audit(ctx.db, ctx.actor, 'Offer window changed', `${before}s to ${seconds}s`);
+    return { seconds };
   }),
   /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
   'settings.getSetupFee': h('settings.edit', async (ctx) => ({ amount: await setupFeeRupees(ctx.db) })),

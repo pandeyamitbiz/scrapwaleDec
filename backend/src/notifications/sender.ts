@@ -6,7 +6,9 @@ const MAX_ATTEMPTS = 5;
 /** Seconds to wait before attempt n+1 (n = attempts so far): 15 s, 1 min, 5 min, 30 min. */
 export const backoff = (attempts: number) => [15, 60, 300, 1800][Math.min(attempts, 4) - 1] ?? 1800;
 
-export const channelOf = (type: string) => type.startsWith('offer.') ? 'new_orders' : type.startsWith('order.') ? 'order_updates' : 'account';
+/** Vendor alerts that get their own sound have their own Android channel (a channel's sound is fixed once created). Ids match apps/vendor push_service.dart. */
+const OWN_CHANNEL: Record<string, string> = { 'order.assigned': 'order_assigned', 'order.cancelled_vendor': 'order_cancelled' };
+export const channelOf = (type: string) => OWN_CHANNEL[type] ?? (type.startsWith('offer.') ? 'new_orders' : type.startsWith('order.') ? 'order_updates' : 'account');
 
 /** What goes to the phone. New-order offers are data-only so the app can draw its own loud offer screen; everything else shows by itself. */
 export function toMessage(n: any, token: string, lang: 'en' | 'hi'): PushMessage {

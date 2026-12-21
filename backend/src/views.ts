@@ -68,6 +68,7 @@ export const pincodeFromRow = (r: any): Pincode => ({ pincode: r.pincode, city: 
 export const ratingFromRow = (r: any): Rating => ({
   id: r.id, orderId: r.order_id, direction: r.direction, fromName: r.from_name, aboutName: r.about_name, vendorId: r.vendor_id, stars: r.stars,
   comment: r.comment, at: iso(r.at)!, status: r.status, report: r.report_by ? { by: r.report_by, reason: r.report_reason } : undefined,
+  params: r.params ?? undefined,
   moderation: r.mod_by ? { by: r.mod_by, at: iso(r.mod_at)!, note: r.mod_note ?? '' } : undefined,
 });
 export { iso };

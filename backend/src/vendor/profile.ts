@@ -220,7 +220,7 @@ export function profileRoutes(app: FastifyInstance) {
     return me(db, req.appUser!.userId, await findVendor(db, req));
   }));
 
-  /** Edits after sign-up. Business name, GSTIN and address were checked, so changing them is flagged for the team. */
+  /** Edits after sign-up. Business name and GSTIN were checked; the address is locked, so changing them is flagged for the team. */
   app.post('/v1/vendor/profile', async (req) => tx(async (db) => {
     const v = await requireVendor(db, req, true);
     const b = body(req);
@@ -228,10 +228,11 @@ export function profileRoutes(app: FastifyInstance) {
     if (b.phone !== undefined && last10(String(b.phone)) !== last10(v.phone)) throw new HttpError(400, 'Your mobile number cannot be changed.', 'phone_locked');
     const shop = text(b.shop, 80) || v.shop, owner = text(b.owner, 80) || v.owner;
     const biz = b.biz === undefined ? v.biz_name ?? '' : text(b.biz, 120), gst = b.gstin === undefined ? v.gstin ?? '' : text(b.gstin, 20).toUpperCase();
-    const address = text(b.address, 240) || v.address;
+    // The shop address was pinned on the map and checked. Only support can move it.
+    if (b.address !== undefined && text(b.address, 240) !== (v.address ?? '')) throw new HttpError(403, 'Your shop address cannot be changed here. Ask support.', 'address_locked');
     if (gst && !GSTIN.test(gst)) throw bad('Enter a valid GSTIN.');
-    const changed = [biz !== (v.biz_name ?? '') && 'business name', gst !== (v.gstin ?? '') && 'GSTIN', address !== v.address && 'address'].filter(Boolean);
-    await db.query('update vendors set shop=$2, owner=$3, biz_name=$4, gstin=$5, address=$6 where id=$1', [v.id, shop, owner, biz || null, gst || null, address]);
+    const changed = [biz !== (v.biz_name ?? '') && 'business name', gst !== (v.gstin ?? '') && 'GSTIN'].filter(Boolean);
+    await db.query('update vendors set shop=$2, owner=$3, biz_name=$4, gstin=$5 where id=$1', [v.id, shop, owner, biz || null, gst || null]);
     if (changed.includes('GSTIN')) await db.query(`update vendor_kyc_docs set review_ok = null, review_note = null, review_by = null, review_at = null where vendor_id = $1 and kind = 'gst_cert'`, [v.id]);
     if (changed.length) await audit(db, `vendor ${v.id}`, 'Vendor edited checked details', `${v.id}: ${changed.join(', ')}`);
     return { recheck: changed.length > 0 };
@@ -294,6 +295,32 @@ export function profileRoutes(app: FastifyInstance) {
          on conflict (vendor_id, subtype_id) do update set paise = excluded.paise, updated_at = now()`, [v.id, String(p.subtypeId), paise]);
     }
     return {};
+  }));
+
+  /** Scrap the vendor buys that is not in our list. The admin decides: add it, point it at an existing item, or say no. */
+  app.get('/v1/vendor/item-requests', async (req) => {
+    const v = await requireVendor(pool, req);
+    const { rows } = await pool.query(
+      `select r.id, r.name, r.unit, r.note, r.status, r.admin_note, r.created_at, c.name as category, s.name as item
+         from vendor_item_requests r left join categories c on c.id = r.category_id left join subtypes s on s.id = r.subtype_id
+        where r.vendor_id = $1 order by r.created_at desc limit 50`, [v.id]);
+    return { requests: rows.map((r) => ({ id: r.id, name: r.name, unit: r.unit, note: r.note, status: r.status, adminNote: r.admin_note, category: r.category, item: r.item, at: new Date(r.created_at).toISOString() })) };
+  });
+  app.post('/v1/vendor/item-requests', async (req) => tx(async (db) => {
+    const v = await requireVendor(db, req, true);
+    const b = body(req);
+    const name = text(b.name, 80);
+    if (name.length < 2) throw bad('Write the name of the scrap item.');
+    const unit = ['kg', 'ton', 'pc', 'nos', 'pair', 'set', 'dozen', 'm', 'ft', 'l'].includes(b.unit) ? b.unit : 'kg';
+    const categoryId = b.categoryId ? String(b.categoryId) : null;
+    if (categoryId && !(await db.query('select 1 from categories where id = $1 and active', [categoryId])).rowCount) throw bad('Pick a category from the list.');
+    const open = Number((await db.query(`select count(*) n from vendor_item_requests where vendor_id = $1 and status = 'Pending'`, [v.id])).rows[0].n);
+    if (open >= 10) throw new HttpError(429, 'You already have 10 requests waiting. We will get back to you.', 'rate_limited');
+    const dup = (await db.query(`select 1 from vendor_item_requests where vendor_id = $1 and status = 'Pending' and lower(name) = lower($2)`, [v.id, name])).rowCount;
+    if (dup) throw new HttpError(409, 'You already asked for this item.', 'duplicate');
+    const id = newId('IR');
+    await db.query('insert into vendor_item_requests (id, vendor_id, name, category_id, unit, note) values ($1,$2,$3,$4,$5,$6)', [id, v.id, name, categoryId, unit, text(b.note, 300)]);
+    return { id };
   }));
 
   app.get('/v1/vendor/subscription', async (req) => {

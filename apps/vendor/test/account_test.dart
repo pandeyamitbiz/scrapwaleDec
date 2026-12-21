@@ -27,8 +27,10 @@ void main() {
       expect((after.shop, after.owner), ('Sharma Metals', 'Rajesh K'));
       expect(await c.read(vendorRepoProvider).shopName(), 'Sharma Metals'); // Account and Home read this
 
-      expect(await repo.save(after.copyWith(addr: 'Sector 62, Noida 201301')), isTrue);
-      expect(await repo.save(after.copyWith(addr: 'Sector 62, Noida 201301')), isFalse); // same again: no change
+      expect(await repo.save(after.copyWith(biz: 'Sharma Metals Pvt Ltd')), isTrue);
+      expect(await repo.save(after.copyWith(biz: 'Sharma Metals Pvt Ltd')), isFalse); // same again: no change
+      // The address is locked: changing it never asks for a re-check, and the real server refuses it.
+      expect(after.copyWith(addr: 'Elsewhere').needsRecheck(after), isFalse);
     });
 
     test('validation reuses the onboarding rules', () async {

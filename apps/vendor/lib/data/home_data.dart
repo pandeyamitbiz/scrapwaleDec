@@ -5,19 +5,20 @@ import 'models.dart';
 import 'repositories.dart';
 import 'vendor_data.dart';
 
-const offerSeconds = 45;
+/// Used until the server says how long the window is (5 minutes by default; a Super Admin sets it in the CRM).
+const offerSeconds = 300;
 
 class Offer {
-  const Offer({required this.id, this.area = '', this.distanceKm, this.estimate = 0, this.items = '', this.industry = false, this.secondsLeft = offerSeconds, this.sample = false});
+  const Offer({required this.id, this.area = '', this.distanceKm, this.estimate = 0, this.items = '', this.industry = false, this.secondsLeft = offerSeconds, this.totalSeconds = offerSeconds, this.sample = false});
   final String id, area, items;
   final double? distanceKm;
   final num estimate; // rupees
   final bool industry, sample;
-  final int secondsLeft;
+  final int secondsLeft, totalSeconds;
 }
 
 class HomeSnapshot {
-  const HomeSnapshot({required this.shop, required this.owner, required this.sub, this.online = false, this.active, this.planEnds, this.todayPickups, this.todayPaid, this.rating});
+  const HomeSnapshot({required this.shop, required this.owner, required this.sub, this.online = false, this.active, this.planEnds, this.todayPickups, this.todayPaid, this.rating, this.moreOpen = 0});
   final String shop, owner;
   final SubStatus sub;
   final bool online;
@@ -26,6 +27,9 @@ class HomeSnapshot {
   final int? todayPickups;
   final num? todayPaid;
   final double? rating;
+
+  /// Open pickups beyond [active].
+  final int moreOpen;
 }
 
 abstract class HomeRepository {

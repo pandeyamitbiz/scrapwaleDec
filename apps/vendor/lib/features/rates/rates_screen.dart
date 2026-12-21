@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
+import '../../core/i18n/strings_work.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
@@ -19,6 +21,7 @@ class RatesState {
     this.errs = const {},
     this.saving = false,
     this.justSaved = false,
+    this.editing = const {},
   });
   final RatesPhase phase;
   final List<RateItem> items;
@@ -26,15 +29,19 @@ class RatesState {
   final Map<String, String> errs; // i18n error key per category
   final bool saving, justSaved;
 
+  /// Rows whose price box is open. A price is only editable after the pencil is tapped.
+  final Set<String> editing;
+
   bool get dirty => items.any((i) => (vals[i.cat] ?? '').trim() != _shown(i.price));
 
-  RatesState copyWith({RatesPhase? phase, List<RateItem>? items, Map<String, String>? vals, Map<String, String>? errs, bool? saving, bool? justSaved}) => RatesState(
+  RatesState copyWith({RatesPhase? phase, List<RateItem>? items, Map<String, String>? vals, Map<String, String>? errs, bool? saving, bool? justSaved, Set<String>? editing}) => RatesState(
         phase: phase ?? this.phase,
         items: items ?? this.items,
         vals: vals ?? this.vals,
         errs: errs ?? this.errs,
         saving: saving ?? this.saving,
         justSaved: justSaved ?? this.justSaved,
+        editing: editing ?? this.editing,
       );
 }
 
@@ -64,10 +71,24 @@ class RatesController extends Notifier<RatesState> {
     try {
       final cats = ref.read(profileProvider).cats;
       final items = await ref.read(ratesRepoProvider).rates(cats);
-      state = state.copyWith(phase: RatesPhase.idle, items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, errs: const {}, justSaved: false);
+      state = state.copyWith(phase: RatesPhase.idle, items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, errs: const {}, justSaved: false, editing: const {});
     } catch (_) {
       state = state.copyWith(phase: RatesPhase.error);
     }
+  }
+
+  /// The pencil: open this row's price box.
+  void startEdit(String cat) => state = state.copyWith(editing: {...state.editing, cat});
+
+  /// The tick: close the box. A price that is wrong stays open so the vendor sees why.
+  void finishEdit(String cat) {
+    final unset = (state.items.where((i) => i.cat == cat).firstOrNull?.price ?? 1) == 0;
+    final m = _check(state.vals[cat] ?? '', optional: ref.read(catalogProvider).server && unset);
+    if (m != null) {
+      state = state.copyWith(errs: {...state.errs, cat: m});
+      return;
+    }
+    state = state.copyWith(editing: {...state.editing}..remove(cat));
   }
 
   void edit(String cat, String v) {
@@ -98,7 +119,7 @@ class RatesController extends Notifier<RatesState> {
           i.cat: ?num.tryParse((state.vals[i.cat] ?? '').trim()),
       });
       final items = await ref.read(ratesRepoProvider).rates(state.items.map((e) => e.cat).toList());
-      state = state.copyWith(items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, saving: false, justSaved: true);
+      state = state.copyWith(items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, saving: false, justSaved: true, editing: const {});
       return true;
     } catch (e) {
       failure = e;
@@ -186,7 +207,7 @@ class RatesScreen extends ConsumerWidget {
         : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const SizedBox(height: Sp.s6),
             Text(title, style: context.tt.labelMedium),
-            for (final i in list) _RateRow(item: i, value: s.vals[i.cat] ?? '', error: s.errs[i.cat], onChanged: (v) => ctl.edit(i.cat, v)),
+            for (final i in list) _RateRow(item: i, value: s.vals[i.cat] ?? '', error: s.errs[i.cat], editing: s.editing.contains(i.cat), onChanged: (v) => ctl.edit(i.cat, v), onEdit: () => ctl.startEdit(i.cat), onDone: () => ctl.finishEdit(i.cat)),
           ]);
 
     return Column(children: [
@@ -204,6 +225,16 @@ class RatesScreen extends ConsumerWidget {
                 group(ref.t('gH'), household),
                 group(ref.t('gI'), industry),
               ],
+              const SizedBox(height: Sp.s4),
+              AppCard(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(ref.tw('rReqT'), style: context.tt.labelMedium),
+                  const SizedBox(height: Sp.s1),
+                  Text(ref.tw('rReqB'), style: context.tt.bodySmall),
+                  const SizedBox(height: Sp.s2),
+                  SecondaryButton(label: ref.tw('rReqGo'), onPressed: () => context.push('/item-request')),
+                ]),
+              ),
               const SizedBox(height: Sp.s4),
               Text(ref.t('rUpd', {'w': ref.t(s.justSaved ? 'rNow' : 'rEarlier')}), style: context.tt.bodySmall),
             ]),
@@ -233,11 +264,13 @@ class RatesScreen extends ConsumerWidget {
 }
 
 class _RateRow extends ConsumerStatefulWidget {
-  const _RateRow({required this.item, required this.value, required this.error, required this.onChanged});
+  const _RateRow({required this.item, required this.value, required this.error, required this.editing, required this.onChanged, required this.onEdit, required this.onDone});
   final RateItem item;
   final String value;
   final String? error;
+  final bool editing;
   final ValueChanged<String> onChanged;
+  final VoidCallback onEdit, onDone;
   @override
   ConsumerState<_RateRow> createState() => _RateRowState();
 }
@@ -297,29 +330,59 @@ class _RateRowState extends ConsumerState<_RateRow> {
           ),
         ),
         const SizedBox(width: Sp.s3),
-        Semantics(
-          label: '$name / $unit',
-          container: true,
-          child: SizedBox(
-          width: Sp.s16 * 2,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(
-              controller: _c,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), LengthLimitingTextInputFormatter(7)],
-              onChanged: widget.onChanged,
-              style: context.tt.bodyLarge,
-              decoration: InputDecoration(
-                prefixText: '₹ ',
-                prefixStyle: context.tt.bodyLarge!.copyWith(color: c.textMuted),
-                errorText: null,
-                enabledBorder: widget.error != null ? OutlineInputBorder(borderRadius: Rd.mdR, borderSide: BorderSide(color: c.danger)) : null,
-                focusedBorder: widget.error != null ? OutlineInputBorder(borderRadius: Rd.mdR, borderSide: BorderSide(color: c.danger, width: 2)) : null,
+        if (!widget.editing)
+          // Read-only price with a pencil: a stray tap on the row never changes a price.
+          Padding(
+            padding: const EdgeInsets.only(top: Sp.s1),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(i.price == 0 && widget.value.trim().isEmpty ? ref.tw('rNotSet') : '₹ ${widget.value.trim().isEmpty ? _shown(i.price) : widget.value.trim()}',
+                  style: context.tt.titleMedium!.copyWith(color: i.price == 0 && widget.value.trim().isEmpty ? c.textMuted : c.text)),
+              Text(' / $unit', style: context.tt.bodySmall),
+              IconButton(
+                tooltip: '${ref.tw('rEditIcon')}: $name',
+                icon: const Icon(Icons.edit_outlined),
+                constraints: const BoxConstraints(minWidth: Sp.s12, minHeight: Sp.s12),
+                onPressed: widget.onEdit,
               ),
+            ]),
+          )
+        else
+          Semantics(
+            label: '$name / $unit',
+            container: true,
+            child: SizedBox(
+              width: Sp.s16 * 2 + Sp.s12,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _c,
+                      autofocus: true,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')), LengthLimitingTextInputFormatter(7)],
+                      onChanged: widget.onChanged,
+                      onSubmitted: (_) => widget.onDone(),
+                      style: context.tt.bodyLarge,
+                      decoration: InputDecoration(
+                        prefixText: '₹ ',
+                        prefixStyle: context.tt.bodyLarge!.copyWith(color: c.textMuted),
+                        errorText: null,
+                        enabledBorder: widget.error != null ? OutlineInputBorder(borderRadius: Rd.mdR, borderSide: BorderSide(color: c.danger)) : null,
+                        focusedBorder: widget.error != null ? OutlineInputBorder(borderRadius: Rd.mdR, borderSide: BorderSide(color: c.danger, width: 2)) : null,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: ref.tw('rDoneIcon'),
+                    icon: Icon(Icons.check_circle_outline, color: c.primary),
+                    constraints: const BoxConstraints(minWidth: Sp.s12, minHeight: Sp.s12),
+                    onPressed: widget.onDone,
+                  ),
+                ]),
+                if (widget.error != null) Padding(padding: const EdgeInsets.only(top: Sp.s1), child: Text(ref.t(widget.error!), style: context.tt.bodySmall!.copyWith(color: c.dangerText))),
+              ]),
             ),
-            if (widget.error != null) Padding(padding: const EdgeInsets.only(top: Sp.s1), child: Text(ref.t(widget.error!), style: context.tt.bodySmall!.copyWith(color: c.dangerText))),
-          ]),
-        )),
+          ),
       ]),
     );
   }

@@ -10,6 +10,8 @@ import { Badge, ConfirmDialog, Modal, PageHead } from '../components/ui';
 
 type Act = 'keep' | 'hide-comment' | 'remove' | 'restore';
 
+/** What a vendor is asked about a customer (keys are stored with each rating). */
+const PARAM_LABEL: Record<string, string> = { behaviour: 'Polite and respectful', ready: 'Scrap ready on time', accuracy: 'Scrap matched the booking', payment: 'Smooth payment and PIN', access: 'Easy to find and reach' };
 const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const statusTone: Record<RatingStatus, 'good' | 'warn' | 'bad'> = { Visible: 'good', 'Comment hidden': 'warn', Removed: 'bad' };
 
@@ -82,6 +84,7 @@ export function RatingsPage() {
             <dt>When</dt><dd>{when(sel.at)}</dd>
             <dt>Order</dt><dd><Link to={`/orders/${sel.orderId}`}>{sel.orderId}</Link></dd>
           </dl>
+          {sel.params && <dl className="kv">{Object.entries(sel.params).map(([k, n]) => <span key={k} style={{ display: 'contents' }}><dt>{PARAM_LABEL[k] ?? k}</dt><dd><span aria-label={`${n} of 5`}>{stars(n)}</span></dd></span>)}</dl>}
           <div className="card" style={{ margin: '12px 0' }}>{sel.comment || <span className="muted">No comment.</span>}</div>
           {sel.report && <div className="banner err">Reported by {sel.report.by}: {sel.report.reason}</div>}
           {sel.moderation && <div className="hint">{sel.status} by {sel.moderation.by} on {when(sel.moderation.at)}. Reason: {sel.moderation.note}</div>}

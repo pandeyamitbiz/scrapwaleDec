@@ -106,7 +106,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
   const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius });
   const shortN = await setting(db, 'shortlist_size', 3);
   const maxSplit = await setting(db, 'max_split_vendors', 3);
-  const timeout = await setting(db, 'offer_timeout_s', 45);
+  const timeout = await setting(db, 'offer_timeout_s', 300);
 
   const plan: { c: Candidate; idx: number[] }[] = [];
   const full = cands.filter((c) => pending.every((i) => c.covers.includes(i)));

@@ -41,11 +41,20 @@ void main() {
     await _show(t, const ShopDetailsScreen());
     expect(find.text('Sharma Scrap Traders'), findsOneWidget);
     expect(find.text('+91 9876543210'), findsOneWidget);
+    // Read-only until the pencil is tapped, and the address can only be changed through support.
+    expect(find.text('Save changes'), findsNothing);
+    expect(t.widget<TextField>(find.widgetWithText(TextField, 'Sharma Scrap Traders')).enabled, isFalse);
+    expect(find.text('Ask support to change it'), findsOneWidget);
+    await t.tap(find.byTooltip('Edit details'));
+    await t.pump();
     expect(find.text('Save changes'), findsOneWidget);
+    expect(t.widget<TextField>(find.widgetWithText(TextField, 'Sharma Scrap Traders')).enabled, isTrue);
   });
 
   testWidgets('Shop details: clearing the shop name shows its error', (t) async {
     await _show(t, const ShopDetailsScreen());
+    await t.tap(find.byTooltip('Edit details'));
+    await t.pump();
     await t.enterText(find.widgetWithText(TextField, 'Sharma Scrap Traders'), '');
     await t.tap(find.text('Save changes'));
     await t.pump();

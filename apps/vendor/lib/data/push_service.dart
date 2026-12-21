@@ -9,10 +9,12 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/i18n/strings.dart';
+import 'alert_sounds.dart';
 import 'auth_api.dart';
 
 /// Android channel ids. The server sends the same ids. A channel's sound and importance cannot change after the first install,
 /// so these are fixed on purpose: `new_orders` is the loud Rapido-style ring for pickup requests.
+/// The alerts with their own sound (`new_orders`, `order_assigned`, `order_cancelled`, `account`) come from [AlertKind].
 const kChannelOrders = 'new_orders', kChannelUpdates = 'order_updates', kChannelAccount = 'account';
 
 final _local = FlutterLocalNotificationsPlugin();
@@ -43,7 +45,25 @@ Future<void> _createChannels(String lang) async {
     vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
   ));
   await a.createNotificationChannel(AndroidNotificationChannel(kChannelUpdates, hi ? 'ऑर्डर अपडेट' : 'Order updates', importance: Importance.high));
-  await a.createNotificationChannel(AndroidNotificationChannel(kChannelAccount, hi ? 'अकाउंट' : 'Account', importance: Importance.defaultImportance));
+  await a.createNotificationChannel(AndroidNotificationChannel(
+    AlertKind.assigned.channelId, hi ? 'आपको सौंपे गए पिकअप' : 'Pickups assigned to you',
+    description: hi ? 'टीम ने आपको पिकअप सौंपा' : 'The team gave you a pickup',
+    importance: Importance.max,
+    sound: RawResourceAndroidNotificationSound(AlertKind.assigned.rawName),
+    enableVibration: true,
+  ));
+  await a.createNotificationChannel(AndroidNotificationChannel(
+    AlertKind.cancelled.channelId, hi ? 'रद्द हुए पिकअप' : 'Cancelled pickups',
+    description: hi ? 'ग्राहक ने पिकअप रद्द किया' : 'A customer cancelled a pickup',
+    importance: Importance.high,
+    sound: RawResourceAndroidNotificationSound(AlertKind.cancelled.rawName),
+    enableVibration: true,
+  ));
+  await a.createNotificationChannel(AndroidNotificationChannel(
+    kChannelAccount, hi ? 'अकाउंट' : 'Account',
+    importance: Importance.defaultImportance,
+    sound: RawResourceAndroidNotificationSound(AlertKind.account.rawName),
+  ));
 }
 
 /// What the system shows for a message. Data-only offers are drawn here (ringing until answered or expired); the rest arrive ready-made from Firebase.
@@ -66,11 +86,17 @@ Future<void> showLocal(RemoteMessage m) async {
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
         channel,
-        channel == kChannelOrders ? 'New pickup requests' : (channel == kChannelAccount ? 'Account' : 'Order updates'),
+        switch (channel) {
+          kChannelOrders => 'New pickup requests',
+          kChannelAccount => 'Account',
+          'order_assigned' => 'Pickups assigned to you',
+          'order_cancelled' => 'Cancelled pickups',
+          _ => 'Order updates',
+        },
         importance: offer ? Importance.max : Importance.high,
         priority: Priority.high,
         category: offer ? AndroidNotificationCategory.call : AndroidNotificationCategory.status,
-        sound: offer ? const RawResourceAndroidNotificationSound('new_order') : null,
+        sound: AlertKind.forChannel(channel) == null ? null : RawResourceAndroidNotificationSound(AlertKind.forChannel(channel)!.rawName),
         // FLAG_INSISTENT: keep ringing until the vendor opens it or it expires.
         additionalFlags: offer ? Int32List.fromList([4]) : null,
         timeoutAfter: timeout,
@@ -130,7 +156,7 @@ class PushService {
     _fg = FirebaseMessaging.onMessage.listen((m) async {
       final offer = m.data['type'] == 'offer.new';
       if (offer) {
-        onOffer(); // the offer card on Home appears at once
+        onOffer(); // the offer card on Home appears at once, and rings itself
       } else {
         await showLocal(m);
       }

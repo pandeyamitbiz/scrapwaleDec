@@ -21,6 +21,7 @@ import { CouponsPage } from './pages/Coupons';
 import { RolesPage } from './pages/Roles';
 import { StaffPage } from './pages/Staff';
 import { RatingsPage } from './pages/Ratings';
+import { ItemRequestsPage } from './pages/ItemRequests';
 import { TemplatesPage } from './pages/Templates';
 import { HealthPage, SettingsPage } from './pages/System';
 
@@ -31,6 +32,7 @@ const NAV: NavItem[] = [
   { to: '/ratings', label: 'Ratings', perm: 'ratings.moderate', group: 'Operations', badge: 'reports' },
   { to: '/customers', label: 'Customers', perm: 'customers.view', group: 'Operations' },
   { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog' },
+  { to: '/item-requests', label: 'Vendor item requests', perm: 'catalog.edit', group: 'Catalog' },
   { to: '/pincodes', label: 'Pincodes and zones', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/vendor-rates', label: 'Vendor rates', perm: 'pricing.edit', group: 'Catalog' },
@@ -115,6 +117,7 @@ export function App() {
               <Route path="vendors/:id" element={<Guard perm="vendors.view"><VendorDetailPage /></Guard>} />
               <Route path="customers" element={<Guard perm="customers.view"><CustomersPage /></Guard>} />
               <Route path="catalog" element={<Guard perm="catalog.edit"><CatalogPage /></Guard>} />
+              <Route path="item-requests" element={<Guard perm="catalog.edit"><ItemRequestsPage /></Guard>} />
               <Route path="cities" element={<Guard perm="catalog.edit"><CitiesPage /></Guard>} />
               <Route path="templates" element={<Guard perm="templates.edit"><TemplatesPage /></Guard>} />
               <Route path="staff" element={<Guard perm="roles.edit"><StaffPage /></Guard>} />

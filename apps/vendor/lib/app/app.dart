@@ -15,6 +15,7 @@ import '../features/home/home_screen.dart';
 import '../features/inbox/inbox_screen.dart';
 import '../features/kyc/kyc_screens.dart';
 import '../features/onboarding/onboarding_screens.dart';
+import '../features/rates/item_request_screen.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/status/status_screens.dart';
 import '../features/trip/trip_screen.dart';
@@ -67,7 +68,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/help', (_) => const HelpScreen()),
       r('/privacy', (_) => const LegalScreen(privacy: true)),
       r('/terms', (_) => const LegalScreen(privacy: false)),
-      r('/help/new', (s) => NewRequestScreen(topic: s.extra as String?)),
+      r('/help/new', (s) {
+        // A topic alone, or a topic with the start of a message.
+        final x = s.extra;
+        return x is Map ? NewRequestScreen(topic: x['topic'] as String?, message: x['message'] as String?) : NewRequestScreen(topic: x as String?);
+      }),
+      r('/item-request', (_) => const ItemRequestScreen()),
       r('/help/ticket', (s) => TicketScreen(id: s.extra! as String)),
     ],
   );

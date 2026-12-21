@@ -133,15 +133,18 @@ class HelpScreen extends ConsumerWidget {
 // ============================================================ new request
 
 class NewRequestScreen extends ConsumerStatefulWidget {
-  const NewRequestScreen({super.key, this.topic});
+  const NewRequestScreen({super.key, this.topic, this.message});
   final String? topic;
+
+  /// Text to start the message with (the vendor finishes it).
+  final String? message;
   @override
   ConsumerState<NewRequestScreen> createState() => _NewRequestState();
 }
 
 class _NewRequestState extends ConsumerState<NewRequestScreen> {
   late String? _topic = widget.topic;
-  final _msg = TextEditingController();
+  late final _msg = TextEditingController(text: widget.message ?? '');
   bool _topicErr = false, _msgErr = false, _busy = false;
 
   @override
