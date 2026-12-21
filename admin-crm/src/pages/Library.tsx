@@ -24,6 +24,7 @@ export function ReportLines({ rows }: { rows: LoadResult[] }) {
             {r.notFound.length > 0 && <div><Badge tone="warn">Missing</Badge> {r.notFound.join(', ')}</div>}
             {r.noCentre.length > 0 && <div className="muted">No map point in India Post data: {r.noCentre.join(', ')}</div>}
             {(r.added > 0 || r.removed > 0) && <div className="muted">{r.added} new, {r.removed} gone since last load.</div>}
+            {!!r.keptManual && <div className="muted">{r.keptManual} pincodes changed by hand were kept as they are.</div>}
           </td>
         </>}
       </tr>
@@ -141,7 +142,7 @@ export function LibraryPage() {
   const [tick, setTick] = useState(0);
   const [loading, setLoading] = useState<null | 'one' | 'ncr'>(null);
   const [report, setReport] = useState<LoadResult[] | null>(null);
-  const [open, setOpen] = useState<GeoPincode | null>(null);
+  const [open, setOpen] = useState<GeoPincode | 'new' | null>(null);
   const [districtFilter] = useState(params.get('district') ?? '');
   const status = useQuery({ queryKey: ['geo-status', tick], queryFn: () => repo.geo.status() });
   const states = useQuery({ queryKey: ['geo-states'], queryFn: () => repo.geo.sourceStates(), staleTime: Infinity });
@@ -164,7 +165,9 @@ export function LibraryPage() {
     { key: 'district', header: 'District', sortable: true, render: (p) => p.district },
     { key: 'state', header: 'State', sortable: true, render: (p) => <>{p.state}<div className="muted small">{p.region}</div></> },
     { key: 'zone', header: 'Zone', render: (p) => p.zoneName ? p.zoneName : <span className="muted small">{p.city ? 'Not in a zone' : 'No city'}</span> },
-    { key: 'origin', header: 'Source', render: (p) => p.origin === 'inferred' ? <span title={p.note}><Badge tone="warn">Check</Badge></span> : <Badge tone="good">India Post</Badge> },
+    { key: 'origin', header: 'Source', render: (p) => <>{p.origin === 'inferred' ? <span title={p.note}><Badge tone="warn">Check</Badge></span> : p.origin === 'manual' ? <Badge tone="info">Added by hand</Badge> : <Badge tone="good">India Post</Badge>}
+      {p.manual && p.origin !== 'manual' && <div className="muted small">Changed by hand</div>}</> },
+    { key: 'active', header: 'Status', render: (p) => <Badge tone={p.active ? 'good' : 'mute'}>{p.active ? 'Active' : 'Inactive'}</Badge> },
     { key: 'centre', header: 'Centre', render: (p) => p.lat === null ? <span className="muted small">None</span> : <span className="muted small mono">{p.lat.toFixed(3)}, {p.lng!.toFixed(3)}</span> },
   ];
   return (
@@ -180,13 +183,17 @@ export function LibraryPage() {
       <h2 style={{ margin: '20px 0 8px' }}>Pincodes</h2>
       <DataTable<GeoPincode> name="geo-pincodes" refreshKey={tick} columns={pcols} fetch={(p) => repo.geo.pincodes(p)} onRow={(r) => setOpen(r)}
         searchPlaceholder="Search pincode, area, district or state" initialFilters={districtFilter ? { districtId: districtFilter } : undefined}
-        filters={[{ key: 'state', label: 'State', options: (states.data ?? []).map((s) => s.name) }, { key: 'origin', label: 'Source', options: ['indiapost', 'inferred'], labels: { '': 'Source: all', indiapost: 'India Post', inferred: 'To check (new districts)' } }]} />
+        filters={[{ key: 'state', label: 'State', options: (states.data ?? []).map((s) => s.name) },
+          { key: 'origin', label: 'Source', options: ['indiapost', 'inferred', 'manual'], labels: { '': 'Source: all', indiapost: 'India Post', inferred: 'To check (new districts)', manual: 'Added by hand' } },
+          { key: 'active', label: 'Status', options: ['true', 'false'], labels: { '': 'Status: all', true: 'Active', false: 'Inactive' } },
+          { key: 'manual', label: 'Changed by hand', options: ['true', 'false'], labels: { '': 'Changed by hand: all', true: 'Changed by hand', false: 'As published' } }]}
+        toolbarExtra={() => can('catalog.edit') && <button className="btn" onClick={() => setOpen('new')}>Add pincode</button>} />
       <h2 style={{ margin: '20px 0 8px' }}>Districts</h2>
       <DataTable<GeoDistrict> name="geo-districts" refreshKey={tick} columns={dcols} fetch={(p) => repo.geo.districts(p)} searchPlaceholder="Search district, state or city"
         filters={[{ key: 'state', label: 'State', options: (states.data ?? []).map((s) => s.name) }]} empty="Nothing loaded yet. Load the NCR districts or one district." />
       {loading === 'one' && <LoadDialog apiKeySet={S.apiKeySet} onClose={() => setLoading(null)} onDone={(r) => done([r])} />}
       {report && <Modal title="Loaded" onClose={() => setReport(null)}><ReportLines rows={report} /><div className="actions"><button className="btn primary" onClick={() => setReport(null)}>Done</button></div></Modal>}
-      {open && <OfficesDialog p={open} onClose={() => setOpen(null)} />}
+      {open && <PincodeDialog p={open === 'new' ? null : open} canEdit={can('catalog.edit')} onClose={() => setOpen(null)} onDone={async () => { setTick((t) => t + 1); await qc.invalidateQueries({ queryKey: ['allCities'] }); }} />}
     </>
   );
 }
@@ -211,16 +218,65 @@ function LoadDialog({ apiKeySet, onClose, onDone }: { apiKeySet: boolean; onClos
   );
 }
 
-function OfficesDialog({ p, onClose }: { p: GeoPincode; onClose(): void }) {
-  const { data, error } = useQuery({ queryKey: ['geo-offices', p.pincode], queryFn: () => repo.geo.offices(p.pincode) });
+/** One library pincode: view first, Edit to change. Also adds a new one (p = null). Nothing is ever deleted; switch it off instead. */
+function PincodeDialog({ p, canEdit, onClose, onDone }: { p: GeoPincode | null; canEdit: boolean; onClose(): void; onDone(): Promise<void> }) {
+  const isNew = !p;
+  const [editing, setEditing] = useState(isNew);
+  const [f, setF] = useState({ pincode: p?.pincode ?? '', districtId: p?.districtId ?? '', area: p?.area ?? '', lat: p?.lat == null ? '' : String(p.lat), lng: p?.lng == null ? '' : String(p.lng), active: p?.active ?? true, note: p?.manual ? p.note : '' });
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [warn, setWarn] = useState('');
+  const offices = useQuery({ queryKey: ['geo-offices', p?.pincode], queryFn: () => repo.geo.offices(p!.pincode), enabled: !!p });
+  const districts = useQuery({ queryKey: ['geo-districts-all'], queryFn: () => repo.geo.districts({ page: 1, pageSize: 1000 }), enabled: editing });
+  async function save() {
+    setBusy(true); setErr('');
+    try {
+      const num = (v: string) => (v.trim() === '' ? null : Number(v));
+      const r = await repo.geo.savePincode({ pincode: f.pincode.trim(), districtId: f.districtId, area: f.area, lat: num(f.lat), lng: num(f.lng), active: f.active, note: f.note }, p?.districtId);
+      await onDone();
+      if (r.warning) { setWarn(r.warning); setEditing(false); setBusy(false); return; }
+      onClose();
+    } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
   return (
-    <Modal title={`${p.pincode} ${p.area}`} onClose={onClose}>
-      <div className="small">{p.district}, {p.state} · {p.region} · {p.division}</div>
-      {p.note && <div className="banner info" style={{ marginTop: 8 }}>{p.note}</div>}
-      {error && <ErrorBox error={error} />}
-      {data && <table style={{ marginTop: 8 }}><thead><tr><th>Post office</th><th>Type</th><th>District</th><th>Delivery</th></tr></thead>
-        <tbody>{data.map((o) => <tr key={`${o.district}-${o.name}`}><td>{o.name}</td><td>{o.kind}</td><td>{o.district}</td><td>{o.delivery ? 'Yes' : 'No'}</td></tr>)}</tbody></table>}
-      <div className="actions"><button className="btn primary" onClick={onClose}>Close</button></div>
+    <Modal title={isNew ? 'Add a pincode' : `${p.pincode} ${p.area}`} onClose={onClose}>
+      {!editing && p && <>
+        <div className="small">{p.district}, {p.state}{p.region ? ` · ${p.region}` : ''}{p.division ? ` · ${p.division}` : ''}</div>
+        <div className="row small" style={{ marginTop: 6, gap: 8 }}>
+          <Badge tone={p.active ? 'good' : 'mute'}>{p.active ? 'Active' : 'Inactive'}</Badge>
+          {p.origin === 'inferred' && <Badge tone="warn">Check</Badge>}{p.manual && <Badge tone="info">Changed by hand</Badge>}
+          <span className="muted">Centre {p.lat === null ? 'none' : `${p.lat.toFixed(4)}, ${p.lng!.toFixed(4)}`}</span>
+        </div>
+        {p.movedFrom && <div className="hint">Moved here from {p.movedFrom}. Loading that district again will not bring it back.</div>}
+        {p.manual && p.updatedBy && <div className="hint">Last changed by {p.updatedBy}{p.updatedAt ? `, ${when(p.updatedAt)}` : ''}. Loading India Post data again keeps this change.</div>}
+        {p.note && <div className="banner info" style={{ marginTop: 8 }}>{p.note}</div>}
+        {warn && <div className="banner err" role="status">{warn}</div>}
+        {offices.error && <ErrorBox error={offices.error} />}
+        {offices.data && offices.data.length > 0 && <table style={{ marginTop: 8 }}><thead><tr><th>Post office</th><th>Type</th><th>District (India Post)</th><th>Delivery</th></tr></thead>
+          <tbody>{offices.data.map((o) => <tr key={`${o.district}-${o.name}`}><td>{o.name}</td><td>{o.kind}</td><td>{o.district}</td><td>{o.delivery ? 'Yes' : 'No'}</td></tr>)}</tbody></table>}
+        <div className="actions"><button className="btn" onClick={onClose}>Close</button>{canEdit && <button className="btn primary" onClick={() => setEditing(true)}>Edit</button>}</div>
+      </>}
+      {editing && <>
+        <div className="hint">{isNew ? 'For a pincode India Post does not list yet.' : 'Your change is kept when India Post data is loaded again.'} Pincodes are never deleted: switch one off instead.</div>
+        <div className="row">
+          <div className="field grow"><label htmlFor="gpp">Pincode</label><input id="gpp" className="input mono" inputMode="numeric" maxLength={6} disabled={!isNew} value={f.pincode} onChange={(e) => setF({ ...f, pincode: e.target.value })} autoFocus={isNew} /></div>
+          <div className="field grow"><label htmlFor="gpa">Area</label><input id="gpa" className="input" value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })} /></div>
+        </div>
+        <div className="field"><label htmlFor="gpd">District</label>
+          <select id="gpd" className="input" value={f.districtId} onChange={(e) => setF({ ...f, districtId: e.target.value })}>
+            <option value="">Pick a loaded district</option>
+            {districts.data?.rows.map((d) => <option key={d.id} value={d.id}>{d.name}, {d.state}</option>)}</select>
+          {!isNew && f.districtId !== p.districtId && f.districtId && <span className="hint">Moves the pincode out of {p.district}.</span>}</div>
+        <div className="row">
+          <div className="field grow"><label htmlFor="gpla">Centre latitude</label><input id="gpla" className="input" inputMode="decimal" value={f.lat} onChange={(e) => setF({ ...f, lat: e.target.value })} /></div>
+          <div className="field grow"><label htmlFor="gplo">Centre longitude</label><input id="gplo" className="input" inputMode="decimal" value={f.lng} onChange={(e) => setF({ ...f, lng: e.target.value })} /></div>
+        </div>
+        <div className="field"><label htmlFor="gpn">Note (why it changed)</label><input id="gpn" className="input" maxLength={300} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></div>
+        <label className="row small"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active (an inactive pincode is not served and cannot be used for new addresses or zones)</label>
+        {err && <div className="banner err" role="alert">{err}</div>}
+        <div className="actions">
+          <button className="btn" onClick={() => (isNew ? onClose() : setEditing(false))}>Cancel</button>
+          <button className="btn primary" disabled={busy || !f.districtId || f.pincode.trim().length !== 6 || !f.area.trim()} onClick={save}>{busy ? 'Saving...' : 'Save'}</button>
+        </div>
+      </>}
     </Modal>
   );
 }

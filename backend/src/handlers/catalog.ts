@@ -195,7 +195,7 @@ async function savePincode(ctx: Ctx, p: { pincode: string; city: string; area: s
   // A city linked to a library district takes only that district's India Post pincodes. Rows saved before the link keep working.
   const district = (await ctx.db.query('select c.district_id, d.name from cities c join geo_districts d on d.id = c.district_id where c.name = $1', [p.city])).rows[0];
   if (district) {
-    const inLib = (await ctx.db.query('select 1 from geo_pincodes where pincode = $1 and district_id = $2', [p.pincode, district.district_id])).rowCount;
+    const inLib = (await ctx.db.query('select 1 from geo_pincodes where pincode = $1 and district_id = $2 and active', [p.pincode, district.district_id])).rowCount;
     const existed = (await ctx.db.query('select 1 from pincodes where pincode = $1 and city = $2', [p.pincode, p.city])).rowCount;
     if (!inLib && !existed) {
       const elsewhere = (await ctx.db.query('select d.name from geo_pincodes gp join geo_districts d on d.id = gp.district_id where gp.pincode = $1', [p.pincode])).rows.map((r) => r.name);

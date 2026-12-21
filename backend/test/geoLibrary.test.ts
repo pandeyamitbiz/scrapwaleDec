@@ -113,7 +113,7 @@ describe('cities are districts, zones are built from library pincodes', () => {
     expect(cities.find((x: any) => x.name === 'Gurugram')).toMatchObject({ active: true, district: 'Gurugram', state: 'Haryana', pincodes: 29 });
 
     expect((await rpc(c, 'zones.save', { id: 'ggn-1', city: 'Gurugram', name: 'Old Gurgaon', active: true })).statusCode).toBe(200);
-    expect((await rpc(c, 'zones.addPincodes', 'ggn-1', ['122001', '201301'])).json().message).toMatch(/Not pincodes of Gurugram.*201301/);
+    expect((await rpc(c, 'zones.addPincodes', 'ggn-1', ['122001', '201301'])).json().message).toMatch(/Not active pincodes of Gurugram.*201301/);
     const ok = (await rpc(c, 'zones.addPincodes', 'ggn-1', ['122001', '122413'])).json().result;
     expect(ok).toMatchObject({ added: 2, moved: 0, approxCentre: ['122413'] });
     const row = (await pool.query(`select * from pincodes where pincode = '122001'`)).rows[0];
@@ -175,3 +175,54 @@ describe('apps use the library for exact pincode answers', () => {
     expect(meta.pincodes.find((p: any) => p.pincode === '122001')).toMatchObject({ city: 'Gurugram', district: 'Gurugram', state: 'Haryana', area: 'Gurgaon' });
   });
 });
+
+describe('admins fix the library by hand', () => {
+  it('adds, edits, moves and switches off pincodes, keeps every change on reload, and audits it', async () => {
+    const c = await signIn();
+    await rpc(c, 'geo.addCity', { state: 'Haryana', district: 'Gurugram', active: true });
+    await tx((db) => loadDistrict(db, 'Haryana', 'Nuh', 't'));
+    // New pincode India Post does not list yet
+    const add = await rpc(c, 'geo.savePincode', { pincode: '122119', districtId: 'haryana-gurugram', area: 'Sector 99 New Gurgaon', lat: 28.45, lng: 76.95, active: true });
+    expect(add.statusCode).toBe(200);
+    expect((await rpc(c, 'geo.savePincode', { pincode: '122119', districtId: 'haryana-gurugram', area: 'Again', lat: null, lng: null, active: true })).statusCode).toBe(400);
+    // Edit the area of a published one, move one from Nuh to Gurugram
+    await rpc(c, 'geo.savePincode', { pincode: '122001', districtId: 'haryana-gurugram', area: 'Gurugram City', lat: 28.46, lng: 77.03, active: true, note: 'renamed' }, 'haryana-gurugram');
+    const mv = await rpc(c, 'geo.savePincode', { pincode: '122105', districtId: 'haryana-gurugram', area: 'Tauru', lat: 28.33, lng: 76.78, active: true }, 'haryana-nuh');
+    expect(mv.statusCode).toBe(200);
+    // Switch one off
+    await rpc(c, 'geo.savePincode', { pincode: '122018', districtId: 'haryana-gurugram', area: 'D Block South City Ii Gurgaon', lat: 28.462, lng: 77.031639, active: false }, 'haryana-gurugram');
+
+    const r = await tx(async (db) => [await loadDistrict(db, 'Haryana', 'Gurugram', 't'), await loadDistrict(db, 'Haryana', 'Nuh', 't')]);
+    expect(r[0].keptManual).toBe(4);
+    expect(r[1].keptManual).toBe(1);
+    const rows = (await pool.query(`select pincode, district_id, area, active, manual, moved_from from geo_pincodes where pincode in ('122119','122001','122105','122018') order by 1`)).rows;
+    expect(rows).toEqual([
+      { pincode: '122001', district_id: 'haryana-gurugram', area: 'Gurugram City', active: true, manual: true, moved_from: null },
+      { pincode: '122018', district_id: 'haryana-gurugram', area: 'D Block South City Ii Gurgaon', active: false, manual: true, moved_from: null },
+      { pincode: '122105', district_id: 'haryana-gurugram', area: 'Tauru', active: true, manual: true, moved_from: 'haryana-nuh' },
+      { pincode: '122119', district_id: 'haryana-gurugram', area: 'Sector 99 New Gurgaon', active: true, manual: true, moved_from: null },
+    ]);
+    expect((await pool.query(`select pincode_count from geo_districts where id = 'haryana-gurugram'`)).rows[0].pincode_count).toBe(31);
+
+    // Inactive is not served, not accepted for a zone, and not returned by the lookup; the new and moved ones are.
+    expect(await resolvePlace(pool, '122018')).toBeNull();
+    expect(await lookupPincode(pool, '122018')).toEqual([]);
+    expect((await rpc(c, 'zones.save', { id: 'ggn-1', city: 'Gurugram', name: 'Old Gurgaon', active: true })).statusCode).toBe(200);
+    expect((await rpc(c, 'zones.addPincodes', 'ggn-1', ['122018'])).statusCode).toBe(400);
+    expect(await resolvePlace(pool, '122105')).toMatchObject({ city: 'Gurugram', area: 'Tauru' });
+    expect(await resolvePlace(pool, '122119')).toMatchObject({ city: 'Gurugram', area: 'Sector 99 New Gurgaon' });
+    // A pincode switched off while still in a zone is not served either
+    await rpc(c, 'zones.addPincodes', 'ggn-1', ['122001']);
+    await rpc(c, 'geo.savePincode', { pincode: '122001', districtId: 'haryana-gurugram', area: 'Gurugram City', lat: 28.46, lng: 77.03, active: false, note: 'renamed' }, 'haryana-gurugram');
+    expect(await resolvePlace(pool, '122001')).toBeNull();
+
+    const log = (await pool.query(`select action, target from audit_log where action like 'Library pincode%' order by id`)).rows.map((x) => x.action);
+    expect(log).toEqual(['Library pincode added', 'Library pincode edited', 'Library pincode edited', 'Library pincode deactivated', 'Library pincode deactivated']);
+    const list = (await rpc(c, 'geo.pincodes', { page: 1, pageSize: 50, filters: { manual: 'true' } })).json().result;
+    expect(list.total).toBe(4);
+    expect((await rpc(c, 'geo.pincodes', { page: 1, pageSize: 50, filters: { active: 'false' } })).json().result.total).toBe(2);
+    const mkt = await signIn('mkt@t.test');
+    expect((await rpc(mkt, 'geo.savePincode', { pincode: '122120', districtId: 'haryana-gurugram', area: 'X', lat: null, lng: null, active: true })).statusCode).toBe(403);
+  });
+});
+

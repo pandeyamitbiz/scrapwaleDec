@@ -108,7 +108,7 @@ export interface City { id: string; name: string; active: boolean; districtId?: 
 /** Pincode library (India Post). */
 export interface GeoLoadReport {
   districtId: string; name: string; state: string; source: 'snapshot' | 'datagov'; pincodes: number; offices: number; inferred: number;
-  noCentre: string[]; leftToChild: string[]; notFound: string[]; added: number; removed: number;
+  noCentre: string[]; leftToChild: string[]; notFound: string[]; added: number; removed: number; keptManual?: number;
 }
 export interface GeoDistrict {
   id: string; name: string; state: string; regions: string; pincodes: number; offices: number; inferred: number; carvedFrom: string[];
@@ -116,8 +116,10 @@ export interface GeoDistrict {
 }
 export interface GeoPincode {
   id: string; pincode: string; area: string; district: string; districtId: string; state: string; region: string; division: string;
-  lat: number | null; lng: number | null; offices: number; delivery: boolean; origin: 'indiapost' | 'inferred'; note: string;
+  lat: number | null; lng: number | null; offices: number; delivery: boolean; origin: 'indiapost' | 'inferred' | 'manual'; note: string;
   city: string | null; zoneId: string | null; zoneName: string | null;
+  /** Status, never deleted. `manual` = changed by an admin and kept when India Post data is loaded again. */
+  active: boolean; manual: boolean; movedFrom: string | null; updatedBy: string | null; updatedAt: string | null;
 }
 export interface GeoLookup {
   pincode: string; area: string; district: string; districtId: string; state: string; region: string | null; lat: number | null; lng: number | null;

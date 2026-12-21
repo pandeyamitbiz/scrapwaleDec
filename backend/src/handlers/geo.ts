@@ -69,17 +69,18 @@ export const geo: Record<string, Handler> = {
       city: r.city_id ? { id: r.city_id, name: r.city, active: r.city_active } : null,
     })),
   }, p)),
-  /** Library pincodes, a page at a time. Search: pincode, area, district, state. Filters: state, districtId, origin. */
+  /** Library pincodes, a page at a time. Search: pincode, area, district, state. Filters: state, districtId, origin, active, manual ('true' / 'false'). */
   'geo.pincodes': h([...VIEW], (ctx, p) => paged(ctx, {
     select: `gp.*, d.name as district, s.name as state, r.name as region, z.zone_id, z.zone_name, c.name as city`,
     from: `geo_pincodes gp join geo_districts d on d.id = gp.district_id join geo_states s on s.id = d.state_id left join geo_regions r on r.id = gp.region_id
            left join cities c on c.district_id = d.id
            left join lateral (select p.zone_id, zz.name as zone_name from pincodes p join zones zz on zz.id = p.zone_id where p.pincode = gp.pincode) z on true`,
-    search: ['gp.pincode', 'gp.area', 'd.name', 's.name'], filters: { state: 's.name', districtId: 'gp.district_id', origin: 'gp.origin' },
+    search: ['gp.pincode', 'gp.area', 'd.name', 's.name'], filters: { state: 's.name', districtId: 'gp.district_id', origin: 'gp.origin', active: 'gp.active::text', manual: 'gp.manual::text' },
     sorts: { pincode: 'gp.pincode', area: 'gp.area', district: 'd.name', state: 's.name' }, defaultSort: 's.name, d.name, gp.pincode',
     map: (rows) => rows.map((r) => ({
       id: `${r.pincode}|${r.district_id}`, pincode: r.pincode, area: r.area, district: r.district, districtId: r.district_id, state: r.state, region: r.region ?? '',
       division: r.division ?? '', lat: r.lat, lng: r.lng, offices: r.offices, delivery: r.delivery, origin: r.origin, note: r.note ?? '',
+      active: r.active, manual: r.manual, movedFrom: r.moved_from ?? null, updatedBy: r.updated_by ?? null, updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
       city: r.city ?? null, zoneId: r.zone_id ?? null, zoneName: r.zone_name ?? null,
     })),
   }, p)),
@@ -137,6 +138,55 @@ export const geo: Record<string, Handler> = {
     await ctx.db.query('update cities set district_id = $2 where id = $1', [cityId, districtId]);
     await audit(ctx.db, ctx.actor, districtId ? 'City linked to district' : 'City unlinked from district', `${city.name}${districtId ? ` = ${districtId}` : ''}`);
   }),
+  /**
+   * Add a pincode to the library by hand, or edit one: area, centre, Active or Inactive, note, and its district.
+   * `from` is the district the pincode is in now (left out for a new one). Moving it to another district keeps it out of
+   * the old district when India Post data is loaded again. Every hand change is kept on reload. Nothing is ever deleted.
+   */
+  'geo.savePincode': h('catalog.edit', async (ctx, p: { pincode: string; districtId: string; area: string; lat: number | null; lng: number | null; active: boolean; note?: string }, from?: string) => {
+    const pin = String(p?.pincode ?? '').trim();
+    need(/^[1-9][0-9]{5}$/.test(pin), 'A pincode has 6 digits.');
+    const area = String(p.area ?? '').trim(); need(area.length >= 2 && area.length <= 80, 'Give the area a name.');
+    const hasPoint = p.lat !== null && p.lat !== undefined && p.lng !== null && p.lng !== undefined;
+    need(!hasPoint || (Number.isFinite(p.lat) && p.lat! >= 6 && p.lat! <= 38 && Number.isFinite(p.lng) && p.lng! >= 68 && p.lng! <= 98), 'Centre must be a real latitude and longitude in India, or left empty.');
+    const to = (await ctx.db.query('select d.*, s.name as state from geo_districts d join geo_states s on s.id = d.state_id where d.id = $1', [p.districtId])).rows[0];
+    need(to, 'Pick a district that is loaded in the library.');
+    const note = String(p.note ?? '').trim().slice(0, 300) || null;
+    let was: any = null;
+    if (from) {
+      was = (await ctx.db.query('select gp.*, d.name as district from geo_pincodes gp join geo_districts d on d.id = gp.district_id where gp.pincode = $1 and gp.district_id = $2', [pin, from])).rows[0];
+      need(was, `Pincode ${pin} is not in that district.`);
+    }
+    if (!was || p.districtId !== from) need(!(await ctx.db.query('select 1 from geo_pincodes where pincode = $1 and district_id = $2', [pin, p.districtId])).rowCount, `Pincode ${pin} is already in ${to.name}.`);
+    const lat = hasPoint ? Number(p.lat) : null, lng = hasPoint ? Number(p.lng) : null;
+    if (!was) {
+      await ctx.db.query(
+        `insert into geo_pincodes (pincode, district_id, area, lat, lng, active, note, origin, manual, updated_by) values ($1,$2,$3,$4,$5,$6,$7,'manual',true,$8)`,
+        [pin, p.districtId, area, lat, lng, !!p.active, note, ctx.actor]);
+      await audit(ctx.db, ctx.actor, 'Library pincode added', `${pin} ${area}, ${to.name} (${p.active ? 'Active' : 'Inactive'})`);
+    } else {
+      const moved = p.districtId !== from;
+      // Moving back to the district it first came from clears the mark.
+      const movedFrom = moved ? (was.moved_from === p.districtId ? null : was.moved_from ?? from) : was.moved_from;
+      await ctx.db.query(
+        `update geo_pincodes set district_id = $3, area = $4, lat = $5, lng = $6, active = $7, note = $8, moved_from = $9, manual = true, updated_by = $10, updated_at = now()
+          where pincode = $1 and district_id = $2`, [pin, from, p.districtId, area, lat, lng, !!p.active, note, movedFrom, ctx.actor]);
+      const changes = [
+        moved && `district ${was.district} to ${to.name}`, was.area !== area && `area "${was.area}" to "${area}"`,
+        (was.lat !== lat || was.lng !== lng) && `centre ${was.lat ?? '-'},${was.lng ?? '-'} to ${lat ?? '-'},${lng ?? '-'}`,
+        (was.note ?? null) !== note && 'note changed',
+      ].filter(Boolean);
+      if (changes.length) await audit(ctx.db, ctx.actor, 'Library pincode edited', `${pin}: ${changes.join('; ')}`);
+      if (was.active !== !!p.active) await audit(ctx.db, ctx.actor, `Library pincode ${p.active ? 'activated' : 'deactivated'}`, `${pin} ${area}, ${to.name}`);
+    }
+    for (const d of new Set([p.districtId, from].filter(Boolean)))
+      await ctx.db.query('update geo_districts set pincode_count = (select count(*) from geo_pincodes where district_id = $1) where id = $1', [d]);
+    // A zone pincode in a city that is not this district's city now needs a look by hand.
+    const zoneRow = (await ctx.db.query('select p.city, z.name as zone from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1', [pin])).rows[0];
+    const city = (await ctx.db.query('select name from cities where district_id = $1', [p.districtId])).rows[0]?.name ?? null;
+    const warning = zoneRow && zoneRow.city !== city ? `Pincode ${pin} is still in zone ${zoneRow.zone} of ${zoneRow.city}. Move it on the Pincodes and zones page if it should change city.` : null;
+    return { warning };
+  }),
   /** Cities with the district they stand for. */
   'geo.cities': h([...VIEW], async (ctx) =>
     (await ctx.db.query(
@@ -153,9 +203,9 @@ export const geo: Record<string, Handler> = {
     need(zone.district_id, `Link ${zone.city} to its district first (Cities page), so its pincodes come from the library.`);
     const list = [...new Set((pins ?? []).map((p) => String(p).trim()))];
     need(list.length > 0 && list.length <= 500, 'Pick between 1 and 500 pincodes.');
-    const lib = new Map((await ctx.db.query('select * from geo_pincodes where district_id = $1 and pincode = any($2)', [zone.district_id, list])).rows.map((r) => [r.pincode, r]));
+    const lib = new Map((await ctx.db.query('select * from geo_pincodes where district_id = $1 and pincode = any($2) and active', [zone.district_id, list])).rows.map((r) => [r.pincode, r]));
     const bad = list.filter((p) => !lib.has(p));
-    need(!bad.length, `Not pincodes of ${zone.city} in the library: ${bad.slice(0, 10).join(', ')}${bad.length > 10 ? ` and ${bad.length - 10} more` : ''}.`);
+    need(!bad.length, `Not active pincodes of ${zone.city} in the library: ${bad.slice(0, 10).join(', ')}${bad.length > 10 ? ` and ${bad.length - 10} more` : ''}.`);
     // India Post has no points for a few pincodes. They get the middle of the district until an admin sets a centre by hand.
     const mid = (await ctx.db.query('select avg(lat) as lat, avg(lng) as lng from geo_pincodes where district_id = $1 and lat is not null', [zone.district_id])).rows[0];
     const out = { added: 0, moved: 0, same: 0, movedFrom: [] as string[], approxCentre: [] as string[] };
