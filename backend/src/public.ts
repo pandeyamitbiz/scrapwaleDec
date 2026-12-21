@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { HttpError, pool } from './db.js';
 import { CAN_RECEIVE } from './matching.js';
+import { resolvePlace } from './customer/locale.js';
 
 /** Public, no-login endpoints used by the landing site (scrapwale.tech). Read-only except the vendor interest form. */
 const hits = new Map<string, number[]>();
@@ -20,14 +21,15 @@ export function registerPublic(app: FastifyInstance) {
     limit(`pin:${req.ip}`, 60, 60_000);
     const pin = String((req.params as any).pin ?? '').trim();
     if (!/^[1-9][0-9]{5}$/.test(pin)) throw new HttpError(400, 'A pincode has 6 digits.', 'bad_pincode');
-    const row = (await pool.query(
-      `select p.pincode, p.area, p.city, c.active as c_active,
-         exists (select 1 from vendors v join vendor_service_pincodes sp on sp.vendor_id = v.id
-                 where sp.pincode = p.pincode and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2)) as has_vendor
-       from pincodes p join cities c on c.name = p.city where p.pincode = $1`, [pin, CAN_RECEIVE])).rows[0];
-    // Any pincode in an active city is accepted. With no vendor yet it shows as coming soon and orders go to an admin.
-    if (!row || !row.c_active) return { pincode: pin, status: 'not_served' };
-    return { pincode: pin, area: row.area, city: row.city, status: row.has_vendor ? 'served' : 'coming_soon' };
+    const q = req.query as Record<string, string>;
+    const at = q.lat !== undefined && q.lng !== undefined ? { lat: Number(q.lat), lng: Number(q.lng) } : null;
+    // Any pincode in an active city is accepted, known or not. With no vendor yet it shows as coming soon and orders go to an admin.
+    const place = await resolvePlace(pool, pin, at);
+    if (!place) return { pincode: pin, status: 'not_served' };
+    const has = place.known && (await pool.query(
+      `select 1 from vendors v join vendor_service_pincodes sp on sp.vendor_id = v.id
+        where sp.pincode = $1 and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2) limit 1`, [pin, CAN_RECEIVE])).rowCount;
+    return { pincode: pin, area: place.known ? place.area : place.city, city: place.city, status: has ? 'served' : 'coming_soon' };
   });
 
   /** Vendor interest form. Creates a lead for ops (see Leads in the admin CRM). */

@@ -102,7 +102,7 @@ export function orderRoutes(app: FastifyInstance) {
     const slot = readSlot(b);
 
     const id = await createOrder(db as any, {
-      customerId: profile.id, items, pincode: addr.pincode, lat: addr.lat, lng: addr.lng, slot: slot?.label, actor: 'Customer',
+      customerId: profile.id, items, pincode: addr.pincode, city: addr.city ?? undefined, area: addr.area ?? undefined, lat: addr.lat, lng: addr.lng, slot: slot?.label, actor: 'Customer',
     });
     await db.query(
       `update orders set slot_at = $2, address_id = $3, address_label = $4, address_line = $5, client_ref = $6 where id = $1`,

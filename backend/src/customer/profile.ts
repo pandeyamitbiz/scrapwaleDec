@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { MAX_FILE_BYTES, saveFile } from '../vendor/files.js';
 import { km } from '../geo.js';
+import { resolvePlace } from './locale.js';
 import { body, newId, phoneLabel, profilesOf, requireProfile, segmentOf, text } from './common.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
@@ -91,9 +92,9 @@ export function profileRoutes(app: FastifyInstance) {
   });
   app.get('/v1/customer/addresses', async (req) => {
     const rows = (await pool.query(
-      `select a.*, c.segment, p.area, p.city from customer_addresses a join customers c on c.id = a.customer_id join pincodes p on p.pincode = a.pincode
+      `select a.*, c.segment, coalesce(p.area, a.area) as area, coalesce(p.city, a.city) as city from customer_addresses a join customers c on c.id = a.customer_id left join pincodes p on p.pincode = a.pincode
         where c.user_id = $1 and a.deleted_at is null order by a.created_at, a.id`, [req.appUser!.userId])).rows;
-    return { addresses: rows.map((r) => addressRow(r, r.segment, r.area, r.city)) };
+    return { addresses: rows.map((r) => addressRow(r, r.segment, r.area ?? `Pincode ${r.pincode}`, r.city ?? '')) };
   });
 
   app.post('/v1/customer/addresses', async (req) => tx(async (db) => {
@@ -102,19 +103,21 @@ export function profileRoutes(app: FastifyInstance) {
     const label = text(b.label, 30), line = text(b.line, 200), pin = text(b.pincode, 6);
     if (!label) throw bad('Pick a name for this address.');
     if (line.length < 3) throw bad('Enter the house or flat and street.');
-    // An address is accepted anywhere in an active city. If the pincode has no zone, no vendor or is switched off, the order goes to an admin to assign by hand.
-    const p = (await db.query('select p.* from pincodes p join cities c on c.name = p.city where p.pincode = $1 and c.active', [pin])).rows[0];
+    // An address is accepted at any pincode of an active city, whether or not we know the pincode, have a zone or a vendor there.
+    // Orders without a zone or vendor go to an admin to assign by hand.
+    const pinLat = Number(b.lat), pinLng = Number(b.lng);
+    const inIndia = Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98;
+    const p = await resolvePlace(db, pin, inIndia ? { lat: pinLat, lng: pinLng } : null);
     if (!p) throw new HttpError(422, 'We do not pick up from this pincode yet.', 'not_served');
     if ((await db.query('select count(*)::int as n from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rows[0].n >= 10) throw bad('You can save up to 10 addresses.');
     const first = !(await db.query('select 1 from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rowCount;
     const id = newId('A');
-    // The pin the customer dropped on the map is required: it must be in India and within 40 km of the pincode.
-    const pinLat = Number(b.lat), pinLng = Number(b.lng);
-    const good = Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98 && km({ lat: pinLat, lng: pinLng }, p) <= 40;
+    // The pin the customer dropped on the map is required: it must be in India and, for a pincode we know, within 40 km of it.
+    const good = inIndia && (!p.known || km({ lat: pinLat, lng: pinLng }, { lat: p.lat!, lng: p.lng! }) <= 40);
     if (!good) throw new HttpError(400, 'Pick the pickup spot on the map. Search for a place or move the pin to your door.', 'pin_required');
     await db.query(
-      'insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default, house, floor, landmark) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-      [id, profile.id, label, line, p.pincode, pinLat, pinLng, first, text(b.house, 60) || null, text(b.floor, 30) || null, text(b.landmark, 80) || null]);
+      'insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default, house, floor, landmark, city, area) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
+      [id, profile.id, label, line, pin, pinLat, pinLng, first, text(b.house, 60) || null, text(b.floor, 30) || null, text(b.landmark, 80) || null, p.city, p.area]);
     if (!profile.city) await db.query('update customers set city = $2 where id = $1', [profile.id, p.city]);
     const a = (await db.query('select * from customer_addresses where id = $1', [id])).rows[0];
     return addressRow(a, segment, p.area, p.city);

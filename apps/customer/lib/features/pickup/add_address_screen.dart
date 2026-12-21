@@ -208,7 +208,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     });
     if (v.length != 6) return;
     try {
-      final r = await ref.read(apiSessionProvider).send('GET', '/v1/public/pincode/$v');
+      final r = await ref.read(apiSessionProvider).send('GET', '/v1/public/pincode/$v?lat=${_center.latitude}&lng=${_center.longitude}');
       if (!mounted || _pin.text != v) return;
       setState(() => _pinStatus = r['status'] as String?);
     } catch (_) {

@@ -54,7 +54,7 @@ describe('profile and addresses', () => {
   it('keeps the first address as default, validates pincode, and moves the default on delete', async () => {
     await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
     const add = (pincode: string, label = 'Home') => post('addresses', { segment: 'Household', label, line: 'Flat 4, Main Road', pincode, lat: 28.5, lng: 77.0 });
-    expect((await add('999999')).statusCode).toBe(422);
+    expect((await post('addresses', { segment: 'Household', label: 'Home', line: 'Flat 4, Main Road', pincode: '999999', lat: 22.57, lng: 88.36 })).statusCode).toBe(422); // no city can be found
     const a = (await add('110085')).json(), b = (await add('110086', 'Work')).json();
     expect(a.isDefault).toBe(true); expect(b.isDefault).toBe(false); expect(a.area).toBe('Rohini 8');
     expect((await post(`addresses/${a.id}/delete`)).statusCode).toBe(200);
@@ -107,6 +107,38 @@ describe('orders', () => {
     const o = (await place(a.json().id)).json();
     expect(o.adminReview).toBe(true);
     expect((await pool.query('select needs_admin from orders where id = $1', [o.id])).rows[0].needs_admin).toBe(true);
+  });
+  it('accepts a pincode that is not in our table at all, in an active city, and sends the order to an admin', async () => {
+    await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
+    // 110099 has no row. The city comes from the map pin (near Rohini).
+    const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110099', lat: 28.55, lng: 77.02 });
+    expect(a.statusCode).toBe(200);
+    expect(a.json()).toMatchObject({ pincode: '110099', city: 'Delhi' });
+    expect((await get('addresses')).json().addresses[0]).toMatchObject({ pincode: '110099', city: 'Delhi', area: 'Pincode 110099' });
+    const cat = (await get('catalog?segment=Household&pincode=110099&lat=28.55&lng=77.02')).json();
+    expect(cat.served).toBe(true);
+    expect(cat.categories.flatMap((c: any) => c.items).length).toBeGreaterThan(0);
+    const o = (await place(a.json().id)).json();
+    expect(o.adminReview).toBe(true);
+    expect(o.estimatePaise).toBe(8000); // city-level price used as the estimate
+    expect(o.address).toMatchObject({ pincode: '110099', area: 'Pincode 110099' });
+    expect((await pool.query('select needs_admin, city, pincode, zone_id from orders where id = $1', [o.id])).rows[0]).toEqual({ needs_admin: true, city: 'Delhi', pincode: '110099', zone_id: null });
+  });
+  it('finds the city of an unknown pincode from its first three digits when the pin is far from any known pincode', async () => {
+    await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
+    const a = await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '110044', lat: 20, lng: 80 });
+    expect(a.statusCode).toBe(200);
+    expect(a.json().city).toBe('Delhi');
+  });
+  it('refuses a pincode whose city cannot be found', async () => {
+    await user(PHONE); await post('profile', { segment: 'Household', name: 'Asha Verma' });
+    expect((await post('addresses', { segment: 'Household', label: 'Home', line: 'B-12, Gali 3', pincode: '700001', lat: 22.57, lng: 88.36 })).statusCode).toBe(422);
+  });
+  it('tells the landing site any pincode in an active city is coming soon, and unknown cities are not served', async () => {
+    const pin = async (q: string) => (await app.inject({ method: 'GET', url: `/v1/public/pincode/${q}` })).json();
+    expect(await pin('110099')).toMatchObject({ status: 'coming_soon', city: 'Delhi' });
+    expect(await pin('110085')).toMatchObject({ status: 'coming_soon', city: 'Delhi', area: 'Rohini 8' });
+    expect(await pin('700001')).toMatchObject({ status: 'not_served' });
   });
   it('rejects an address in a city that is switched off', async () => {
     await pool.query(`update cities set active = false where name = (select city from pincodes where pincode = '110085')`);
