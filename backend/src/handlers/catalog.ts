@@ -87,28 +87,31 @@ export const catalog: Record<string, Handler> = {
   'catalog.saveCategory': h('catalog.edit', async (ctx, c: { id: string; name: string; active?: boolean }) => {
     const name = c.name?.trim(); need(name, 'Give the category a name.');
     need(!(await ctx.db.query('select 1 from categories where id <> $1 and lower(name) = lower($2)', [c.id, name])).rowCount, 'A category with this name exists.');
-    const had = (await ctx.db.query('select 1 from categories where id = $1', [c.id])).rowCount;
+    const was = (await ctx.db.query('select active from categories where id = $1', [c.id])).rows[0] as { active: boolean } | undefined; const had = !!was;
     if (had) await ctx.db.query('update categories set name = $2, active = $3 where id = $1', [c.id, name, c.active ?? true]);
-    else await ctx.db.query('insert into categories (id, name) values ($1,$2)', [c.id, name]);
+    else await ctx.db.query('insert into categories (id, name, active) values ($1,$2,$3)', [c.id, name, c.active ?? true]);
     await audit(ctx.db, ctx.actor, had ? 'Category edited' : 'Category added', name);
+    await auditStatus(ctx, 'Category', name, was?.active, c.active ?? true);
   }),
   'catalog.saveSubtype': h('catalog.edit', async (ctx, catId: string, s: { id: string; name: string; active?: boolean; unit?: string }) => {
     const cat = (await ctx.db.query('select * from categories where id = $1', [catId])).rows[0]; if (!cat) throw notFound(catId);
     const name = s.name?.trim(); need(name, 'Give the item a name.');
     need(!(await ctx.db.query('select 1 from subtypes where category_id = $1 and id <> $2 and lower(name) = lower($3)', [catId, s.id, name])).rowCount, 'This item already exists in the category.');
     const unit = s.unit ?? 'kg'; need(UNITS.includes(unit), 'Pick a unit from the list.');
-    const had = (await ctx.db.query('select 1 from subtypes where id = $1', [s.id])).rowCount;
+    const was = (await ctx.db.query('select active from subtypes where id = $1', [s.id])).rows[0] as { active: boolean } | undefined; const had = !!was;
     if (had) await ctx.db.query('update subtypes set name = $2, active = $3, unit = $4 where id = $1', [s.id, name, s.active ?? true, unit]);
-    else await ctx.db.query('insert into subtypes (id, category_id, name, unit) values ($1,$2,$3,$4)', [s.id, catId, name, unit]);
+    else await ctx.db.query('insert into subtypes (id, category_id, name, unit, active) values ($1,$2,$3,$4,$5)', [s.id, catId, name, unit, s.active ?? true]);
     await audit(ctx.db, ctx.actor, had ? 'Scrap item edited' : 'Scrap item added', `${cat.name} / ${name}`);
+    await auditStatus(ctx, 'Scrap item', `${cat.name} / ${name}`, was?.active, s.active ?? true);
   }),
   'catalog.saveCity': h('catalog.edit', async (ctx, c: { id: string; name: string; active: boolean }) => {
     const name = c.name?.trim(); need(name, 'Give the city a name.');
     need(!(await ctx.db.query('select 1 from cities where id <> $1 and lower(name) = lower($2)', [c.id, name])).rowCount, 'This city already exists.');
-    const had = (await ctx.db.query('select 1 from cities where id = $1', [c.id])).rowCount;
+    const was = (await ctx.db.query('select active from cities where id = $1', [c.id])).rows[0] as { active: boolean } | undefined; const had = !!was;
     if (had) await ctx.db.query('update cities set name = $2, active = $3 where id = $1', [c.id, name, c.active]);
     else await ctx.db.query('insert into cities (id, name, active) values ($1,$2,$3)', [c.id, name, c.active]);
     await audit(ctx.db, ctx.actor, had ? 'City edited' : 'City added', name);
+    await auditStatus(ctx, 'City', name, was?.active, c.active);
   }),
 
   // ---- zones (price groups) and pincodes (the service unit) ----
@@ -117,7 +120,7 @@ export const catalog: Record<string, Handler> = {
     const name = z.name?.trim(); need(name, 'Give the zone a name.');
     need((await ctx.db.query('select 1 from cities where name = $1', [z.city])).rowCount, 'Pick a city.');
     need(!(await ctx.db.query('select 1 from zones where id <> $1 and city = $2 and lower(name) = lower($3)', [z.id, z.city, name])).rowCount, 'This city already has a zone with that name.');
-    const had = (await ctx.db.query('select 1 from zones where id = $1', [z.id])).rowCount;
+    const was = (await ctx.db.query('select active from zones where id = $1', [z.id])).rows[0] as { active: boolean } | undefined; const had = !!was;
     if (had) await ctx.db.query('update zones set city = $2, name = $3, active = $4 where id = $1', [z.id, z.city, name, z.active]);
     else {
       await ctx.db.query('insert into zones (id, city, name, active) values ($1,$2,$3,$4)', [z.id, z.city, name, z.active]);
@@ -125,14 +128,17 @@ export const catalog: Record<string, Handler> = {
         await setCell(ctx, r.subtype_id, z.id, r.segment, r.paise, `Copied from ${copyFrom} (new zone)`);
     }
     await audit(ctx.db, ctx.actor, had ? 'Zone edited' : 'Zone added', `${z.city} / ${name}${copyFrom ? `, prices copied from ${copyFrom}` : ''}`);
+    await auditStatus(ctx, 'Zone', `${z.city} / ${name}`, was?.active, z.active);
   }),
   'pincodes.list': h(['pricing.edit', 'vendors.view'], (ctx, p) => paged(ctx, {
     select: '*', from: 'pincodes', search: ['pincode', 'area'], filters: { city: 'city', zoneId: 'zone_id', active: 'active' },
     sorts: { pincode: 'pincode', area: 'area', city: 'city' }, defaultSort: 'city, pincode', map: (rows) => rows.map(pincodeFromRow),
   }, p)),
   'pincodes.save': h('pricing.edit', async (ctx, p: { pincode: string; city: string; area: string; lat: number; lng: number; zoneId: string; active: boolean }) => {
+    const was = (await ctx.db.query('select active from pincodes where pincode = $1', [p.pincode])).rows[0] as { active: boolean } | undefined;
     await savePincode(ctx, p);
     await audit(ctx.db, ctx.actor, 'Pincode saved', `${p.pincode} ${p.area}, ${p.city}`);
+    await auditStatus(ctx, 'Pincode', `${p.pincode} ${p.area}`, was?.active, p.active);
   }),
   /** CSV with a header: pincode,city,area,lat,lng,zone. `zone` is the zone name inside that city. Nothing is saved if any row is wrong. */
   'pincodes.importCsv': h('pricing.edit', async (ctx, csv: string, dryRun: boolean) => {
@@ -172,6 +178,11 @@ export const catalog: Record<string, Handler> = {
   }),
 };
 
+/** Writes one audit line when something is switched on or off, so status changes are easy to find in the log. */
+async function auditStatus(ctx: Ctx, kind: string, label: string, was: boolean | undefined, now: boolean) {
+  if (was === undefined || was === now) return;
+  await audit(ctx.db, ctx.actor, `${kind} ${now ? 'activated' : 'deactivated'}`, label);
+}
 async function savePincode(ctx: Ctx, p: { pincode: string; city: string; area: string; lat: number; lng: number; zoneId: string; active: boolean }) {
   need(/^[1-9][0-9]{5}$/.test(String(p.pincode)), 'A pincode is 6 digits.');
   need(p.area?.trim(), 'Give the area a name.');

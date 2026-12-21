@@ -58,7 +58,7 @@ export function CatalogPage() {
         {data.map((c) => (
           <div className="card" key={c.id} style={c.active === false ? { opacity: 0.65 } : undefined}>
             <div className="row" style={{ marginBottom: 8 }}>
-              <h2 className="grow">{c.name} {c.active === false && <Badge>Hidden</Badge>}</h2>
+              <h2 className="grow">{c.name} {c.active === false && <Badge>Inactive</Badge>}</h2>
               <button className="btn sm" onClick={() => setDlg({
                 title: `Edit ${c.name}`, name: c.name, active: c.active !== false, showActive: true,
                 save: async (n, a) => { await repo.catalog.saveCategory({ id: c.id, name: n, active: a }); await refresh(); },
@@ -69,7 +69,7 @@ export function CatalogPage() {
                 {c.subtypes.map((s) => (
                   <tr key={s.id} style={s.active === false ? { opacity: 0.6 } : undefined}>
                     <td>{s.name} <span className="muted small">per {unitShort(s.unit)}</span></td>
-                    <td>{s.active === false && <Badge>Hidden</Badge>}</td>
+                    <td>{s.active === false && <Badge>Inactive</Badge>}</td>
                     <td className="right"><button className="btn sm ghost" onClick={() => setDlg({
                       title: `Edit ${s.name}`, name: s.name, active: s.active !== false, showActive: true, showUnit: true, unit: s.unit ?? 'kg',
                       save: async (n, a, u) => { await repo.catalog.saveSubtype(c.id, { id: s.id, name: n, active: a, unit: u }); await refresh(); await qc.invalidateQueries({ queryKey: ['prices'] }); },
@@ -112,7 +112,7 @@ export function CitiesPage() {
             {data.map((c) => (
               <tr key={c.id}>
                 <td>{c.name}</td>
-                <td><Badge tone={c.active ? 'good' : 'mute'}>{c.active ? 'Active' : 'Paused'}</Badge></td>
+                <td><Badge tone={c.active ? 'good' : 'mute'}>{c.active ? 'Active' : 'Inactive'}</Badge></td>
                 <td className="right"><button className="btn sm" onClick={() => setDlg({
                   title: `Edit ${c.name}`, name: c.name, active: c.active, showActive: true,
                   save: async (n, a) => { await repo.catalog.saveCity({ id: c.id, name: n, active: a }); await refresh(); },

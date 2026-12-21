@@ -119,7 +119,7 @@ export interface NotificationTemplate {
   variables: string[]; titleEn: string; bodyEn: string; titleHi: string; bodyHi: string;
   active: boolean; updatedAt: string; updatedBy: string;
 }
-export interface Role { id: string; name: string; permissions: Permission[]; locked: boolean; members: number }
+export interface Role { id: string; name: string; permissions: Permission[]; locked: boolean; active: boolean; members: number }
 /** key = `${subtypeId}|${zoneId}|${segment}`. Our price only; no fallback. Paise per kg. */
 export type PriceMatrix = Record<string, number>;
 /** One change to one price cell. `from` is empty when the price was first set. `how` says where the change came from. */

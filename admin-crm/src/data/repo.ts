@@ -118,7 +118,7 @@ export interface Repo {
     redemptions(couponId?: string): Promise<CouponRedemption[]>;
   };
   templates: { list(): Promise<NotificationTemplate[]>; save(t: NotificationTemplate): Promise<void> };
-  roles: { list(): Promise<Role[]>; save(r: Role): Promise<void>; remove(id: string): Promise<void> };
+  roles: { list(): Promise<Role[]>; save(r: Role): Promise<void>; /** Roles are switched off, never deleted. Refused while active staff hold the role. */ setActive(id: string, active: boolean): Promise<void> };
   plans: {
     list(): Promise<FeePlan[]>;
     /** Saving a plan under a new name moves the vendors on it to the new name. Price, name and on-sale changes are audited as old to new. */
