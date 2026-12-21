@@ -161,6 +161,24 @@ describe('admin WhatsApp alert and location proof', () => {
   });
 });
 
+describe('settings sections save only what changed', () => {
+  it('takes a partial save, audits old to new, skips unchanged values and refuses bad ones', async () => {
+    const c = await signIn();
+    expect((await rpc(await signIn('mkt@t.test'), 'settings.save', { trial_days: '10' })).statusCode).toBe(403);
+    expect((await rpc(c, 'settings.save', { trial_days: 'ten' })).statusCode).toBe(400);
+    expect((await rpc(c, 'settings.save', { shortlist_size: '9' })).statusCode).toBe(400);
+    expect((await rpc(c, 'settings.save', { trial_days: '45', admin_whatsapp: '9876543210' })).statusCode).toBe(200);
+    expect((await rpc(c, 'settings.save', { trial_days: '45' })).statusCode).toBe(200); // unchanged: no audit entry
+    const cur = (await rpc(c, 'settings.get')).json().result;
+    expect(cur.trial_days).toBe('45');
+    expect(cur.grace_days).toBe('3');
+    const log = (await pool.query(`select target from audit_log where action = 'Settings changed'`)).rows;
+    expect(log.length).toBe(1);
+    expect(log[0].target).toContain('trial_days: 30 to 45');
+    expect(log[0].target).not.toContain('9876543210');
+  });
+});
+
 describe('admin edits vendor details', () => {
   it('changes any field, validates, audits old to new with secrets masked, and checks permissions', async () => {
     const c = await signIn();

@@ -60,14 +60,24 @@ export const system: Record<string, Handler> = {
     };
   }),
   'settings.get': h('settings.edit', async (ctx) => Object.fromEntries((await ctx.db.query('select * from settings')).rows.map((r) => [r.key, r.value]))),
+  /** Saves only the keys you send, and only those whose value changed. Each change is audited as old to new. */
   'settings.save': h('settings.edit', async (ctx, s: Record<string, string>) => {
-    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'offer_timeout_s', 'shortlist_size', 'max_split_vendors']) need(/^\d+$/.test(s[k] ?? ''), `${k.replaceAll('_', ' ')} must be a whole number.`);
+    s = { ...s };
+    for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'offer_timeout_s', 'shortlist_size', 'max_split_vendors']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]), `${k.replaceAll('_', ' ')} must be a whole number.`);
     for (const k of ['match_radius_km', 'customer_wait_s']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]) && +s[k] > 0, `${k.replaceAll('_', ' ')} must be a whole number above 0.`);
-    need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
-    need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
+    if (s.shortlist_size !== undefined) need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
+    if (s.max_split_vendors !== undefined) need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
     if (s.admin_whatsapp !== undefined) s.admin_whatsapp = s.admin_whatsapp.trim() ? waPhone(s.admin_whatsapp) : '';
-    for (const [k, v] of Object.entries(s)) if (!k.startsWith('razorpay_')) await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
-    await audit(ctx.db, ctx.actor, 'Settings changed', Object.keys(s).join(', '));
+    const old = Object.fromEntries((await ctx.db.query('select * from settings')).rows.map((r) => [r.key, r.value as string]));
+    const changes: string[] = [];
+    for (const [k, v] of Object.entries(s)) {
+      if (k.startsWith('razorpay_') || k === 'vendor_setup_fee') continue;
+      if ((old[k] ?? '') === String(v)) continue;
+      await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
+      const show = (x: string | undefined) => (k === 'admin_whatsapp' ? (x ? `...${x.slice(-4)}` : 'empty') : x === undefined || x === '' ? 'empty' : x);
+      changes.push(`${k}: ${show(old[k])} to ${show(String(v))}`);
+    }
+    if (changes.length) await audit(ctx.db, ctx.actor, 'Settings changed', changes.join('; '));
   }),
   /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
   'settings.getSetupFee': h('settings.edit', async (ctx) => ({ amount: await setupFeeRupees(ctx.db) })),
