@@ -114,6 +114,8 @@ export async function districtPincodes(db: Db, d: ResolvedDistrict, source: Sour
 export interface LoadReport {
   districtId: string; name: string; state: string; source: SourceName; pincodes: number; offices: number; inferred: number;
   noCentre: string[]; leftToChild: string[]; notFound: string[]; added: number; removed: number;
+  /** Pincodes an admin changed by hand, left as they were. */
+  keptManual: number;
 }
 
 /**
@@ -122,7 +124,9 @@ export interface LoadReport {
  */
 export async function loadDistrict(db: Db, stateInput: string, districtInput: string, by: string, source: SourceName = 'snapshot'): Promise<LoadReport> {
   const d = resolveDistrict(stateInput, districtInput);
-  const { pincodes, leftToChild, missingFromParent } = await districtPincodes(db, d, source);
+  const src = await districtPincodes(db, d, source);
+  const { leftToChild, missingFromParent } = src;
+  let pincodes = src.pincodes;
   if (!pincodes.length) throw fail(`No pincodes found for ${d.name}, ${d.stateName}.`);
   const stateId = slug(d.state), districtId = slug(`${d.state}-${d.name}`);
   await db.query('insert into geo_states (id, name) values ($1,$2) on conflict (id) do nothing', [stateId, d.stateName]);
@@ -139,8 +143,11 @@ export async function loadDistrict(db: Db, stateInput: string, districtInput: st
     [districtId, stateId, d.name, d.sourceNames, d.carved ? d.carved.from : [], pincodes.length, offices.length,
       source === 'datagov' ? 'data.gov.in API' : `India Post file ${SNAPSHOT_DATE}`, by]);
   const before = new Set((await db.query('select pincode from geo_pincodes where district_id = $1', [districtId])).rows.map((r) => r.pincode as string));
+  // Rows an admin added, edited or moved are kept as they are; India Post's copy of those pincodes is not loaded over them.
+  const manual = new Set((await db.query('select pincode from geo_pincodes where manual and (district_id = $1 or moved_from = $1)', [districtId])).rows.map((r) => r.pincode as string));
+  pincodes = pincodes.filter((p) => !manual.has(p.pincode));
   await db.query('delete from geo_post_offices where district_id = $1', [districtId]);
-  await db.query('delete from geo_pincodes where district_id = $1', [districtId]);
+  await db.query('delete from geo_pincodes where district_id = $1 and not manual', [districtId]);
   await db.query(
     `insert into geo_pincodes (pincode, district_id, area, region_id, division, lat, lng, offices, delivery, origin, note)
      select x.pincode, $1, x.area, nullif(x.region, ''), nullif(x.division, ''), x.lat, x.lng, x.offices, x.delivery, x.origin, x.note
@@ -156,9 +163,11 @@ export async function loadDistrict(db: Db, stateInput: string, districtInput: st
      on conflict do nothing`,
     [districtId, offices.map((o) => o.pincode), offices.map((o) => o.office), offices.map((o) => o.type), offices.map((o) => o.delivery),
       offices.map((o) => (o.region ? slug(o.region) : '')), offices.map((o) => o.division), offices.map((o) => o.lat), offices.map((o) => o.lng)]);
-  const now = new Set(pincodes.map((p) => p.pincode));
+  const total = (await db.query('select count(*)::int as n from geo_pincodes where district_id = $1', [districtId])).rows[0].n as number;
+  await db.query('update geo_districts set pincode_count = $2 where id = $1', [districtId, total]);
+  const now = new Set((await db.query('select pincode from geo_pincodes where district_id = $1', [districtId])).rows.map((r) => r.pincode as string));
   return {
-    districtId, name: d.name, state: d.stateName, source, pincodes: pincodes.length, offices: offices.length,
+    districtId, name: d.name, state: d.stateName, source, pincodes: total, offices: offices.length, keptManual: manual.size,
     inferred: pincodes.filter((p) => p.origin === 'inferred').length, noCentre: pincodes.filter((p) => p.lat === null).map((p) => p.pincode),
     leftToChild, notFound: missingFromParent, added: [...now].filter((p) => !before.has(p)).length, removed: [...before].filter((p) => !now.has(p)).length,
   };
@@ -175,7 +184,7 @@ export async function lookupPincode(db: Db, pincode: string): Promise<PincodeLoo
             c.name as city, c.active as city_active
        from geo_pincodes gp join geo_districts d on d.id = gp.district_id join geo_states s on s.id = d.state_id
        left join geo_regions r on r.id = gp.region_id left join cities c on c.district_id = d.id
-      where gp.pincode = $1 order by c.active desc nulls last, gp.offices desc, d.name`, [String(pincode).trim()]);
+      where gp.pincode = $1 and gp.active order by c.active desc nulls last, gp.offices desc, d.name`, [String(pincode).trim()]);
   return rows.map((r) => ({
     pincode: r.pincode, area: r.area, district: r.district, districtId: r.district_id, state: r.state, region: r.region ?? null,
     lat: r.lat, lng: r.lng, origin: r.origin, offices: r.offices, city: r.city ?? null, cityActive: r.city_active ?? null,

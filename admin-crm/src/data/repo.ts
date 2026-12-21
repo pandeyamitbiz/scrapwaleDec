@@ -120,6 +120,8 @@ export interface Repo {
     /** New city = State > District. Loads the district's pincodes when needed and links the city to it. */
     addCity(c: { state: string; district: string; name?: string; active: boolean }): Promise<{ cityId: string; name: string; districtId: string; report: GeoLoadReport | null }>;
     linkCity(cityId: string, districtId: string | null): Promise<void>;
+    /** Add (no `from`) or edit a library pincode; a different `districtId` than `from` moves it. Kept on reload; audited; never deleted. */
+    savePincode(p: { pincode: string; districtId: string; area: string; lat: number | null; lng: number | null; active: boolean; note?: string }, from?: string): Promise<{ warning: string | null }>;
   };
   pincodes: {
     list(p: ListParams): Promise<Page<Pincode>>;

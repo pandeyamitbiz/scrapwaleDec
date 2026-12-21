@@ -15,6 +15,9 @@ export interface Place {
  * Returns null when the city is switched off or cannot be worked out.
  */
 export async function resolvePlace(db: Q, pincode: string, at?: { lat: number; lng: number } | null): Promise<Place | null> {
+  // A pincode an admin switched off in the library is not served anywhere, even when a zone still holds it.
+  const libAll = (await db.query('select bool_or(active) as any_active, count(*)::int as n from geo_pincodes where pincode = $1', [pincode])).rows[0];
+  if (libAll.n > 0 && !libAll.any_active) return null;
   const row = (await db.query(
     `select p.pincode, p.area, p.city, p.lat, p.lng, p.zone_id, c.active as c_active from pincodes p join cities c on c.name = p.city where p.pincode = $1`, [pincode])).rows[0];
   if (row) return row.c_active ? { pincode, city: row.city, area: row.area, known: true, lat: row.lat, lng: row.lng, zoneId: row.zone_id, source: 'zone' } : null;
@@ -25,7 +28,7 @@ export async function resolvePlace(db: Q, pincode: string, at?: { lat: number; l
     `select gp.area, gp.lat, gp.lng, d.name as district, s.name as state, c.name as city, c.active
        from geo_pincodes gp join geo_districts d on d.id = gp.district_id join geo_states s on s.id = d.state_id
        left join cities c on c.district_id = d.id
-      where gp.pincode = $1 order by c.active desc nulls last, gp.offices desc`, [pincode])).rows;
+      where gp.pincode = $1 and gp.active order by c.active desc nulls last, gp.offices desc`, [pincode])).rows;
   if (lib.length) {
     const hit = lib.find((r) => r.city && r.active);
     if (hit) return { pincode, city: hit.city, area: hit.area, known: false, lat: hit.lat, lng: hit.lng, zoneId: null, source: 'library', district: hit.district, state: hit.state };
