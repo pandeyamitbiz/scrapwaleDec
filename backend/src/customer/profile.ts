@@ -102,7 +102,8 @@ export function profileRoutes(app: FastifyInstance) {
     const label = text(b.label, 30), line = text(b.line, 200), pin = text(b.pincode, 6);
     if (!label) throw bad('Pick a name for this address.');
     if (line.length < 3) throw bad('Enter the house or flat and street.');
-    const p = (await db.query('select p.* from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1 and p.active and z.active', [pin])).rows[0];
+    // An address is accepted anywhere in an active city. If the pincode has no zone, no vendor or is switched off, the order goes to an admin to assign by hand.
+    const p = (await db.query('select p.* from pincodes p join cities c on c.name = p.city where p.pincode = $1 and c.active', [pin])).rows[0];
     if (!p) throw new HttpError(422, 'We do not pick up from this pincode yet.', 'not_served');
     if ((await db.query('select count(*)::int as n from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rows[0].n >= 10) throw bad('You can save up to 10 addresses.');
     const first = !(await db.query('select 1 from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rowCount;

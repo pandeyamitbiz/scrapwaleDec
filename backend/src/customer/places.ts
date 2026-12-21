@@ -20,7 +20,7 @@ async function shape(r: any) {
   const comps = (r.address_components ?? []) as any[];
   const pincode = part(comps, 'postal_code');
   const area = (pincode ? (await pool.query(
-    'select p.area, p.city from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1 and p.active and z.active', [pincode])).rows[0] : undefined) as { area: string; city: string } | undefined;
+    'select p.area, p.city from pincodes p join cities c on c.name = p.city where p.pincode = $1 and c.active', [pincode])).rows[0] : undefined) as { area: string; city: string } | undefined;
   return {
     label: r.formatted_address as string,
     lat: r.geometry.location.lat as number, lng: r.geometry.location.lng as number,
