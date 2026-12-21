@@ -22,7 +22,8 @@ prune() { # prune <dir> <keep-these...> : keep newest $KEEP plus the listed path
   local dir=$1; shift
   ls -1dt "$dir"/*/ 2>/dev/null | sed 's:/$::' | tail -n +$((KEEP + 1)) | while read -r d; do
     for k in "$@"; do [ "$(readlink -f "$d")" = "$(readlink -f "$k")" ] && continue 2; done
-    rm -rf "$d"
+    # An old release owned by root cannot be removed by the deploy user. That must not fail a release that is already healthy.
+    rm -rf "$d" || echo "warning: could not remove old release $d (ignored)"
   done
 }
 health() {
