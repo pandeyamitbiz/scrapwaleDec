@@ -2,6 +2,7 @@ import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
   Vendor, VendorPatch, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, ItemRequest,
+  GeoDistrict, GeoLoadReport, GeoLookup, GeoPincode,
 } from './types';
 
 /**
@@ -101,6 +102,24 @@ export interface Repo {
   zones: {
     list(): Promise<Zone[]>;
     save(z: Zone, copyPricesFrom?: string): Promise<void>;
+    /** Zones are built from library pincodes of the zone's city district. Area and centre come from the library; a pincode in another zone moves here. */
+    addPincodes(zoneId: string, pincodes: string[]): Promise<{ added: number; moved: number; same: number; movedFrom: string[]; approxCentre: string[] }>;
+  };
+  /** Pincode library from India Post: State > District > Pincode, loaded one district at a time. */
+  geo: {
+    status(): Promise<{ snapshotDate: string; apiKeySet: boolean; districts: number; pincodes: number }>;
+    sourceStates(): Promise<{ name: string }[]>;
+    sourceDistricts(state: string): Promise<{ name: string; carved: boolean; districtId: string | null; city: string | null }[]>;
+    districts(p: ListParams): Promise<Page<GeoDistrict>>;
+    /** Search: pincode, area, district, state. Filters: state, districtId, origin. */
+    pincodes(p: ListParams): Promise<Page<GeoPincode>>;
+    offices(pincode: string): Promise<{ name: string; kind: string; delivery: boolean; district: string; lat: number | null; lng: number | null }[]>;
+    lookup(pincode: string): Promise<GeoLookup[]>;
+    loadDistrict(state: string, district: string, source?: 'snapshot' | 'datagov'): Promise<GeoLoadReport>;
+    loadNcr(source?: 'snapshot' | 'datagov'): Promise<(GeoLoadReport | { name: string; state: string; error: string })[]>;
+    /** New city = State > District. Loads the district's pincodes when needed and links the city to it. */
+    addCity(c: { state: string; district: string; name?: string; active: boolean }): Promise<{ cityId: string; name: string; districtId: string; report: GeoLoadReport | null }>;
+    linkCity(cityId: string, districtId: string | null): Promise<void>;
   };
   pincodes: {
     list(p: ListParams): Promise<Page<Pincode>>;
@@ -269,7 +288,7 @@ export const httpRepo = {
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
-  audit: namespace('audit'), itemRequests: namespace('itemRequests'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), alerts: namespace('alerts'), prices: namespace('prices'), vrates: namespace('vrates'),
+  audit: namespace('audit'), itemRequests: namespace('itemRequests'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), alerts: namespace('alerts'), prices: namespace('prices'), vrates: namespace('vrates'), geo: namespace('geo'),
 } as unknown as Repo;
 
 export const repo: Repo = httpRepo;

@@ -10,3 +10,4 @@ One file per feature: `docs/features/<feature-slug>.md` (10–20 lines). Written
 - [WhatsApp Cloud API](whatsapp-cloud-api.md): webhook and template sender; deployed, templates submitted
 - [Push notifications](push-notifications.md): backend core + CRM key upload built; apps, SSE, preferences not yet; DB tests not run
 - [Vendor orders, rating, profile](vendor-orders-rating-profile.md): pinned order card, 5 min offer window, alert sounds, rate customer, item requests, edit mode; built, not deployed
+- [Pincode library](pincode-library.md): India Post State > District > Pincode library, city = district, zones from library pincodes, apps use exact lookups; built, not deployed

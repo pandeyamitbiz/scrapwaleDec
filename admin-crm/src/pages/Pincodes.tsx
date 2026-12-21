@@ -5,6 +5,7 @@ import type { Pincode, Zone, ZoneResolution } from '../data/types';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
 import { SubBadge } from '../components/ui';
+import { ZonePincodesDialog } from './Library';
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -12,6 +13,7 @@ const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').r
 export function PincodesPage() {
   const qc = useQueryClient();
   const [zoneEdit, setZoneEdit] = useState<Zone | null>(null);
+  const [zonePins, setZonePins] = useState<Zone | null>(null);
   const [pinEdit, setPinEdit] = useState<Pincode | null>(null);
   const [importing, setImporting] = useState(false);
   const [tick, setTick] = useState(0);
@@ -37,7 +39,7 @@ export function PincodesPage() {
 
   return (
     <>
-      <PageHead title="Pincodes and zones" sub="Service areas are pincodes. A zone groups pincodes that share the same prices."
+      <PageHead title="Pincodes and zones" sub="Service areas are pincodes. A zone groups pincodes that share the same prices; add them from the pincode library of the city's district."
         actions={<>
           <button className="btn" onClick={() => setImporting(true)}>Import CSV</button>
           <button className="btn" onClick={() => setZoneEdit({ id: '', city: repo.catalog.cities()[0] ?? '', name: '', active: true })}>New zone</button>
@@ -53,7 +55,7 @@ export function PincodesPage() {
               <tr key={z.id}>
                 <td>{z.name}</td><td>{z.city}</td><td className="right">{z.pincodeCount}</td><td className="right">{prices.data ? priced(z) : '-'}</td>
                 <td><Badge tone={z.active ? 'good' : 'mute'}>{z.active ? 'Active' : 'Inactive'}</Badge></td>
-                <td className="right"><button className="btn sm" onClick={() => setZoneEdit(z)}>Edit</button></td>
+                <td className="right"><button className="btn sm" onClick={() => setZonePins(z)}>Add pincodes</button> <button className="btn sm" onClick={() => setZoneEdit(z)}>Edit</button></td>
               </tr>
             ))}
             {Z.length === 0 && <tr><td colSpan={6} className="empty">No zones yet. Add a zone, then add pincodes to it.</td></tr>}
@@ -63,6 +65,7 @@ export function PincodesPage() {
       <h2 style={{ margin: '20px 0 8px' }}>Pincodes</h2>
       <DataTable name="pincodes" refreshKey={tick} columns={cols} fetch={(p) => repo.pincodes.list(p).then((r) => ({ total: r.total, rows: r.rows.map((x): Row => ({ ...x, id: x.pincode })) }))} searchPlaceholder="Search pincode or area"
         filters={[{ key: 'city', label: 'City', options: repo.catalog.cities() }, { key: 'zoneId', label: 'Zone', options: Z.map((z) => z.id), labels: Object.fromEntries([['', 'Zone: all'], ...Z.map((z) => [z.id, `${z.city} / ${z.name}`])]) }]} />
+      {zonePins && <ZonePincodesDialog zone={zonePins} onClose={() => setZonePins(null)} onDone={refresh} />}
       {zoneEdit && <ZoneDialog zone={zoneEdit} zones={Z} onClose={() => setZoneEdit(null)} onDone={refresh} />}
       {pinEdit && <PincodeDialog pin={pinEdit} zones={Z} onClose={() => setPinEdit(null)} onDone={refresh} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} onDone={refresh} />}

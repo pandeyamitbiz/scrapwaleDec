@@ -112,8 +112,8 @@ export function profileRoutes(app: FastifyInstance) {
     if ((await db.query('select count(*)::int as n from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rows[0].n >= 10) throw bad('You can save up to 10 addresses.');
     const first = !(await db.query('select 1 from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rowCount;
     const id = newId('A');
-    // The pin the customer dropped on the map is required: it must be in India and, for a pincode we know, within 40 km of it.
-    const good = inIndia && (!p.known || km({ lat: pinLat, lng: pinLng }, { lat: p.lat!, lng: p.lng! }) <= 40);
+    // The pin the customer dropped on the map is required: it must be in India and, for a pincode with a known centre, within 40 km of it.
+    const good = inIndia && (p.lat === null || p.lng === null || km({ lat: pinLat, lng: pinLng }, { lat: p.lat, lng: p.lng }) <= 40);
     if (!good) throw new HttpError(400, 'Pick the pickup spot on the map. Search for a place or move the pin to your door.', 'pin_required');
     await db.query(
       'insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default, house, floor, landmark, city, area) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',

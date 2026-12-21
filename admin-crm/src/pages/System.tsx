@@ -145,33 +145,41 @@ function SetupFeeCard() {
   );
 }
 
-function MapsKeyCard() {
+interface KeyCardProps { name: 'google_maps_key' | 'data_gov_in_key'; title: string; none: string; placeholder: string; note: string; removeWarn: string }
+const MapsKeyCard = () => <KeyCard name="google_maps_key" title="Google Maps" none="No key set yet. Address search in the customer app stays off until you add one."
+  placeholder="Paste the Google API key" note="Stored encrypted. It is never shown again, and the phone never receives it: the server calls Google for the app."
+  removeWarn="Remove the Google Maps key? Address search will stop." />;
+const DataGovKeyCard = () => <KeyCard name="data_gov_in_key" title="data.gov.in (India Post pincodes)" none="No key set. The pincode library loads from the India Post file shipped with the server; a free data.gov.in key adds live refresh."
+  placeholder="Paste the data.gov.in API key" note="Stored encrypted and used only by the server, to load a district from the live India Post directory."
+  removeWarn="Remove the data.gov.in key? The library keeps loading from the shipped file." />;
+
+function KeyCard({ name, title, none, placeholder, note, removeWarn }: KeyCardProps) {
   const qc = useQueryClient();
   const { data, error } = useQuery({ queryKey: ['secrets'], queryFn: () => repo.secrets.status() });
   const [v, setV] = useState('');
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const cur = data?.google_maps_key;
+  const cur = data?.[name];
   const save = async (value: string) => {
     setBusy(true);
-    try { await repo.secrets.set('google_maps_key', value); setV(''); setMsg({ ok: true, text: value ? 'Key saved (encrypted).' : 'Key removed.' }); setEditing(false); await qc.invalidateQueries({ queryKey: ['secrets'] }); }
+    try { await repo.secrets.set(name, value); setV(''); setMsg({ ok: true, text: value ? 'Key saved (encrypted).' : 'Key removed.' }); setEditing(false); await qc.invalidateQueries({ queryKey: ['secrets'] }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   };
   if (error) return <ErrorBox error={error} />;
   return (
     <div className="card stack">
-      <CardHead title="Google Maps" editing={editing} onToggle={() => { setEditing(!editing); setV(''); setMsg(null); }} busy={busy} />
-      <div className="hint">{cur?.set ? `A key is set (ends in ${cur.hint}), updated ${cur.updatedAt ? new Date(cur.updatedAt).toLocaleString() : ''} by ${cur.by}.` : 'No key set yet. Address search in the customer app stays off until you add one.'}</div>
+      <CardHead title={title} editing={editing} onToggle={() => { setEditing(!editing); setV(''); setMsg(null); }} busy={busy} />
+      <div className="hint">{cur?.set ? `A key is set (ends in ${cur.hint}), updated ${cur.updatedAt ? new Date(cur.updatedAt).toLocaleString() : ''} by ${cur.by}.` : none}</div>
       {editing && <div className="field">
-        <label htmlFor="mapsKey">{cur?.set ? 'Replace key' : 'API key'}</label>
-        <input id="mapsKey" className="input" type="password" autoComplete="off" value={v} onChange={(e) => setV(e.target.value)} placeholder="Paste the Google API key" />
-        <span className="hint">Stored encrypted. It is never shown again, and the phone never receives it: the server calls Google for the app.</span>
+        <label htmlFor={name}>{cur?.set ? 'Replace key' : 'API key'}</label>
+        <input id={name} className="input" type="password" autoComplete="off" value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} />
+        <span className="hint">{note}</span>
       </div>}
       {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
       {editing && <div className="row" style={{ gap: 8 }}>
         <button className="btn primary" disabled={busy || !v.trim()} onClick={() => save(v.trim())}>Save key</button>
-        {cur?.set && <button className="btn" disabled={busy} onClick={() => { if (confirm('Remove the Google Maps key? Address search will stop.')) save(''); }}>Remove key</button>}
+        {cur?.set && <button className="btn" disabled={busy} onClick={() => { if (confirm(removeWarn)) save(''); }}>Remove key</button>}
       </div>}
     </div>
   );
@@ -339,7 +347,7 @@ export function SettingsPage() {
         {cur.key === 'orders' && <><OfferWindowCard /><FieldsCard title="Orders and matching" section="orders" data={data} /></>}
         {cur.key === 'fees' && <><FieldsCard title="Trial, grace and reminders" section="fees" data={data} /><SetupFeeCard /></>}
         {cur.key === 'payments' && <RazorpayCard />}
-        {cur.key === 'integrations' && <><MapsKeyCard /><PushCard /></>}
+        {cur.key === 'integrations' && <><MapsKeyCard /><DataGovKeyCard /><PushCard /></>}
         {cur.key === 'alerts' && <FieldsCard title="Alerts and apps" section="alerts" data={data} />}
       </div>
     </>

@@ -100,7 +100,11 @@ class ApiVendorRepository implements VendorRepository {
           },
           categories: [(title: 'aCats', keys: [for (final c in cats) c['id'] as String])],
           items: [for (final c in cats) (title: c['name'] as String, keys: [for (final s in _list(c['subtypes'])) s['id'] as String])],
-          pincodes: [for (final p in _list(meta['pincodes'])) PinOption(p['pincode'] as String, p['area'] as String, p['city'] as String)],
+          pincodes: [
+            for (final p in _list(meta['pincodes']))
+              PinOption(p['pincode'] as String, p['area'] as String, p['city'] as String,
+                  district: p['district'] as String? ?? '', state: p['state'] as String? ?? ''),
+          ],
         ));
     return refreshMe();
   }

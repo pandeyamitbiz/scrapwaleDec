@@ -65,6 +65,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   bool _houseErr = false, _pinErr = false, _manualErr = false, _saving = false;
   String _failMsg = '';
   String? _pinStatus; // for a typed pincode when the map could not name the place: served | coming_soon | not_served
+  String _pinPlace = ''; // area, district and state of a typed pincode, from the India Post library on the server
 
   @override
   void initState() {
@@ -205,12 +206,18 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     setState(() {
       _pinErr = false;
       _pinStatus = null;
+      _pinPlace = '';
     });
     if (v.length != 6) return;
     try {
       final r = await ref.read(apiSessionProvider).send('GET', '/v1/public/pincode/$v?lat=${_center.latitude}&lng=${_center.longitude}');
       if (!mounted || _pin.text != v) return;
-      setState(() => _pinStatus = r['status'] as String?);
+      setState(() {
+        _pinStatus = r['status'] as String?;
+        _pinPlace = _pinStatus == 'not_served'
+            ? ''
+            : [r['area'], r['district'] ?? r['city'], r['state']].whereType<String>().where((e) => e.isNotEmpty).toSet().join(', ');
+      });
     } catch (_) {
       // Saving checks it again on the server.
     }
@@ -603,6 +610,17 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                 error: _pinErr ? ref.t('rpPinErr') : null,
                 onChanged: _checkPin,
               ),
+              if (_pinPlace.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: Sp.s2),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.circleCheck, size: 16, color: c.success),
+                      const SizedBox(width: Sp.s2),
+                      Expanded(child: Text(_pinPlace, style: context.tt.labelMedium!.copyWith(color: c.success))),
+                    ],
+                  ),
+                ),
               if (_pinStatus == 'not_served')
                 Padding(
                   padding: const EdgeInsets.only(top: Sp.s3),

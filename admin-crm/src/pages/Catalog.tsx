@@ -90,39 +90,3 @@ export function CatalogPage() {
     </>
   );
 }
-
-export function CitiesPage() {
-  const qc = useQueryClient();
-  const [dlg, setDlg] = useState<NameDialog | null>(null);
-  const { data, error, isLoading } = useQuery({ queryKey: ['allCities'], queryFn: () => repo.catalog.allCities() });
-  const refresh = () => qc.invalidateQueries();
-  if (error) return <ErrorBox error={error} />;
-  if (isLoading || !data) return <Skeleton n={4} />;
-  return (
-    <>
-      <PageHead title="Cities" sub="Where Scrapwale takes orders. A city with no price override uses the Default price."
-        actions={<button className="btn primary" onClick={() => setDlg({
-          title: 'New city', name: '', showActive: false,
-          save: async (n) => { await repo.catalog.saveCity({ id: slug(n), name: n, active: true }); await refresh(); },
-        })}>New city</button>} />
-      <div className="tablewrap">
-        <table>
-          <thead><tr><th>City</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {data.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td><Badge tone={c.active ? 'good' : 'mute'}>{c.active ? 'Active' : 'Inactive'}</Badge></td>
-                <td className="right"><button className="btn sm" onClick={() => setDlg({
-                  title: `Edit ${c.name}`, name: c.name, active: c.active, showActive: true,
-                  save: async (n, a) => { await repo.catalog.saveCity({ id: c.id, name: n, active: a }); await refresh(); },
-                })}>Edit</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {dlg && <NameModal d={dlg} onClose={() => setDlg(null)} />}
-    </>
-  );
-}

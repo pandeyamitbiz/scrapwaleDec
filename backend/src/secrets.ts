@@ -3,7 +3,7 @@ import { config } from './config.js';
 import type { Db } from './db.js';
 
 /** Names the admin Settings page may set. */
-export const SECRET_NAMES = ['google_maps_key', 'fcm_service_account'] as const;
+export const SECRET_NAMES = ['google_maps_key', 'fcm_service_account', 'data_gov_in_key'] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
 // SECRETS_KEY is the proper key. Without it the key is derived from SESSION_SECRET, which then must not change.

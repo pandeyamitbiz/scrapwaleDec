@@ -29,7 +29,7 @@ export function registerPublic(app: FastifyInstance) {
     const has = place.known && (await pool.query(
       `select 1 from vendors v join vendor_service_pincodes sp on sp.vendor_id = v.id
         where sp.pincode = $1 and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2) limit 1`, [pin, CAN_RECEIVE])).rowCount;
-    return { pincode: pin, area: place.known ? place.area : place.city, city: place.city, status: has ? 'served' : 'coming_soon' };
+    return { pincode: pin, area: place.source === 'guess' ? place.city : place.area, city: place.city, district: place.district, state: place.state, status: has ? 'served' : 'coming_soon' };
   });
 
   /** Vendor interest form. Creates a lead for ops (see Leads in the admin CRM). */

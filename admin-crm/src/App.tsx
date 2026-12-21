@@ -15,7 +15,8 @@ import { FeePlansPage } from './pages/Pricing';
 import { PriceCitiesPage, PriceZonesPage, ZonePricesPage } from './pages/PriceExplorer';
 import { RateCitiesPage, RateZonePage, RateZonesPage } from './pages/VendorRates';
 import { SubscriptionsPage } from './pages/Subscriptions';
-import { CatalogPage, CitiesPage } from './pages/Catalog';
+import { CatalogPage } from './pages/Catalog';
+import { CitiesPage, LibraryPage } from './pages/Library';
 import { PincodesPage } from './pages/Pincodes';
 import { CouponsPage } from './pages/Coupons';
 import { RolesPage } from './pages/Roles';
@@ -37,6 +38,7 @@ const NAV: NavItem[] = [
   { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/vendor-rates', label: 'Vendor rates', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Catalog' },
+  { to: '/library', label: 'Pincode library', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
   { to: '/subscriptions', label: 'Vendor subscriptions', perm: 'plans.edit', group: 'Money' },
   { to: '/coupons', label: 'Vendor coupons', perm: 'coupons.manage', group: 'Money' },
@@ -119,6 +121,7 @@ export function App() {
               <Route path="catalog" element={<Guard perm="catalog.edit"><CatalogPage /></Guard>} />
               <Route path="item-requests" element={<Guard perm="catalog.edit"><ItemRequestsPage /></Guard>} />
               <Route path="cities" element={<Guard perm="catalog.edit"><CitiesPage /></Guard>} />
+              <Route path="library" element={<Guard perm="pricing.edit"><LibraryPage /></Guard>} />
               <Route path="templates" element={<Guard perm="templates.edit"><TemplatesPage /></Guard>} />
               <Route path="staff" element={<Guard perm="roles.edit"><StaffPage /></Guard>} />
               <Route path="roles" element={<Guard perm="roles.edit"><RolesPage /></Guard>} />

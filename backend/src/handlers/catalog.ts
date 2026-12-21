@@ -83,7 +83,10 @@ export const catalog: Record<string, Handler> = {
     return Object.fromEntries(rows.map((r) => [`${r.subtype_id}|${r.zone_id}`, { avgPaise: r.avg, vendors: r.n }]));
   }),
   'catalog.allCities': h(['catalog.edit', 'pricing.edit', 'vendors.view', 'orders.view'], async (ctx) =>
-    (await ctx.db.query('select * from cities order by name')).rows.map((c) => ({ id: c.id, name: c.name, active: c.active }))),
+    (await ctx.db.query(
+      `select c.*, d.name as district, s.name as state, d.pincode_count from cities c left join geo_districts d on d.id = c.district_id
+         left join geo_states s on s.id = d.state_id order by c.name`)).rows
+      .map((c) => ({ id: c.id, name: c.name, active: c.active, districtId: c.district_id ?? null, district: c.district ?? null, state: c.state ?? null, pincodes: c.pincode_count ?? 0 }))),
   'catalog.saveCategory': h('catalog.edit', async (ctx, c: { id: string; name: string; active?: boolean }) => {
     const name = c.name?.trim(); need(name, 'Give the category a name.');
     need(!(await ctx.db.query('select 1 from categories where id <> $1 and lower(name) = lower($2)', [c.id, name])).rowCount, 'A category with this name exists.');
@@ -189,6 +192,16 @@ async function savePincode(ctx: Ctx, p: { pincode: string; city: string; area: s
   need(Number.isFinite(p.lat) && p.lat >= 6 && p.lat <= 38 && Number.isFinite(p.lng) && p.lng >= 68 && p.lng <= 98, 'Centre must be a real latitude and longitude in India.');
   const z = (await ctx.db.query('select city from zones where id = $1', [p.zoneId])).rows[0];
   need(z, 'Pick a zone.'); need(z.city === p.city, `Zone ${p.zoneId} belongs to ${z?.city}, not ${p.city}.`);
+  // A city linked to a library district takes only that district's India Post pincodes. Rows saved before the link keep working.
+  const district = (await ctx.db.query('select c.district_id, d.name from cities c join geo_districts d on d.id = c.district_id where c.name = $1', [p.city])).rows[0];
+  if (district) {
+    const inLib = (await ctx.db.query('select 1 from geo_pincodes where pincode = $1 and district_id = $2', [p.pincode, district.district_id])).rowCount;
+    const existed = (await ctx.db.query('select 1 from pincodes where pincode = $1 and city = $2', [p.pincode, p.city])).rowCount;
+    if (!inLib && !existed) {
+      const elsewhere = (await ctx.db.query('select d.name from geo_pincodes gp join geo_districts d on d.id = gp.district_id where gp.pincode = $1', [p.pincode])).rows.map((r) => r.name);
+      throw bad(`Pincode ${p.pincode} is not in ${district.name} district by India Post${elsewhere.length ? `; it is in ${elsewhere.join(', ')}` : ''}.`);
+    }
+  }
   await ctx.db.query(
     `insert into pincodes (pincode, city, area, lat, lng, zone_id, active) values ($1,$2,$3,$4,$5,$6,$7)
      on conflict (pincode) do update set city=excluded.city, area=excluded.area, lat=excluded.lat, lng=excluded.lng, zone_id=excluded.zone_id, active=excluded.active`,

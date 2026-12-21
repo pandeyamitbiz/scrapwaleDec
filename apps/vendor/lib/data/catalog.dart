@@ -7,8 +7,23 @@ import 'models.dart';
 typedef CatGroup = ({String title, List<String> keys});
 
 class PinOption {
-  const PinOption(this.pincode, this.area, this.city);
+  const PinOption(this.pincode, this.area, this.city, {this.district = '', this.state = ''});
   final String pincode, area, city;
+
+  /// From the India Post library when the city is linked to a district; empty otherwise.
+  final String district, state;
+
+  /// Heading for a group of pincodes, like "Gurugram, Haryana".
+  String get group => [district.isNotEmpty ? district : city, state].where((e) => e.isNotEmpty).join(', ');
+}
+
+/// Pincodes grouped by city (district), in the order they came.
+Map<String, List<PinOption>> pinGroups(List<PinOption> pins) {
+  final out = <String, List<PinOption>>{};
+  for (final p in pins) {
+    (out[p.group] ??= []).add(p);
+  }
+  return out;
 }
 
 /// What can be bought. The API fills it from our catalog; the default is the sample one the mocks and tests use.
