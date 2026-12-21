@@ -26,7 +26,7 @@ export function FeePlansPage() {
             {data.map((p) => (
               <tr key={p.id}>
                 <td>{p.name}</td><td>{p.kind}</td><td>{p.period}</td><td className="right">{rupees(p.pricePaise)}</td>
-                <td>{p.requirement}</td><td><Badge tone={p.active ? 'good' : 'mute'}>{p.active ? 'On sale' : 'Hidden'}</Badge></td>
+                <td>{p.requirement}</td><td><Badge tone={p.active ? 'good' : 'mute'}>{p.active ? 'Active' : 'Inactive'}</Badge></td>
                 <td className="right">{usage.data ? <Link to="/subscriptions">{usage.data[p.name]?.total ?? 0}</Link> : '-'}</td>
                 <td className="right"><button className="btn sm" onClick={() => setEdit(p)}>Edit</button></td>
               </tr>
@@ -49,7 +49,7 @@ function PlanDialog({ plan, usage, onSave, onClose }: { plan: FeePlan; usage?: P
   const vendors = plan.name ? usage?.total ?? 0 : 0;
   const newPaise = Math.round(Number(rupee) * 100);
   const changes = [
-    plan.active && !p.active && 'hidden from sale',
+    plan.active && !p.active && 'deactivated',
     Number.isFinite(newPaise) && newPaise !== plan.pricePaise && `repriced from ${rupees(plan.pricePaise)} to ${rupees(newPaise)}`,
     p.name.trim() !== plan.name && `renamed to ${p.name.trim() || '(no name)'}`,
     (p.period !== plan.period || p.kind !== plan.kind) && 'given a different type or period',
@@ -80,7 +80,7 @@ function PlanDialog({ plan, usage, onSave, onClose }: { plan: FeePlan; usage?: P
           <select id="pq" className="input" value={p.requirement} onChange={(e) => setP({ ...p, requirement: e.target.value as FeePlan['requirement'] })}>
             <option>Free</option><option>Compulsory</option><option>Optional</option></select></div>
       </div>
-      <label className="row small"><input type="checkbox" checked={p.active} onChange={(e) => setP({ ...p, active: e.target.checked })} /> On sale (vendors can see and buy it)</label>
+      <label className="row small"><input type="checkbox" checked={p.active} onChange={(e) => setP({ ...p, active: e.target.checked })} /> Active (vendors can see and buy it)</label>
       {warn && <div className="banner err" role="alert">
         <b>{vendors} vendor{vendors === 1 ? ' is' : 's are'} on {plan.name}</b> ({states}). This plan will be {changes.join(' and ')}.
         {!p.active && plan.active && ' Vendors already on it stay on it, but nobody new can pick it.'}

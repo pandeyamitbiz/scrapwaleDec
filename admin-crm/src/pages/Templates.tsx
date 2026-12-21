@@ -19,10 +19,11 @@ export function TemplatesPage() {
   const [aud, setAud] = useState('');
   const [ch, setCh] = useState('');
   const [draft, setDraft] = useState<NotificationTemplate | null>(null);
+  const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const cur = data?.find((t) => t.id === sel) ?? data?.[0];
-  useEffect(() => { if (cur) { setSel(cur.id); setDraft({ ...cur }); } }, [cur?.id, cur?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cur) { setSel(cur.id); setDraft({ ...cur }); setEditing(false); } }, [cur?.id, cur?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setMsg(null), [cur?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => data?.filter((t) => (!aud || t.audience === aud) && (!ch || t.channel === ch)) ?? [], [data, aud, ch]);
 
@@ -32,7 +33,7 @@ export function TemplatesPage() {
   const set = (p: Partial<NotificationTemplate>) => setDraft({ ...draft, ...p });
 
   async function save() {
-    try { await repo.templates.save(draft!); await qc.invalidateQueries({ queryKey: ['templates'] }); setMsg({ ok: true, text: 'Saved. New messages use this text straight away.' }); }
+    try { await repo.templates.save(draft!); await qc.invalidateQueries({ queryKey: ['templates'] }); setEditing(false); setMsg({ ok: true, text: 'Saved. New messages use this text straight away.' }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   }
 
@@ -43,11 +44,11 @@ export function TemplatesPage() {
       <div className="card stack" lang={lang} key={lang}>
         <h2>{label}</h2>
         <div className="field"><label htmlFor={tk}>Title</label>
-          <input id={tk} className="input" value={draft[tk]} onChange={(e) => set({ [tk]: e.target.value })} /></div>
+          <input id={tk} className="input" disabled={!editing} value={draft[tk]} onChange={(e) => set({ [tk]: e.target.value })} /></div>
         <div className="field"><label htmlFor={bk}>Message</label>
-          <textarea id={bk} className="input" value={draft[bk]} onChange={(e) => set({ [bk]: e.target.value })} />
+          <textarea id={bk} className="input" disabled={!editing} value={draft[bk]} onChange={(e) => set({ [bk]: e.target.value })} />
           <span className={long ? 'err' : 'hint'}>{n} characters{long ? `. Aim for under ${LIMIT}, one action only.` : ''}</span></div>
-        {draft.variables.length > 0 && (
+        {editing && draft.variables.length > 0 && (
           <div className="row wrap">
             <span className="hint">Insert:</span>
             {draft.variables.map((v) => <button key={v} type="button" className="btn sm" onClick={() => set({ [bk]: `${draft[bk]}{${v}}` })}>{`{${v}}`}</button>)}
@@ -63,7 +64,7 @@ export function TemplatesPage() {
   return (
     <>
       <PageHead title="Notification templates" sub="The words in every push, WhatsApp and SMS. English and Hindi are both required."
-        actions={<button className="btn primary" disabled={!dirty} onClick={save}>Save changes</button>} />
+        actions={editing ? <><button className="btn" onClick={() => { setDraft({ ...cur }); setEditing(false); setMsg(null); }}>Cancel</button><button className="btn primary" disabled={!dirty} onClick={save}>Save changes</button></> : <button className="btn primary" onClick={() => setEditing(true)}>Edit this template</button>} />
       <div className="grid" style={{ gridTemplateColumns: '320px 1fr' }}>
         <div className="tablewrap" style={{ alignSelf: 'start' }}>
           <div className="toolbar">
@@ -75,7 +76,7 @@ export function TemplatesPage() {
               {rows.map((t) => (
                 <tr key={t.id} className="click" style={t.id === cur.id ? { background: 'var(--color-primary-subtle)' } : undefined} onClick={() => setSel(t.id)}>
                   <td>{t.event}<div className="muted small">{t.audience} · {t.channel}</div></td>
-                  <td className="right">{!t.active && <Badge>Off</Badge>}</td>
+                  <td className="right">{!t.active && <Badge>Inactive</Badge>}</td>
                 </tr>
               ))}
             </tbody>
@@ -85,9 +86,9 @@ export function TemplatesPage() {
         <div className="stack">
           <div className="card row wrap">
             <div className="grow"><h2>{cur.event}</h2><div className="muted small">{cur.audience} · {cur.channel} · last edited {ago(cur.updatedAt)} by {cur.updatedBy}</div></div>
-            <label className="row small"><input type="checkbox" checked={draft.active} onChange={(e) => set({ active: e.target.checked })} /> Send this message</label>
+            {editing ? <label className="row small"><input type="checkbox" checked={draft.active} onChange={(e) => set({ active: e.target.checked })} /> Active (send this message)</label> : <Badge tone={cur.active ? 'good' : 'mute'}>{cur.active ? 'Active' : 'Inactive'}</Badge>}
           </div>
-          {!draft.active && <div className="banner info">Turned off: nothing is sent for this event.</div>}
+          {!draft.active && <div className="banner info">Inactive: nothing is sent for this event.</div>}
           {cur.variables.includes('code') && <div className="banner info">Login code message. It must keep {'{code}'} and should never ask the user to share it.</div>}
           {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
           <div className="grid g2">

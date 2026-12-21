@@ -11,10 +11,11 @@ export function RolesPage() {
   const [draft, setDraft] = useState<Permission[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [toggling, setToggling] = useState(false);
 
   const role = data?.find((r) => r.id === sel) ?? data?.[0];
-  useEffect(() => { if (role) { setSel(role.id); setDraft(role.permissions); setMsg(null); } }, [role?.id, role?.permissions.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (role) { setSel(role.id); setDraft(role.permissions); setMsg(null); setEditing(false); } }, [role?.id, role?.permissions.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <ErrorBox error={error} />;
   if (isLoading || !data || !role) return <Skeleton n={6} />;
 
@@ -23,7 +24,7 @@ export function RolesPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['roles'] });
 
   async function save() {
-    try { await repo.roles.save({ ...role!, permissions: draft }); await refresh(); setMsg({ ok: true, text: 'Saved. Staff get the change on their next request, or when they return to the tab.' }); }
+    try { await repo.roles.save({ ...role!, permissions: draft }); await refresh(); setEditing(false); setMsg({ ok: true, text: 'Saved. Staff get the change on their next request, or when they return to the tab.' }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   }
 
@@ -35,15 +36,17 @@ export function RolesPage() {
         <div className="card stack" style={{ gap: 4, alignSelf: 'start' }}>
           {data.map((r) => (
             <button key={r.id} className={`btn ${r.id === role.id ? 'primary' : 'ghost'}`} style={{ textAlign: 'left', justifyContent: 'space-between', display: 'flex' }} onClick={() => setSel(r.id)}>
-              <span>{r.name}</span><span className="small">{r.members}</span>
+              <span style={r.active ? undefined : { opacity: 0.6 }}>{r.name}{!r.active && ' (inactive)'}</span><span className="small">{r.members}</span>
             </button>
           ))}
         </div>
         <div className="card stack">
           <div className="row">
-            <h2 className="grow">{role.name} {role.locked && <Badge tone="info">Locked: all permissions</Badge>}</h2>
-            {!role.locked && <button className="btn danger" onClick={() => setDeleting(true)}>Delete role</button>}
-            <button className="btn primary" disabled={role.locked || !dirty} onClick={save}>Save changes</button>
+            <h2 className="grow">{role.name} {role.locked && <Badge tone="info">Locked: all permissions</Badge>} <Badge tone={role.active ? 'good' : 'mute'}>{role.active ? 'Active' : 'Inactive'}</Badge> {editing && <Badge tone="warn">Editing</Badge>}</h2>
+            {!role.locked && !editing && <button className={`btn ${role.active ? 'danger' : ''}`} onClick={() => setToggling(true)}>{role.active ? 'Deactivate' : 'Activate'}</button>}
+            {!role.locked && !editing && <button className="btn" onClick={() => setEditing(true)}>Edit permissions</button>}
+            {editing && <button className="btn" onClick={() => { setEditing(false); setDraft(role.permissions); setMsg(null); }}>Cancel</button>}
+            {editing && <button className="btn primary" disabled={!dirty} onClick={save}>Save changes</button>}
           </div>
           {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
           {PERMISSION_GROUPS.map((g) => (
@@ -52,7 +55,7 @@ export function RolesPage() {
               <div className="grid g2" style={{ gap: 6 }}>
                 {g.items.map((it) => (
                   <label key={it.key} className="row small">
-                    <input type="checkbox" disabled={role.locked} checked={role.locked || draft.includes(it.key)} onChange={() => toggle(it.key)} /> {it.label}
+                    <input type="checkbox" disabled={role.locked || !editing} checked={role.locked || draft.includes(it.key)} onChange={() => toggle(it.key)} /> {it.label}
                   </label>
                 ))}
               </div>
@@ -62,8 +65,9 @@ export function RolesPage() {
         </div>
       </div>
       {adding && <NewRole onClose={() => setAdding(false)} onDone={async (id) => { await refresh(); setSel(id); }} />}
-      {deleting && <ConfirmDialog title={`Delete ${role.name}?`} danger confirmLabel="Delete role" body="This cannot be undone. A role with staff in it cannot be deleted."
-        onConfirm={async () => { await repo.roles.remove(role.id); setSel(''); await refresh(); }} onClose={() => setDeleting(false)} />}
+      {toggling && <ConfirmDialog title={`${role.active ? 'Deactivate' : 'Activate'} ${role.name}?`} danger={role.active} confirmLabel={role.active ? 'Deactivate' : 'Activate'}
+        body={role.active ? 'Nobody new can be given this role. Roles are never deleted, so the history stays. A role with active staff cannot be deactivated.' : 'This role can be given to staff again.'}
+        onConfirm={async () => { await repo.roles.setActive(role.id, !role.active); await refresh(); }} onClose={() => setToggling(false)} />}
     </>
   );
 }
@@ -72,7 +76,7 @@ function NewRole({ onClose, onDone }: { onClose(): void; onDone(id: string): Pro
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   async function go() {
-    const r: Role = { id: name.trim().toLowerCase().replace(/\s+/g, '-'), name, permissions: [], locked: false, members: 0 };
+    const r: Role = { id: name.trim().toLowerCase().replace(/\s+/g, '-'), name, permissions: [], locked: false, active: true, members: 0 };
     try { await repo.roles.save(r); await onDone(r.id); onClose(); } catch (e) { setErr((e as Error).message); }
   }
   return (

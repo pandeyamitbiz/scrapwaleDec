@@ -171,13 +171,14 @@ export const system: Record<string, Handler> = {
     await ctx.db.query('update notification_templates set title_en=$2, body_en=$3, title_hi=$4, body_hi=$5, active=$6, updated_at=now(), updated_by=$7 where id=$1',
       [t.id, t.titleEn.trim(), t.bodyEn.trim(), t.titleHi.trim(), t.bodyHi.trim(), t.active, ctx.actor]);
     await audit(ctx.db, ctx.actor, 'Template edited', `${cur.event} (${cur.channel})`);
+    if (cur.active !== t.active) await audit(ctx.db, ctx.actor, `Template ${t.active ? 'activated' : 'deactivated'}`, `${cur.event} (${cur.channel})`);
   }),
 
   'roles.list': h('roles.edit', async (ctx): Promise<Role[]> => {
     const sup = await isSuperActor(ctx);
     const rs = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as members from roles r order by r.locked desc, r.name')).rows.filter((r) => sup || !r.locked);
     const ps = (await ctx.db.query('select * from role_permissions')).rows;
-    return rs.map((r) => ({ id: r.id, name: r.name, locked: r.locked, members: r.members, permissions: r.locked ? [...ALL_PERMS] : ps.filter((p) => p.role_id === r.id).map((p) => p.permission) }));
+    return rs.map((r) => ({ id: r.id, name: r.name, locked: r.locked, active: r.active, members: r.members, permissions: r.locked ? [...ALL_PERMS] : ps.filter((p) => p.role_id === r.id).map((p) => p.permission) }));
   }),
   'roles.save': h('roles.edit', async (ctx, r: Role) => {
     const cur = (await ctx.db.query('select * from roles where id = $1', [r.id])).rows[0];
@@ -190,12 +191,14 @@ export const system: Record<string, Handler> = {
     for (const p of r.permissions) await ctx.db.query('insert into role_permissions (role_id, permission) values ($1,$2)', [r.id, p]);
     await audit(ctx.db, ctx.actor, cur ? 'Role changed' : 'Role added', `${name}: ${r.permissions.length} permissions`);
   }),
-  'roles.remove': h('roles.edit', async (ctx, id: string) => {
-    const r = (await ctx.db.query('select r.*, (select count(*) from staff s where s.role_id = r.id)::int as n from roles r where id = $1', [id])).rows[0]; if (!r) throw notFound(id);
-    need(!r.locked, 'Super Admin cannot be deleted.');
-    need(r.n === 0, `${r.n} staff still have this role. Move them to another role first.`);
-    await ctx.db.query('delete from roles where id = $1', [id]);
-    await audit(ctx.db, ctx.actor, 'Role deleted', r.name);
+  /** Roles are switched off, never deleted. A role with active staff cannot be switched off, and an inactive role cannot be given to anyone. */
+  'roles.setActive': h('roles.edit', async (ctx, id: string, active: boolean) => {
+    const r = (await ctx.db.query(`select r.*, (select count(*) from staff s where s.role_id = r.id and s.active)::int as n from roles r where id = $1`, [id])).rows[0]; if (!r) throw notFound(id);
+    need(!r.locked, 'Super Admin cannot be switched off.');
+    need(r.active !== !!active, `${r.name} is already ${active ? 'active' : 'inactive'}.`);
+    if (!active) need(r.n === 0, `${r.n} active staff still have this role. Move or disable them first.`);
+    await ctx.db.query('update roles set active = $2 where id = $1', [id, !!active]);
+    await audit(ctx.db, ctx.actor, active ? 'Role activated' : 'Role deactivated', r.name);
   }),
   'staff.list': h('roles.edit', async (ctx) => (await ctx.db.query('select s.*, r.name as role from staff s join roles r on r.id = s.role_id where $1 or not r.locked order by s.added_at, s.email', [await isSuperActor(ctx)])).rows.map((s) => ({
     email: s.email, name: s.name, role: s.role, active: s.active, addedAt: iso(s.added_at)!, authenticatorResetAt: iso(s.authenticator_reset_at) }))),
@@ -207,6 +210,7 @@ export const system: Record<string, Handler> = {
     const sup = await isSuperActor(ctx);
     const cur = (await ctx.db.query('select s.*, r.name as role, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [mail])).rows[0];
     if (cur?.locked && !sup) throw notFound(mail);
+    need(role.active || cur?.role === role.name, `${role.name} is inactive. Activate it first or pick another role.`);
     need(sup || !role.locked, 'Only a Super Admin can give the Super Admin role.');
     if (!cur) {
       const pw = newToken().slice(0, 12);

@@ -36,7 +36,7 @@ export function PriceCitiesPage() {
     { key: 'name', header: 'City', sortable: true, render: (c) => <Link to={`/prices/${encodeURIComponent(c.name)}`} onClick={(e) => e.stopPropagation()}>{c.name}</Link> },
     { key: 'zones', header: 'Zones', sortable: true, className: 'right', render: (c) => c.zones },
     { key: 'missing', header: 'Prices missing', className: 'right', render: (c) => c.activeZones === 0 ? <span className="muted">No active zone</span> : c.missing > 0 ? <Badge tone="bad">{c.missing}</Badge> : <Badge tone="good">Complete</Badge> },
-    { key: 'status', header: 'Status', render: (c) => <Badge tone={c.active ? 'good' : 'mute'}>{c.active ? 'Active' : 'Paused'}</Badge> },
+    { key: 'status', header: 'Status', render: (c) => <Badge tone={c.active ? 'good' : 'mute'}>{c.active ? 'Active' : 'Inactive'}</Badge> },
   ];
   return (
     <>
@@ -60,7 +60,7 @@ export function PriceZonesPage() {
       const set = seg === 'Household' ? z.householdSet : z.industrySet;
       return <Badge tone={set >= items ? 'good' : 'bad'}>{set} of {items} priced</Badge>;
     } })),
-    { key: 'status', header: 'Status', render: (z) => <Badge tone={z.active ? 'good' : 'mute'}>{z.active ? 'Active' : 'Paused'}</Badge> },
+    { key: 'status', header: 'Status', render: (z) => <Badge tone={z.active ? 'good' : 'mute'}>{z.active ? 'Active' : 'Inactive'}</Badge> },
   ];
   return (
     <>

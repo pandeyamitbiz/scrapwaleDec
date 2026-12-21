@@ -31,7 +31,7 @@ export function PincodesPage() {
     { key: 'city', header: 'City', sortable: true, render: (p) => p.city },
     { key: 'zone', header: 'Zone (prices)', render: (p) => zoneName(p.zoneId) },
     { key: 'centre', header: 'Centre', render: (p) => <span className="muted small mono">{p.lat.toFixed(3)}, {p.lng.toFixed(3)}</span> },
-    { key: 'active', header: 'Status', render: (p) => <Badge tone={p.active ? 'good' : 'mute'}>{p.active ? 'Served' : 'Paused'}</Badge> },
+    { key: 'active', header: 'Status', render: (p) => <Badge tone={p.active ? 'good' : 'mute'}>{p.active ? 'Active' : 'Inactive'}</Badge> },
     { key: 'edit', header: '', className: 'right', render: (p) => <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPinEdit(p); }}>Edit</button> },
   ];
 
@@ -52,7 +52,7 @@ export function PincodesPage() {
             {Z.map((z) => (
               <tr key={z.id}>
                 <td>{z.name}</td><td>{z.city}</td><td className="right">{z.pincodeCount}</td><td className="right">{prices.data ? priced(z) : '-'}</td>
-                <td><Badge tone={z.active ? 'good' : 'mute'}>{z.active ? 'Active' : 'Paused'}</Badge></td>
+                <td><Badge tone={z.active ? 'good' : 'mute'}>{z.active ? 'Active' : 'Inactive'}</Badge></td>
                 <td className="right"><button className="btn sm" onClick={() => setZoneEdit(z)}>Edit</button></td>
               </tr>
             ))}
@@ -160,7 +160,7 @@ function PincodeDialog({ pin, zones, onClose, onDone }: { pin: Pincode; zones: Z
         <div className="field grow"><label htmlFor="plo">Centre longitude</label><input id="plo" className="input" inputMode="decimal" value={t.lng} onChange={(e) => setT({ ...t, lng: e.target.value })} /></div>
       </div>
       <div className="hint">The centre is only used to rank vendors by distance when the customer's own pin is missing.</div>
-      <label className="row small"><input type="checkbox" checked={p.active} onChange={(e) => setP({ ...p, active: e.target.checked })} /> Served (a paused pincode sends orders to an admin)</label>
+      <label className="row small"><input type="checkbox" checked={p.active} onChange={(e) => setP({ ...p, active: e.target.checked })} /> Active (an inactive pincode sends orders to an admin)</label>
       {err && <div className="banner err" role="alert">{err}</div>}
       <div className="actions"><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={go}>Save pincode</button></div>
     </Modal>

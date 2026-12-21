@@ -153,3 +153,24 @@ describe('admin WhatsApp alert and location proof', () => {
     expect(r.allowedM).toBeGreaterThan(0);
   });
 });
+
+describe('status instead of delete', () => {
+  it('switches roles and catalog rows on and off, audits it, and has no role delete', async () => {
+    const c = await signIn();
+    expect((await rpc(c, 'roles.remove', 'marketing')).statusCode).toBeGreaterThanOrEqual(400); // deleting no longer exists
+    expect((await rpc(c, 'roles.setActive', 'super-admin', false)).statusCode).toBe(400);
+    expect((await rpc(c, 'roles.setActive', 'marketing', false)).statusCode).toBe(400); // mkt@t.test is active in it
+    await pool.query(`update staff set active = false where email = 'mkt@t.test'`);
+    expect((await rpc(await signIn('ops@t.test'), 'roles.setActive', 'marketing', false)).statusCode).toBe(403);
+    expect((await rpc(c, 'roles.setActive', 'marketing', false)).statusCode).toBe(200);
+    expect((await rpc(c, 'roles.setActive', 'marketing', false)).statusCode).toBe(400); // already inactive
+    expect((await rpc(c, 'staff.save', { email: 'new@t.test', name: 'New', role: 'Marketing' })).statusCode).toBe(400);
+    expect((await rpc(c, 'roles.list')).json().result.find((r: any) => r.id === 'marketing').active).toBe(false);
+    expect((await rpc(c, 'roles.setActive', 'marketing', true)).statusCode).toBe(200);
+    expect((await rpc(c, 'catalog.saveCity', { id: 'delhi', name: 'Delhi', active: false })).statusCode).toBe(200);
+    expect((await rpc(c, 'catalog.saveCategory', { id: 'paper', name: 'Paper', active: false })).statusCode).toBe(200);
+    expect((await rpc(c, 'pincodes.save', { pincode: '110085', city: 'Delhi', area: 'Rohini 8', lat: 28.5, lng: 77, zoneId: 'z1', active: false })).statusCode).toBe(200);
+    const acts = (await pool.query(`select action, target from audit_log where action like '%activated'`)).rows.map((r) => `${r.action}: ${r.target}`);
+    expect(acts).toEqual(expect.arrayContaining(['Role deactivated: Marketing', 'Role activated: Marketing', 'City deactivated: Delhi', 'Category deactivated: Paper', 'Pincode deactivated: 110085 Rohini 8']));
+  });
+});
