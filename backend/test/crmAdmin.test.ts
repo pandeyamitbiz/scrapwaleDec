@@ -118,6 +118,13 @@ describe('price pages that scale', () => {
     const who = (await rpc(c, 'vrates.item', 'z1', 'news', { page: 1, pageSize: 10 })).json().result;
     expect(who.total).toBe(2);
     expect(who.rows.map((r: any) => r.id)).toEqual(['V2', 'V1']);
+    const cmp = (await rpc(c, 'vrates.compare', 'z1', 'Household')).json().result;
+    expect(cmp.total).toBe(2);
+    expect(cmp.vendors.map((v: any) => v.id).sort()).toEqual(['V1', 'V2']);
+    expect(cmp.rates.news).toEqual({ V1: 800, V2: 1000 });
+    expect(cmp.ours.news).toBe(1000);
+    expect((await rpc(await signIn('mkt@t.test'), 'vrates.compare', 'z1', 'Household')).statusCode).toBe(200); // marketing may see vendors
+    expect((await rpc(c, 'vrates.compare', 'z1', 'Bogus')).statusCode).toBe(400);
   });
 });
 
