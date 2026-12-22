@@ -14,6 +14,13 @@ val keyProps = Properties()
 val keyPropsFile = rootProject.file("key.properties")
 if (keyPropsFile.exists()) keyPropsFile.inputStream().use { keyProps.load(it) }
 
+// Google Maps key, kept outside git: android/maps.properties (MAPS_API_KEY=...) or the MAPS_API_KEY env var.
+// Missing or empty is fine: the build still succeeds and the app falls back to OpenStreetMap.
+val mapsProps = Properties()
+val mapsPropsFile = rootProject.file("maps.properties")
+if (mapsPropsFile.exists()) mapsPropsFile.inputStream().use { mapsProps.load(it) }
+val mapsKey: String = mapsProps.getProperty("MAPS_API_KEY") ?: System.getenv("MAPS_API_KEY") ?: ""
+
 android {
     namespace = "com.ameetpandey.thescrapwale"
     compileSdk = flutter.compileSdkVersion
@@ -38,6 +45,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["MAPS_API_KEY"] = mapsKey
     }
 
     signingConfigs {

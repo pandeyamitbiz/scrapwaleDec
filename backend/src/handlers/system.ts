@@ -8,6 +8,7 @@ import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadOrders, iso } from '../views.js';
 import { waPhone } from '../whatsapp.js';
 import { setupFeeRupees } from '../vendor/setupFee.js';
+import { supportPhone } from '../support.js';
 import { hashPassword, newToken } from '../security.js';
 import type { AuditEntry, Lead, NotificationTemplate, Permission, Role } from '../../../admin-crm/src/data/types.js';
 
@@ -73,7 +74,7 @@ export const system: Record<string, Handler> = {
     const changes: string[] = [];
     for (const [k, v] of Object.entries(s)) {
       // The offer window has its own Super Admin call, so a stale copy here can never overwrite it.
-      if (k.startsWith('razorpay_') || k === 'vendor_setup_fee' || k === 'offer_timeout_s') continue;
+      if (k.startsWith('razorpay_') || k === 'vendor_setup_fee' || k === 'offer_timeout_s' || k === 'support_phone') continue;
       if ((old[k] ?? '') === String(v)) continue;
       await ctx.db.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, String(v)]);
       const show = (x: string | undefined) => (k === 'admin_whatsapp' ? (x ? `...${x.slice(-4)}` : 'empty') : x === undefined || x === '' ? 'empty' : x);
@@ -90,6 +91,17 @@ export const system: Record<string, Handler> = {
     await ctx.db.query(`insert into settings (key, value) values ('offer_timeout_s', $1) on conflict (key) do update set value = excluded.value`, [String(seconds)]);
     await audit(ctx.db, ctx.actor, 'Offer window changed', `${before}s to ${seconds}s`);
     return { seconds };
+  }),
+  /** The number the apps show for Call and WhatsApp support. Anyone with settings can read it; only a Super Admin can change it. Empty removes it. */
+  'settings.getSupportPhone': h('settings.edit', async (ctx) => ({ phone: (await supportPhone(ctx.db)).slice(2), canEdit: await isSuperActor(ctx) })),
+  'settings.setSupportPhone': h('settings.edit', async (ctx, phone: string) => {
+    if (!(await isSuperActor(ctx))) throw new HttpError(403, 'Only a Super Admin can change the support number.', 'forbidden');
+    const next = String(phone ?? '').trim() ? waPhone(String(phone)) : '';
+    const before = await supportPhone(ctx.db);
+    await ctx.db.query(`insert into settings (key, value) values ('support_phone', $1) on conflict (key) do update set value = excluded.value`, [next]);
+    const show = (x: string) => (x ? `...${x.slice(-4)}` : 'empty');
+    if (before !== next) await audit(ctx.db, ctx.actor, 'Support number changed', `${show(before)} to ${show(next)}`);
+    return { phone: next.slice(2) };
   }),
   /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
   'settings.getSetupFee': h('settings.edit', async (ctx) => ({ amount: await setupFeeRupees(ctx.db) })),
@@ -287,7 +299,7 @@ export const system: Record<string, Handler> = {
     need((await ctx.db.query('update leads set status = $2 where id = $1', [id, s])).rowCount, `Not found: ${id}`);
   }),
   'deletions.list': h('deletions.manage', (ctx, p) => paged(ctx, { select: '*', from: 'deletions', search: ['who', 'phone'], filters: { status: 'status', app: 'app' },
-    sorts: { requestedAt: 'requested_at' }, defaultSort: 'requested_at desc, id', map: (rows) => rows.map((r) => ({ id: r.id, who: r.who, phone: r.phone, app: r.app, requestedAt: iso(r.requested_at)!, verified: r.verified, status: r.status })) }, p)),
+    sorts: { requestedAt: 'requested_at' }, defaultSort: 'requested_at desc, id', map: (rows) => rows.map((r) => ({ id: r.id, who: r.who, phone: r.phone, app: r.app, requestedAt: iso(r.requested_at)!, verified: r.verified, status: r.status, reason: r.reason, note: r.note })) }, p)),
   'deletions.advance': h('deletions.manage', async (ctx, id: string) => {
     const d = (await ctx.db.query('select * from deletions where id = $1 for update', [id])).rows[0]; if (!d) throw notFound(id);
     need(d.verified, 'The phone is not verified yet. Do not delete.');

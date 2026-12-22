@@ -113,56 +113,6 @@ class _RatingsReceivedScreenState extends ConsumerState<RatingsReceivedScreen> w
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: Sp.s5),
-            child: Text(
-              ref.t('rrRecent'),
-              style: context.tt.labelMedium!.copyWith(color: c.textMuted),
-            ),
-          ),
-          for (final r in list.take(20))
-            Padding(
-              padding: const EdgeInsets.only(top: Sp.s3),
-              child: AppCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(child: Text(r.from, style: context.tt.labelMedium)),
-                        Text(
-                          dateLabel(r.at),
-                          style: context.tt.bodySmall!.copyWith(color: c.textMuted),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: Sp.s1),
-                    Semantics(
-                      label: ref.t('rrStars', {'n': r.stars}),
-                      child: Row(
-                        children: [
-                          for (var n = 1; n <= 5; n++)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 2),
-                              child: StarIcon(
-                                size: 16,
-                                color: n <= r.stars ? c.primary : c.text,
-                                filled: n <= r.stars,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (r.comment.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: Sp.s2),
-                        child: Text(r.comment, style: context.tt.bodyMedium),
-                      ),
-                  ],
-                ),
-              ),
-            ),
         ],
       ),
     );

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' show Random;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,7 +24,7 @@ abstract class AuthRepository {
   Future<OtpCheck> verifyOtp(String phone, String code);
   Future<void> signInWithGoogle();
   Future<void> signOut();
-  Future<void> deleteAccount();
+  Future<void> deleteAccount({required String reason, String note = ''});
 }
 
 const _kOb = 'ts_cust_ob';
@@ -71,6 +72,16 @@ class CustomerApi {
 }
 
 final customerApiProvider = Provider<CustomerApi>(CustomerApi.new);
+
+/// One scrap photo of a pickup. The server answers with the picture as a data URL, so it needs the same signed-in
+/// request as everything else (a plain image URL would arrive without the login and show the placeholder).
+/// Kept for the life of the app so reopening the order does not download it again.
+final orderPhotoProvider = FutureProvider.family<Uint8List, ({String orderId, String photoId})>((ref, k) async {
+  final r = await ref.read(customerApiProvider).get('orders/${k.orderId}/photos/${k.photoId}');
+  final bytes = decodeDataUrl(r['url'] as String? ?? '');
+  if (bytes == null) throw const ApiException(0, 'bad_photo', 'This photo could not be opened.');
+  return bytes;
+});
 
 /// What we know about the signed-in customer. Household and Industry are separate profiles
 /// that can both exist; `active` decides which one orders, addresses and rates are scoped to.
@@ -213,8 +224,8 @@ class CustomerController extends Notifier<CustomerState> {
   }
 
   /// Asks our team to erase the account, then signs out. Throws if a pickup is still open.
-  Future<void> deleteAccount() async {
-    await ref.read(authRepoProvider).deleteAccount();
+  Future<void> deleteAccount({required String reason, String note = ''}) async {
+    await ref.read(authRepoProvider).deleteAccount(reason: reason, note: note);
     _forget();
   }
 
@@ -416,8 +427,8 @@ class OrdersController extends Notifier<List<Order>> {
   Future<void> reschedule(String id, String label, DateTime at) async =>
       _put(await _api.post('orders/$id/reschedule', {'slotAt': at.toUtc().toIso8601String(), 'slotLabel': label}));
 
-  Future<void> cancel(String id, {String? reason}) async =>
-      _put(await _api.post('orders/$id/cancel', {'reason': ?reason}));
+  Future<void> cancel(String id, {String? reason, String? note}) async =>
+      _put(await _api.post('orders/$id/cancel', {'reason': ?reason, if (note != null && note.trim().isNotEmpty) 'note': note.trim()}));
 
   Future<void> rate(String id, double stars, {String comment = ''}) async =>
       _put(await _api.post('orders/$id/rate', {'stars': stars.round(), 'comment': comment}));
@@ -432,10 +443,8 @@ final ordersProvider = NotifierProvider<OrdersController, List<Order>>(OrdersCon
 
 /// A rating a vendor gave this customer after a pickup.
 class ReceivedRating {
-  const ReceivedRating(this.stars, this.comment, this.at, this.from, this.profile);
+  const ReceivedRating(this.stars, this.profile);
   final int stars;
-  final String comment, from;
-  final DateTime at;
   final Profile profile;
 }
 
@@ -445,9 +454,6 @@ final receivedRatingsProvider = FutureProvider.autoDispose<List<ReceivedRating>>
     for (final x in (r['ratings'] as List).cast<Json>())
       ReceivedRating(
         x['stars'] as int,
-        x['comment'] as String,
-        DateTime.parse(x['at'] as String).toLocal(),
-        x['from'] as String,
         x['segment'] == 'Industry' ? Profile.industry : Profile.household,
       ),
   ];

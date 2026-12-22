@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,6 +23,15 @@ abstract class VendorRepository {
   Future<KycStatus> kycStatus();
   Future<void> submitKyc(ShopDraft draft);
   Future<KycStatus> refreshKyc();
+
+  /// KYC files and their state for the "KYC documents" screen.
+  Future<KycDocs> kycDocs();
+
+  /// Replaces one file while KYC is Pending. The server refuses it once the shop is approved.
+  Future<void> replaceKycDoc(String kind, String path);
+
+  /// The stored picture of one file, or null when it is not an image or cannot be read.
+  Future<Uint8List?> kycDocBytes(String kind);
 
   /// Setup fee, KYC and Pending state, fresh from the server.
   Future<VendorFlags> flags();
@@ -49,7 +59,7 @@ abstract class VendorRepository {
 
   /// Account deletion request (BACKEND_SPEC section 6). Backend later: a deletion_requests row
   /// plus the scheduled job that removes or anonymises the data.
-  Future<void> requestDeletion();
+  Future<void> requestDeletion({required String reason, String note = ''});
 
   /// Saves what the shop buys.
   Future<void> setCategories(List<String> cats);
@@ -118,6 +128,15 @@ class MockVendorRepository implements VendorRepository {
     final v = (await SharedPreferences.getInstance()).getString(_kKyc);
     return KycStatus.values.firstWhere((e) => e.name == v, orElse: () => KycStatus.none);
   }
+
+  @override
+  Future<KycDocs> kycDocs() async => KycDocs(status: await kycStatus(), items: const []);
+
+  @override
+  Future<void> replaceKycDoc(String kind, String path) async {}
+
+  @override
+  Future<Uint8List?> kycDocBytes(String kind) async => null;
 
   @override
   Future<VendorFlags> flags() async => const VendorFlags();
@@ -189,7 +208,7 @@ class MockVendorRepository implements VendorRepository {
   }
 
   @override
-  Future<void> requestDeletion() async => Future<void>.delayed(const Duration(milliseconds: 900));
+  Future<void> requestDeletion({required String reason, String note = ''}) async => Future<void>.delayed(const Duration(milliseconds: 900));
 
   @override
   Future<void> setCategories(List<String> cats) async {}

@@ -196,6 +196,20 @@ describe('the sender', () => {
     [r] = await queued();
     expect([r.status, r.error_code]).toEqual(['failed', 131026]);
   });
+  it('holds a message while its template waits for approval, then sends it', async () => {
+    await add({ lang: 'hi' }); meta(() => metaError(404, 132001));
+    for (let i = 0; i < 8; i++) { await sendQueuedWhatsApp(); await pool.query('update wa_outbox set next_attempt_at = now()'); }
+    expect((await queued()).map((r) => [r.status, r.error_code])).toEqual([['queued', 132001]]);
+    meta();
+    expect(await sendQueuedWhatsApp()).toBe(1);
+    expect((await queued())[0].status).toBe('sent');
+  });
+  it('waits an hour between tries for approval', async () => {
+    await add(); const m = meta(() => metaError(400, 132015));
+    await sendQueuedWhatsApp(); await sendQueuedWhatsApp();
+    expect(m.messages).toHaveLength(1);
+    expect((await queued())[0].next_attempt_at.getTime() - Date.now()).toBeGreaterThan(55 * 60_000);
+  });
   it('does not resend after a timeout, since the message may have gone out', async () => {
     await add(); vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('slow', 'TimeoutError'); }));
     await sendQueuedWhatsApp();

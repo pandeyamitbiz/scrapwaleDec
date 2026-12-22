@@ -22,6 +22,7 @@ a { color: var(--color-accent); text-decoration: none; } a:hover { text-decorati
 .main { display: flex; flex-direction: column; min-width: 0; height: 100%; }
 .top { height: 48px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; flex-shrink: 0; }
 .content { padding: 20px; overflow: auto; flex: 1; }
+.credit { background: var(--color-surface); border-top: 1px solid var(--color-border); color: var(--color-text-muted); font-size: var(--text-caption); padding: 6px 20px; text-align: center; flex-shrink: 0; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 
 /* surfaces */

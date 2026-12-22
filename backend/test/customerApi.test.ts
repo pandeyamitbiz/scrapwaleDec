@@ -211,6 +211,15 @@ describe('orders', () => {
     expect(c).toMatchObject({ status: 'cancelled', cancelReason: 'Changed my mind' });
     expect((await pool.query('select status from order_assignments')).rows[0].status).toBe('Cancelled');
   });
+  it('stores a preset cancel reason and an optional note', async () => {
+    await addVendor('A');
+    const addr = await household();
+    const o = (await place(addr)).json();
+    const c = (await post(`orders/${o.id}/cancel`, { reason: 'rate_low', note: 'Offered more elsewhere' })).json();
+    expect(c).toMatchObject({ status: 'cancelled', cancelReason: 'Rate is too low', cancelNote: 'Offered more elsewhere' });
+    const row = (await pool.query('select cancel_reason, cancel_note from orders where id = $1', [o.id])).rows[0];
+    expect(row).toEqual({ cancel_reason: 'Rate is too low', cancel_note: 'Offered more elsewhere' });
+  });
   it('follows the vendor through to paid, shows weighed lines, and takes one rating', async () => {
     const VP = '919855555555';
     await addVendor('A'); await pool.query(`update vendors set phone = $1 where id = 'A'`, [`+91 ${VP.slice(-10)}`]); await user(VP);
@@ -236,6 +245,15 @@ describe('orders', () => {
     await vpost(`pickups/${offer.id}/paid`, VP, { ...loc, pin });
     const done = (await get(`orders/${o.id}`)).json();
     expect(done).toMatchObject({ status: 'completed', totalPaise: 7500 });
+    // The vendor's scrap photos reach the customer: ids on the order, and the picture itself from its own endpoint.
+    expect(done.photos).toHaveLength(2);
+    const pic = await get(`orders/${o.id}/photos/${done.photos[0]}`);
+    expect(pic.statusCode).toBe(200);
+    expect(pic.json().mime).toBe('image/png');
+    expect(pic.json().url).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect((await get(`orders/${o.id}/photos/nope`)).statusCode).toBe(404);
+    await household(OTHER);
+    expect((await get(`orders/${o.id}/photos/${done.photos[0]}`, OTHER)).statusCode).toBe(404); // not their pickup
     expect((await post(`orders/${o.id}/rate`, { stars: 6 })).statusCode).toBe(400);
     expect((await post(`orders/${o.id}/rate`, { stars: 5, comment: 'Quick' })).json().rating).toBe(5);
     expect((await post(`orders/${o.id}/rate`, { stars: 4 })).json().code).toBe('already_rated');
@@ -257,8 +275,18 @@ describe('account', () => {
     const o = (await place(addr)).json();
     expect((await post('account/delete')).json().code).toBe('active_orders');
     await post(`orders/${o.id}/cancel`);
-    expect((await post('account/delete')).statusCode).toBe(200);
-    expect((await pool.query('select app, who from deletions')).rows[0]).toEqual({ app: 'Customer', who: 'Asha Verma' });
+    expect((await post('account/delete', { reason: 'privacy', note: 'Too many calls' })).statusCode).toBe(200);
+    expect((await pool.query('select app, who, reason, note from deletions')).rows[0]).toEqual({ app: 'Customer', who: 'Asha Verma', reason: 'Privacy concern', note: 'Too many calls' });
+  });
+
+  it('shows vendor ratings of the customer without who rated or what they wrote', async () => {
+    const addr = await household();
+    const o = (await place(addr)).json();
+    await addVendor('V-RATE');
+    await pool.query(`insert into ratings (id, order_id, direction, from_name, about_name, vendor_id, stars, comment, at) values ('R-T1', $1, 'Vendor to customer', 'Sharma Kabadi', 'Asha Verma', 'V-RATE', 4, 'Tea was good', now())`, [o.id]);
+    const res = (await get('ratings')).json();
+    expect(res.ratings).toEqual([{ stars: 4, segment: 'Household' }]);
+    expect(JSON.stringify(res)).not.toMatch(/Sharma|Tea/);
   });
 });
 void tx;

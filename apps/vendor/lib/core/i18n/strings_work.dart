@@ -51,6 +51,7 @@ const _w = <String, Map<String, String>>{
     'sdAddrLockT': 'Shop address',
     'sdAddrLockB': 'Your address was checked, so it cannot be changed here.',
     'sdAddrAsk': 'Ask support to change it',
+    'hpCallUs': 'Call support',
     'sdAddrMsg': 'Please change my shop address. The new address is: ',
     // rate customer
     'rcT': 'Rate this customer',
@@ -108,6 +109,7 @@ const _w = <String, Map<String, String>>{
     'sdAddrLockT': 'दुकान का पता',
     'sdAddrLockB': 'आपका पता जाँचा जा चुका है, इसलिए यहाँ नहीं बदला जा सकता।',
     'sdAddrAsk': 'बदलने के लिए सहायता से कहें',
+    'hpCallUs': 'सहायता को कॉल करें',
     'sdAddrMsg': 'कृपया मेरी दुकान का पता बदलें। नया पता है: ',
     'rcT': 'इस ग्राहक को रेट करें',
     'rcB': 'इसे सिर्फ़ हमारी टीम देखती है। इससे ग्राहकों के साथ न्याय रखने में मदद मिलती है।',

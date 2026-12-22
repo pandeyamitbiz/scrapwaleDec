@@ -11,13 +11,12 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/auth_api.dart';
 import '../../data/repositories.dart';
+import '../../data/support_phone.dart';
 
 /// Account completion screens: notification settings, help and support, delete account,
 /// privacy policy and terms. Only the offers switch and account deletion talk to the server.
 
 // TODO(backend): replace with the real support contacts from CRM settings.
-const kSupportWhatsapp = '+91 96958 70960';
-const kSupportPhone = '+91 96958 70960';
 const kSupportEmail = 'support@thescrapwale.com';
 
 /// Sub-screen bar: back + title (same as the account sub-screens).
@@ -274,6 +273,7 @@ class _HelpScreenState extends ConsumerState<HelpScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final support = ref.watch(supportPhoneProvider).value;
     return FlowScaffold(
       leading: _bar(context, ref.t('hpT')),
       body: Column(
@@ -284,8 +284,10 @@ class _HelpScreenState extends ConsumerState<HelpScreen> {
             style: context.tt.bodyMedium!.copyWith(color: c.textMuted),
           ),
           const SizedBox(height: Sp.s3),
-          _contact(LucideIcons.messageCircle, ref.t('hpWa'), kSupportWhatsapp, () => openWhatsApp(context, ref, kSupportWhatsapp), action: LucideIcons.chevronRight),
-          _contact(LucideIcons.phone, ref.t('hpCall'), kSupportPhone, () => callNumber(context, ref, kSupportPhone), action: LucideIcons.chevronRight),
+          if (support != null) ...[
+            _contact(LucideIcons.messageCircle, ref.t('hpWa'), support, () => openWhatsApp(context, ref, support), action: LucideIcons.chevronRight),
+            _contact(LucideIcons.phone, ref.t('hpCall'), support, () => callNumber(context, ref, support), action: LucideIcons.chevronRight),
+          ],
           _contact(LucideIcons.mail, ref.t('hpMail'), kSupportEmail, () => composeEmail(context, ref, kSupportEmail), action: LucideIcons.chevronRight),
           const SizedBox(height: Sp.s6),
           Text(ref.t('hpFaq'), style: context.tt.labelLarge),
@@ -348,6 +350,16 @@ class _HelpScreenState extends ConsumerState<HelpScreen> {
 
 // ---------------------------------------------------------------- delete account
 
+/// Reason codes the server knows (`DELETE_REASONS` in backend/src/customer/profile.ts); labels are `dlr_<code>`.
+const deleteReasonCodes = [
+  'not_using',
+  'no_vendor',
+  'low_rate',
+  'bad_experience',
+  'privacy',
+  'other',
+];
+
 class DeleteAccountScreen extends ConsumerStatefulWidget {
   const DeleteAccountScreen({super.key});
   @override
@@ -358,6 +370,15 @@ class DeleteAccountScreen extends ConsumerStatefulWidget {
 class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
   bool _ack = false;
   bool _busy = false;
+  bool _missing = false;
+  String? _reason;
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
 
   Widget _list(String head, List<String> keys, IconData icon, Color fg) {
     final c = context.c;
@@ -390,7 +411,9 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
   Future<void> _delete() async {
     setState(() => _busy = true);
     try {
-      await ref.read(customerProvider.notifier).deleteAccount();
+      await ref
+          .read(customerProvider.notifier)
+          .deleteAccount(reason: _reason!, note: _note.text);
     } catch (_) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -403,6 +426,10 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
   }
 
   void _confirm() {
+    if (_reason == null) {
+      setState(() => _missing = true);
+      return;
+    }
     showAppSheet<void>(context, (ctx) {
       return Consumer(
         builder: (ctx, r, _) => Column(
@@ -473,6 +500,34 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
                 ], LucideIcons.lock, c.textMuted),
               ],
             ),
+          ),
+          const SizedBox(height: Sp.s3),
+          Text(ref.t('dlWhy'), style: context.tt.labelMedium),
+          const SizedBox(height: Sp.s2),
+          Wrap(
+            spacing: Sp.s2,
+            runSpacing: Sp.s2,
+            children: [
+              for (final code in deleteReasonCodes)
+                ChoiceChipX(
+                  label: ref.t('dlr_$code'),
+                  selected: _reason == code,
+                  onTap: () => setState(() {
+                    _reason = code;
+                    _missing = false;
+                  }),
+                ),
+            ],
+          ),
+          if (_missing) FieldMsg(ref.t('xPick')),
+          const SizedBox(height: Sp.s3),
+          LabeledField(
+            label: ref.t('xNote'),
+            controller: _note,
+            hint: ref.t('xNoteHint'),
+            maxLength: 300,
+            minLines: 2,
+            maxLines: 3,
           ),
           const SizedBox(height: Sp.s3),
           MessageBanner(kind: MsgKind.error, body: ref.t('dlWarn')),

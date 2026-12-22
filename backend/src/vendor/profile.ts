@@ -4,11 +4,12 @@ import { km } from '../geo.js';
 import { setting } from '../matching.js';
 import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
-import { MAX_FILE_BYTES, saveFile } from './files.js';
+import { dataUrl, MAX_FILE_BYTES, saveFile } from './files.js';
 import { nearOrder } from './proof.js';
 import { waVendorWelcome } from '../notifications/whatsappQueue.js';
 import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
+import { supportPhone } from '../support.js';
 import { requireFeeCleared, setupFeeRupees, vendorFlags } from './setupFee.js';
 
 export const DOC_KINDS = ['selfie', 'id_proof', 'id_proof_back', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
@@ -164,7 +165,19 @@ async function submitKyc(db: Db, userId: string, v: any, b: Record<string, any>)
   await audit(db, `vendor ${v.id}`, 'Vendor sent KYC for review', v.id);
 }
 
+/** The preset reasons the vendor app offers when deleting an account (code -> text the admin sees). */
+export const VENDOR_DELETE_REASONS: Record<string, string> = {
+  few_orders: 'Not getting enough orders',
+  plan_cost: 'Plan costs too much',
+  closed_business: 'Closed or changed my business',
+  hard_to_use: 'App is hard to use',
+  other: 'Other',
+};
+
 export function profileRoutes(app: FastifyInstance) {
+  // Signed in like the rest, so vendors still waiting for approval can use it too.
+  app.get('/v1/vendor/support-phone', async () => ({ phone: await supportPhone() }));
+
   app.get('/v1/vendor/meta', async () => {
     const [cats, subs, pins, plans] = await Promise.all([
       pool.query('select id, name from categories where active order by sort'),
@@ -207,13 +220,30 @@ export function profileRoutes(app: FastifyInstance) {
       const q = req.query as any;
       shot = await nearOrder(pool, { lat: q.lat, lng: q.lng, accuracyM: q.acc, at: q.at, mocked: q.mocked === '1' }, own, 6 * 3600_000);
     } else if (!DOC_KINDS.includes(kind)) throw bad('Unknown document.');
+    // Once the shop is approved its documents are view-only: they can no longer be replaced.
+    const owner = kind === 'pickup_photo' ? null : await findVendor(pool, req);
+    if (owner?.kyc === 'Approved') throw new HttpError(403, 'Your documents are verified and cannot be changed. Contact support if something is wrong.', 'kyc_locked');
     const recent = (await pool.query(`select count(*)::int as n from vendor_uploads where user_id = $1 and uploaded_at > now() - interval '1 day'`, [req.appUser!.userId])).rows[0].n;
     if (recent >= 100) throw new HttpError(429, 'Too many uploads today. Please try again tomorrow.', 'rate_limited');
     const id = newId('F');
     const f = await saveFile(req.appUser!.userId, id, data);
     await pool.query('insert into vendor_uploads (id, user_id, kind, assignment_id, file_name, mime, size_kb, path, lat, lng, accuracy_m, captured_at, distance_m) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
       [id, req.appUser!.userId, kind, assignmentId, `${kind}.${f.ext}`, f.mime, f.sizeKb, f.path, shot?.lat ?? null, shot?.lng ?? null, shot?.accuracyM ?? null, shot?.at ?? null, shot?.distanceM ?? null]);
+    // A shop whose KYC is already with the team (Pending) can still swap a file: it replaces the one under review and clears its verdict.
+    if (owner?.kyc === 'Pending') await tx(async (db) => {
+      await syncDocs(db, owner.id, [{ kind, file_name: `${kind}.${f.ext}`, mime: f.mime, size_kb: f.sizeKb, uploaded_at: new Date(), path: f.path }]);
+      await audit(db, `vendor ${owner.id}`, 'Vendor replaced a KYC file while pending', `${owner.id}: ${kind}`);
+    });
     return { id, kind };
+  });
+
+  /** The vendor's own KYC file, for viewing in the app (any state). */
+  app.get('/v1/vendor/kyc-docs/:kind', async (req) => {
+    const { kind } = req.params as { kind: string };
+    const v = await requireVendor(pool, req);
+    const d = (await pool.query('select path, mime from vendor_kyc_docs where vendor_id = $1 and kind = $2', [v.id, kind])).rows[0];
+    if (!d) throw new HttpError(404, 'Document not found.', 'not_found');
+    return { url: await dataUrl(d.path, d.mime), mime: d.mime as string };
   });
 
   app.post('/v1/vendor/submit', async (req) => tx(async (db) => {
@@ -389,8 +419,12 @@ export function profileRoutes(app: FastifyInstance) {
   app.post('/v1/vendor/delete-request', async (req) => tx(async (db) => {
     const v = await findVendor(db, req, true);
     const phone = `+91 ${last10(req.appUser!.phone)}`;
+    const b = body(req);
+    const code = text(b.reason, 100);
+    const reason = VENDOR_DELETE_REASONS[code] ?? code; // a preset code from the app, or older free text
+    const note = text(b.note, 300);
     const open = (await db.query(`select 1 from deletions where phone = $1 and app = 'Vendor' and status <> 'Done'`, [phone])).rowCount;
-    if (!open) await db.query(`insert into deletions (id, who, phone, app, verified) values ($1,$2,$3,'Vendor',true)`, [newId('DEL'), v ? v.shop : 'Vendor signing up', phone]);
+    if (!open) await db.query(`insert into deletions (id, who, phone, app, verified, reason, note) values ($1,$2,$3,'Vendor',true,$4,$5)`, [newId('DEL'), v ? v.shop : 'Vendor signing up', phone, reason, note]);
     if (v) await db.query('update vendors set online = false where id = $1', [v.id]);
     return {};
   }));

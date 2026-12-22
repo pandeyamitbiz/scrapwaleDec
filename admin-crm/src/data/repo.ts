@@ -97,6 +97,8 @@ export interface Repo {
     saveCategory(c: { id: string; name: string; active?: boolean }): Promise<void>;
     saveSubtype(catId: string, s: { id: string; name: string; active?: boolean; unit?: string }): Promise<void>;
     saveCity(c: City): Promise<void>;
+    /** Only a city nothing uses. Otherwise the error says what uses it. */
+    deleteCity(id: string): Promise<void>;
   };
   /** Zones are price groups; each pincode belongs to one. */
   zones: {
@@ -188,6 +190,8 @@ export interface Repo {
     get(): Promise<Settings>; save(s: Settings): Promise<void>;
     /** One-time vendor setup fee in rupees. 0 means no fee is charged. */
     getSetupFee(): Promise<{ amount: number }>; setSetupFee(amount: number): Promise<{ amount: number }>;
+    /** Support phone shown in the apps (10 digit mobile, empty = none). Only a Super Admin can set it. */
+    getSupportPhone(): Promise<{ phone: string; canEdit: boolean }>; setSupportPhone(phone: string): Promise<{ phone: string }>;
     /** How long a vendor has to accept an offer. Only a Super Admin can set it (canEdit says whether you are one). */
     getOfferTimeout(): Promise<{ seconds: number; canEdit: boolean }>; setOfferTimeout(seconds: number): Promise<{ seconds: number }>;
   };

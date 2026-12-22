@@ -142,6 +142,7 @@ export function DeletionsPage() {
   const cols: Column<Deletion>[] = [
     { key: 'who', header: 'Person', render: (d) => <>{d.who}<div className="muted small">{d.phone}</div></> },
     { key: 'app', header: 'From', render: (d) => d.app },
+    { key: 'reason', header: 'Reason', render: (d) => d.reason || d.note ? <>{d.reason || '—'}{d.note && <div className="muted small">“{d.note}”</div>}</> : <span className="muted small">Not given</span> },
     { key: 'requestedAt', header: 'Requested', sortable: true, render: (d) => <span className="muted small">{ago(d.requestedAt)}</span> },
     { key: 'verified', header: 'Phone verified', render: (d) => <Badge tone={d.verified ? 'good' : 'warn'}>{d.verified ? 'Yes' : 'Not yet'}</Badge> },
     { key: 'status', header: 'Status', render: (d) => <Badge tone={d.status === 'Done' ? 'good' : d.status === 'In progress' ? 'info' : 'warn'}>{d.status}</Badge> },

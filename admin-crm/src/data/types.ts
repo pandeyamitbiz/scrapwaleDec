@@ -25,6 +25,8 @@ export interface Order {
   handledBy: 'Auto' | 'Admin'; priceQuotedAt: string; hubNote?: string;
   /** Set when an admin closes a disputed order. The lines above then hold the corrected weights and rates. */
   resolution?: DisputeResolution;
+  /** Set when the customer cancelled from the app: the reason they picked and an optional note. */
+  cancelReason?: string; cancelNote?: string;
 }
 /** A photo the vendor took of the scrap while weighing it. */
 export interface PickupPhoto {
@@ -165,7 +167,7 @@ export interface Payment {
 }
 export interface InvoiceView { payment: Payment; vendor: { id: string; shop: string; owner: string; city: string; gstin?: string } | null }
 export interface Lead { id: string; kind: 'Contact' | 'Vendor interest'; name: string; phone: string; city: string; message: string; at: string; status: 'New' | 'Contacted' | 'Closed' }
-export interface Deletion { id: string; who: string; phone: string; app: 'Customer' | 'Vendor' | 'Web'; requestedAt: string; verified: boolean; status: 'Requested' | 'In progress' | 'Done' }
+export interface Deletion { id: string; who: string; phone: string; app: 'Customer' | 'Vendor' | 'Web'; requestedAt: string; verified: boolean; status: 'Requested' | 'In progress' | 'Done'; reason: string; note: string }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target: string }
 export interface Health {
   listenerAlive: boolean; queueDepth: number; deadJobs: number; failedPushes24h: number;

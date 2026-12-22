@@ -58,6 +58,35 @@ describe('Super Admin offer window setting', () => {
   });
 });
 
+describe('Support phone setting', () => {
+  const H = { 'x-requested-with': 'scrapwale-admin', 'content-type': 'application/json' };
+  const cookies = (r: any) => (r.cookies as { name: string; value: string }[]).map((c) => `${c.name}=${c.value}`).join('; ');
+  async function signIn(email: string) {
+    const l = await app.inject({ method: 'POST', url: '/v1/admin/auth/login', headers: H, payload: { email, password: 'pw-pw-pw-pw' } });
+    const t = await app.inject({ method: 'POST', url: '/v1/admin/auth/totp', headers: { ...H, cookie: cookies(l) }, payload: { email, code: '123456' } });
+    return cookies(t);
+  }
+  const rpc = (cookie: string, name: string, ...args: unknown[]) => app.inject({ method: 'POST', url: `/v1/admin/rpc/${name}`, headers: { ...H, cookie }, payload: { args } });
+  it('only a Super Admin sets it, it is audited, and the vendor endpoint serves it', async () => {
+    await pool.query(`insert into role_permissions (role_id, permission) values ('operations','settings.edit') on conflict do nothing`);
+    await vendor();
+    const sa = await signIn('admin@t.test'), ops = await signIn('ops@t.test');
+    expect((await get('support-phone')).json()).toEqual({ phone: '' });
+    expect((await rpc(ops, 'settings.getSupportPhone')).json().result).toEqual({ phone: '', canEdit: false });
+    expect((await rpc(ops, 'settings.setSupportPhone', '9876543210')).statusCode).toBe(403);
+    expect((await rpc(sa, 'settings.setSupportPhone', '12345')).statusCode).toBe(400);
+    expect((await rpc(sa, 'settings.setSupportPhone', '+91 98765 43210')).json().result).toEqual({ phone: '9876543210' });
+    expect((await rpc(sa, 'settings.getSupportPhone')).json().result).toEqual({ phone: '9876543210', canEdit: true });
+    expect((await get('support-phone')).json()).toEqual({ phone: '919876543210' });
+    const all = (await rpc(sa, 'settings.get')).json().result;
+    await rpc(ops, 'settings.save', { ...all, support_phone: '911111111111' });
+    expect((await pool.query(`select value from settings where key = 'support_phone'`)).rows[0].value).toBe('919876543210');
+    expect((await pool.query(`select count(*)::int n from audit_log where action = 'Support number changed'`)).rows[0].n).toBe(1);
+    await rpc(sa, 'settings.setSupportPhone', '');
+    expect((await get('support-phone')).json()).toEqual({ phone: '' });
+  });
+});
+
 describe('vendor rates the customer', () => {
   it('only after completion, once, with every question answered', async () => {
     await vendor();

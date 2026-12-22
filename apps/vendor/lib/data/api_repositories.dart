@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -125,6 +126,34 @@ class ApiVendorRepository implements VendorRepository {
 
   @override
   Future<KycStatus> refreshKyc() async => _status((await refreshMe())['state'] as String);
+
+  @override
+  Future<KycDocs> kycDocs() async {
+    final me = await refreshMe();
+    final docs = {for (final d in _list(me['docs'])) d['kind'] as String: d};
+    final business = (me['vendor'] as Json?)?['vendorType'] == 'Business';
+    final kinds = ['selfie', 'id_proof', 'id_proof_back', 'shop_photo', if (business) ...['pan', 'business_proof'], ...docs.keys.where((k) => !const {'selfie', 'id_proof', 'id_proof_back', 'shop_photo', 'pan', 'business_proof'}.contains(k))];
+    return KycDocs(
+      status: _status(me['state'] as String),
+      items: [
+        for (final k in kinds) KycDocItem(kind: k, sent: docs.containsKey(k), ok: docs[k]?['ok'] as bool?, note: docs[k]?['note'] as String?),
+      ],
+    );
+  }
+
+  @override
+  Future<void> replaceKycDoc(String kind, String path) async {
+    await _api.upload(kind, path);
+    await refreshMe();
+  }
+
+  @override
+  Future<Uint8List?> kycDocBytes(String kind) async {
+    final r = await _api.get('kyc-docs/$kind');
+    final url = r['url'] as String? ?? '';
+    if (!(r['mime'] as String? ?? '').startsWith('image/') || !url.contains(',')) return null;
+    return base64Decode(url.substring(url.indexOf(',') + 1));
+  }
 
   KycStatus _status(String s) => switch (s) {
         'Draft' => KycStatus.none,
@@ -249,7 +278,7 @@ class ApiVendorRepository implements VendorRepository {
   }
 
   @override
-  Future<void> requestDeletion() async => _api.post('delete-request');
+  Future<void> requestDeletion({required String reason, String note = ''}) async => _api.post('delete-request', {'reason': reason, 'note': note});
 
   @override
   Future<List<String>> rejectionNotes() async {

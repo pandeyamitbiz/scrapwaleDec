@@ -114,7 +114,11 @@ export async function queueSubscriptionPending(): Promise<number> {
 const RETRY_CODES = [4, 80007, 130429, 131016, 131048, 131056, 133004];
 const canRetry = (e: unknown) => (e instanceof WhatsAppError ? e.status === 429 || e.status >= 500 || RETRY_CODES.includes(e.code ?? 0) : !(e instanceof Error && e.name === 'TimeoutError'));
 const backoff = (attempts: number) => [30, 120, 600, 1800][attempts - 1] ?? 1800;
+/** Not approved in this language (yet). */
 const NO_SUCH_TEMPLATE = 132001;
+/** Missing, still in review, paused or disabled in Meta. The message is held and tried hourly until it is a day old, so it starts by itself on approval. */
+const NOT_APPROVED = [NO_SUCH_TEMPLATE, 132015, 132016];
+const HOLD_MS = 3600_000;
 
 /** One pass of the worker. Returns how many were sent. Does nothing until WHATSAPP_TOKEN is set. */
 export async function sendQueuedWhatsApp(limit = 20): Promise<number> {
@@ -145,6 +149,11 @@ export async function sendQueuedWhatsApp(limit = 20): Promise<number> {
       await done(ok ? 'sent' : 'skipped');
     } catch (e) {
       const code = e instanceof WhatsAppError ? e.code ?? null : null;
+      if (code !== null && NOT_APPROVED.includes(code)) {
+        // Waiting is not a failed attempt, so it does not use up the retries.
+        await pool.query('update wa_outbox set attempts = 0 where id = $1', [r.id]);
+        return done('queued', code, new Date(Date.now() + HOLD_MS));
+      }
       console.error('whatsapp send', r.template, r.id, code ?? (e instanceof Error ? e.message : e));
       if (canRetry(e) && r.attempts < MAX_ATTEMPTS) await done('queued', code, new Date(Date.now() + backoff(r.attempts) * 1000));
       else await done('failed', code);

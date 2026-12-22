@@ -62,6 +62,13 @@ Future<void> composeEmail(BuildContext context, WidgetRef ref, String to, {Strin
   }
 }
 
+/// Opens [url] in the browser.
+Future<void> openWebsite(BuildContext context, WidgetRef ref, Uri url) async {
+  if (!await _open(url)) {
+    if (context.mounted) await _fallback(context, ref, url.toString(), 'lcNoWeb');
+  }
+}
+
 /// Opens the system share sheet with [text].
 Future<void> shareText(BuildContext context, WidgetRef ref, String text, {String? subject}) async {
   try {
