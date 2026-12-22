@@ -239,4 +239,16 @@ describe('status instead of delete', () => {
     const acts = (await pool.query(`select action, target from audit_log where action like '%activated'`)).rows.map((r) => `${r.action}: ${r.target}`);
     expect(acts).toEqual(expect.arrayContaining(['Role deactivated: Marketing', 'Role activated: Marketing', 'City deactivated: Delhi', 'Category deactivated: Paper', 'Pincode deactivated: 110085 Rohini 8']));
   });
+
+  it('deletes a city only when nothing uses it', async () => {
+    const c = await signIn('admin@t.test');
+    const used = await rpc(c, 'catalog.deleteCity', 'delhi');
+    expect(used.statusCode).toBe(400);
+    expect(used.json().error ?? used.body).toMatch(/cannot be deleted.*zones/);
+    expect((await rpc(c, 'catalog.saveCity', { id: 'oops', name: 'Oops', active: true })).statusCode).toBe(200);
+    expect((await rpc(c, 'catalog.deleteCity', 'oops')).statusCode).toBe(200);
+    expect((await pool.query(`select 1 from cities where id = 'oops'`)).rowCount).toBe(0);
+    expect((await pool.query(`select target from audit_log where action = 'City deleted'`)).rows[0].target).toBe('Oops');
+    expect((await rpc(c, 'catalog.deleteCity', 'oops')).statusCode).toBe(404);
+  });
 });
