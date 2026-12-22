@@ -6,6 +6,7 @@ import '../../app/session.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/developer_credit.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -261,6 +262,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     child: Text(ref.t('dlT'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
                   ),
                 ),
+                const SizedBox(height: Sp.s3),
+                const DeveloperCredit(),
               ]),
             ),
           ),
