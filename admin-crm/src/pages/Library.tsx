@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import type { City, GeoDistrict, GeoLoadReport, GeoPincode, Zone } from '../data/types';
 import { DataTable, type Column } from '../components/DataTable';
-import { Badge, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
+import { Badge, ConfirmDialog, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
 import { useAuth } from '../auth';
 import { when } from '../format';
 
@@ -104,6 +104,7 @@ export function CityDialog({ city, onClose, onDone }: { city: City | null; onClo
 export function CitiesPage() {
   const qc = useQueryClient();
   const [edit, setEdit] = useState<City | null | 'new'>(null);
+  const [del, setDel] = useState<City | null>(null);
   const { data, error, isLoading } = useQuery({ queryKey: ['allCities'], queryFn: () => repo.catalog.allCities() });
   const refresh = () => qc.invalidateQueries();
   if (error) return <ErrorBox error={error} />;
@@ -122,7 +123,7 @@ export function CitiesPage() {
                 <td>{c.district ? <>{c.district}<div className="muted small">{c.state}</div></> : <span className="muted small">Not linked</span>}</td>
                 <td className="right">{c.districtId ? <Link to={`/library?district=${encodeURIComponent(c.districtId)}`}>{c.pincodes}</Link> : '-'}</td>
                 <td><Badge tone={c.active ? 'good' : 'mute'}>{c.active ? 'Active' : 'Inactive'}</Badge></td>
-                <td className="right"><button className="btn sm" onClick={() => setEdit(c)}>Edit</button></td>
+                <td className="right"><button className="btn sm" onClick={() => setEdit(c)}>Edit</button> <button className="btn sm danger" onClick={() => setDel(c)}>Delete</button></td>
               </tr>
             ))}
             {data.length === 0 && <tr><td colSpan={5} className="empty">No cities yet.</td></tr>}
@@ -130,6 +131,9 @@ export function CitiesPage() {
         </table>
       </div>
       {edit && <CityDialog city={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onDone={refresh} />}
+      {del && <ConfirmDialog title={`Delete ${del.name}?`} danger confirmLabel="Delete city"
+        body={<>This removes the city for good. It only works when no zones, pincodes, vendors, customers, addresses or orders use it. If something does, you will be told what, and can switch the city to Inactive instead.</>}
+        onConfirm={async () => { await repo.catalog.deleteCity(del.id); await refresh(); }} onClose={() => setDel(null)} />}
     </>
   );
 }

@@ -97,6 +97,8 @@ export interface Repo {
     saveCategory(c: { id: string; name: string; active?: boolean }): Promise<void>;
     saveSubtype(catId: string, s: { id: string; name: string; active?: boolean; unit?: string }): Promise<void>;
     saveCity(c: City): Promise<void>;
+    /** Only a city nothing uses. Otherwise the error says what uses it. */
+    deleteCity(id: string): Promise<void>;
   };
   /** Zones are price groups; each pincode belongs to one. */
   zones: {
