@@ -46,6 +46,10 @@ export interface Repo {
     get(id: string): Promise<Vendor>;
     /** Approve needs every file reviewed OK. Reject needs a reason and is allowed from any state, including Approved (papers expired). A rejected vendor goes offline. */
     decideKyc(id: string, decision: 'Approved' | 'Rejected', reason: string): Promise<void>;
+    /** Sends the vendor an app notification asking them to finish KYC. At most once a day. `phones` = how many phones it goes to (0 = message them another way). */
+    remindKyc(id: string): Promise<{ phones: number }>;
+    /** The vendor uploaded every file but never pressed send: puts those files on the review list and moves them to Pending. Audited. */
+    takeKyc(id: string): Promise<void>;
     /** Mark one KYC file OK, or "needs a new photo" (note required). Clears the earlier verdict when `ok` is null. */
     reviewDoc(vendorId: string, docId: string, ok: boolean | null, note?: string): Promise<void>;
     /** Permanently deletes one wrong KYC file so the vendor can upload it again. Reason required, audited. A pending or approved vendor goes back to Rejected. */

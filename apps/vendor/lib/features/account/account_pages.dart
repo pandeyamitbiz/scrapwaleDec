@@ -18,6 +18,7 @@ import '../../core/capture/capture.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
 import '../home/home_screen.dart';
+import '../setup/setup_screens.dart';
 import '../trip/trip_screen.dart' show confirmSheet;
 import 'plan_lines.dart';
 
@@ -606,7 +607,7 @@ class _KycDocsScreenState extends ConsumerState<KycDocsScreen> {
         ]),
       ),
       footer: async.maybeWhen(
-        data: (d) => !d.locked && !d.canReplace ? PrimaryButton(label: ref.ta('kdFix'), onPressed: () => context.push('/documents')) : null,
+        data: (d) => !d.locked && !d.canReplace ? PrimaryButton(label: ref.ta('kdFix'), onPressed: () => openKyc(context, ref)) : null,
         orElse: () => null,
       ),
     );

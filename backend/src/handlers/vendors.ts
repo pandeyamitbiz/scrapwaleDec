@@ -3,8 +3,10 @@ import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, rupees, type Handler } from '../rpc.js';
 import { loadVendors, ratingFromRow } from '../views.js';
 import { setting } from '../matching.js';
-import { emitToVendor } from '../notifications/emit.js';
+import { emitToVendor, vendorUser } from '../notifications/emit.js';
 import { dataUrl, removeFile } from '../vendor/files.js';
+import { docLabels, kycGaps, latestUploads } from '../vendor/kycGaps.js';
+import { syncDocs } from '../vendor/profile.js';
 import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
@@ -15,6 +17,8 @@ const digits10 = (s: string) => s.replace(/\D/g, '').slice(-10);
 const mask = (s: unknown) => { const t = String(s ?? ''); return t ? `...${t.slice(-4)}` : 'empty'; };
 
 const getVendor = async (db: any, id: string): Promise<Vendor> => { const [v] = await loadVendors(db, 'v.id = $1', [id]); if (!v) throw notFound(id); return v; };
+
+const vendorRow = async (db: any, id: string) => (await db.query('select * from vendors where id = $1', [id])).rows[0];
 
 const placeholderDoc = (v: Vendor, d: { kind: string; fileName: string; sizeKb: number }, viewer: string) => {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -41,11 +45,43 @@ export const vendors: Record<string, Handler> = {
       map: async (rows) => { const vs = await loadVendors(ctx.db, 'v.id = any($1)', [rows.map((r) => r.id)]); return rows.map((r) => vs.find((v) => v.id === r.id)!); },
     }, p);
   }),
-  'vendors.get': h('vendors.view', (ctx, id) => getVendor(ctx.db, id)),
+  'vendors.get': h('vendors.view', async (ctx, id) => {
+    const v = await getVendor(ctx.db, id);
+    return { ...v, kycGaps: await kycGaps(ctx.db, await vendorRow(ctx.db, id)) };
+  }),
+  'vendors.remindKyc': h('vendors.kyc', async (ctx, id: string) => {
+    const v = await getVendor(ctx.db, id);
+    need(v.kyc === 'Incomplete' || v.kyc === 'Rejected', 'This vendor has nothing to send right now.');
+    const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10); // India date
+    const u = await vendorUser(ctx.db, id);
+    const key = `kyc.reminder:${id}:${day}`;
+    need(!u || !(await ctx.db.query('select 1 from notifications where user_id = $1 and dedupe_key = $2', [u, key])).rowCount, 'A reminder already went out today. Try again tomorrow, or message them on WhatsApp.');
+    await emitToVendor(ctx.db, id, 'kyc.reminder', key);
+    await audit(ctx.db, ctx.actor, 'KYC reminder sent', id);
+    const phones = u ? (await ctx.db.query(`select count(*)::int as n from device_tokens where user_id = $1 and app = 'vendor' and revoked_at is null and push_enabled`, [u])).rows[0].n as number : 0;
+    return { phones };
+  }),
+  /** For a vendor stuck at "Not sent" whose files did arrive (they closed the app, or sending failed half way). */
+  'vendors.takeKyc': h('vendors.kyc', async (ctx, id: string) => {
+    const row = (await ctx.db.query('select * from vendors where id = $1 for update', [id])).rows[0];
+    if (!row) throw notFound(id);
+    need(row.kyc === 'Incomplete' || row.kyc === 'Rejected', 'This vendor is already past this step.');
+    const g = await kycGaps(ctx.db, row);
+    need(!g.missing.length, `Still missing: ${docLabels(g.missing)}.`);
+    need(!g.redo.length, `The vendor has not sent a new photo yet for: ${docLabels(g.redo)}.`);
+    need(!g.needsUpi, 'UPI ID is missing. Add it with Edit details first.');
+    need(g.unsent.length || row.kyc === 'Incomplete', 'The vendor has not uploaded anything new since the rejection.');
+    await syncDocs(ctx.db, id, await latestUploads(ctx.db, row.phone));
+    await ctx.db.query(`update vendors set kyc = 'Pending', kyc_reason = null, submitted_at = now() where id = $1`, [id]);
+    await audit(ctx.db, ctx.actor, 'KYC files taken for review', id);
+  }),
   'vendors.decideKyc': h('vendors.kyc', async (ctx, id: string, decision: 'Approved' | 'Rejected', reason: string) => {
     const v = await getVendor(ctx.db, id);
     need(decision === 'Approved' || decision === 'Rejected', 'Pick Approved or Rejected.');
-    need(v.kyc !== 'Incomplete', 'This vendor has not sent KYC yet.');
+    if (v.kyc === 'Incomplete') {
+      const g = await kycGaps(ctx.db, await vendorRow(ctx.db, id));
+      throw bad(`This vendor has not sent KYC yet.${g.missing.length ? ` Missing: ${docLabels(g.missing)}.` : ' Their files are uploaded: take them for review first.'}`);
+    }
     if (decision === 'Rejected') need(reason?.trim(), 'Give a reason so the vendor knows what to fix.');
     if (decision === 'Approved') {
       need(v.kycDocs.length > 0, 'This vendor has not uploaded any files yet.');
@@ -232,12 +268,15 @@ export const vendors: Record<string, Handler> = {
     need(reason?.trim(), 'Write why you are deleting this file. The vendor sees it.');
     const file = (await ctx.db.query('select path from vendor_kyc_docs where id = $1', [docId])).rows[0];
     await ctx.db.query('delete from vendor_kyc_docs where id = $1', [docId]);
-    if (file?.path) await ctx.db.query('delete from vendor_uploads where path = $1', [file.path]);
+    // Older uploads of the same file go too, otherwise the next submit would bring one of them back instead of asking for a new photo.
+    const old: { path: string }[] = file?.path ? (await ctx.db.query(
+      `delete from vendor_uploads f using vendor_uploads cur where cur.path = $1 and f.user_id = cur.user_id and f.kind = cur.kind
+          and f.assignment_id is null and f.uploaded_at <= cur.uploaded_at returning f.path`, [file.path])).rows : [];
     if (v.kyc !== 'Rejected') {
       await ctx.db.query(`update vendors set kyc = 'Rejected', kyc_reason = $2, online = false where id = $1`, [vendorId, `${d!.kind}: ${reason.trim()}. Please upload it again and submit.`]);
     }
     await audit(ctx.db, ctx.actor, 'KYC file deleted', `${vendorId} ${d!.kind} (${d!.fileName}): ${reason.trim()}`);
-    if (file?.path) await removeFile(file.path);
+    for (const p of new Set([file?.path, ...old.map((x) => x.path)])) if (p) await removeFile(p);
   }),
   'vendors.openDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string) => {
     const v = await getVendor(ctx.db, vendorId);

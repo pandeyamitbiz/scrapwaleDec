@@ -199,6 +199,7 @@ class ApiVendorRepository implements VendorRepository {
       kycComplete: _me['kycComplete'] as bool? ?? true,
       skipped: _me['onboardingSkipped'] as bool? ?? false,
       pending: _me['pending'] as bool? ?? false,
+      gaps: KycGaps.fromJson(_me['kycGaps'] as Json?),
     );
   }
 
@@ -283,10 +284,12 @@ class ApiVendorRepository implements VendorRepository {
   @override
   Future<List<String>> rejectionNotes() async {
     await refreshMe();
+    final reason = _me['reason'] as String? ?? '';
     return [
-      if ((_me['reason'] as String?)?.isNotEmpty ?? false) _me['reason'] as String,
+      reason,
+      // The team's reason usually repeats the note of each file: say it once.
       for (final d in _list(_me['docs']))
-        if (d['ok'] == false) d['note'] as String? ?? '',
+        if (d['ok'] == false && !reason.contains(d['note'] as String? ?? '')) d['note'] as String,
     ].where((s) => s.isNotEmpty).toList();
   }
 
@@ -295,10 +298,13 @@ class ApiVendorRepository implements VendorRepository {
     await _cached();
     final v = _me['vendor'] as Json?;
     if (v == null) return null;
-    final redo = {
-      for (final d in _list(_me['docs']))
-        if (d['ok'] == false) d['kind'] as String,
-    };
+    final gaps = _me['kycGaps'] as Json?;
+    final redo = gaps != null
+        ? KycGaps.fromJson(gaps).redo.toSet()
+        : {
+            for (final d in _list(_me['docs']))
+              if (d['ok'] == false) d['kind'] as String,
+          };
     return ShopDraft(
       serve: _serve(v['serve'] as String),
       shop: v['shop'] as String,
@@ -312,7 +318,11 @@ class ApiVendorRepository implements VendorRepository {
       vendorType: v['vendorType'] as String,
       cats: (v['categories'] as List).cast<String>().toSet(),
       servicePins: (v['servicePincodes'] as List).cast<String>().toSet(),
-      sentDocs: {for (final d in _list(_me['docs'])) d['kind'] as String}.difference(redo),
+      // Files uploaded earlier count too, even when sending stopped half way: they do not have to be taken again.
+      sentDocs: {
+        for (final d in _list(_me['docs'])) d['kind'] as String,
+        ...(_me['uploaded'] as List? ?? const []).cast<String>(),
+      }.difference(redo),
     );
   }
 }

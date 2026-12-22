@@ -24,7 +24,10 @@ IconData _icon(String type) => switch (type.split('.').first) {
 /// Where a tapped notification leads. A new offer lives on Home; pickups open their trip.
 void openFromNotification(BuildContext context, String type, Map<String, dynamic> data) {
   final id = data['assignmentId'] as String?;
-  if (type == 'offer.new' || type == 'offer.expired' || type.startsWith('kyc.') || id == null) {
+  if (type.startsWith('kyc.')) {
+    // Splash asks the server and opens the right screen: what to fix, waiting, or Home.
+    context.go('/splash');
+  } else if (type == 'offer.new' || type == 'offer.expired' || id == null) {
     context.go('/home');
   } else {
     context.push('/trip', extra: id);

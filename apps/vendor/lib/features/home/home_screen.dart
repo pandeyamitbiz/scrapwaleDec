@@ -372,10 +372,10 @@ class HomeScreen extends ConsumerWidget {
             await ctl.load();
           },
           child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
-            if (ref.watch(vendorFlagsProvider).value?.pending ?? false) ...[
+            if (ref.watch(vendorFlagsProvider).value case final f? when f.pending) ...[
               MessageBanner(
                 kind: MsgKind.warning,
-                body: ref.ta('homePend'),
+                body: ref.ta(f.feeDue && !f.kycComplete ? 'homePend' : f.feeDue ? 'homePendFee' : 'homePendKyc'),
                 action: TextBtn(label: ref.ta('homePendGo'), onPressed: () => context.push('/setup-pending')),
               ),
               const SizedBox(height: Sp.s3),
