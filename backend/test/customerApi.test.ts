@@ -266,8 +266,18 @@ describe('account', () => {
     const o = (await place(addr)).json();
     expect((await post('account/delete')).json().code).toBe('active_orders');
     await post(`orders/${o.id}/cancel`);
-    expect((await post('account/delete')).statusCode).toBe(200);
-    expect((await pool.query('select app, who from deletions')).rows[0]).toEqual({ app: 'Customer', who: 'Asha Verma' });
+    expect((await post('account/delete', { reason: 'privacy', note: 'Too many calls' })).statusCode).toBe(200);
+    expect((await pool.query('select app, who, reason, note from deletions')).rows[0]).toEqual({ app: 'Customer', who: 'Asha Verma', reason: 'Privacy concern', note: 'Too many calls' });
+  });
+
+  it('shows vendor ratings of the customer without who rated or what they wrote', async () => {
+    const addr = await household();
+    const o = (await place(addr)).json();
+    await addVendor('V-RATE');
+    await pool.query(`insert into ratings (id, order_id, direction, from_name, about_name, vendor_id, stars, comment, at) values ('R-T1', $1, 'Vendor to customer', 'Sharma Kabadi', 'Asha Verma', 'V-RATE', 4, 'Tea was good', now())`, [o.id]);
+    const res = (await get('ratings')).json();
+    expect(res.ratings).toEqual([{ stars: 4, segment: 'Household' }]);
+    expect(JSON.stringify(res)).not.toMatch(/Sharma|Tea/);
   });
 });
 void tx;
