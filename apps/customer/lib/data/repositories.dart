@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' show Random;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -71,6 +72,16 @@ class CustomerApi {
 }
 
 final customerApiProvider = Provider<CustomerApi>(CustomerApi.new);
+
+/// One scrap photo of a pickup. The server answers with the picture as a data URL, so it needs the same signed-in
+/// request as everything else (a plain image URL would arrive without the login and show the placeholder).
+/// Kept for the life of the app so reopening the order does not download it again.
+final orderPhotoProvider = FutureProvider.family<Uint8List, ({String orderId, String photoId})>((ref, k) async {
+  final r = await ref.read(customerApiProvider).get('orders/${k.orderId}/photos/${k.photoId}');
+  final bytes = decodeDataUrl(r['url'] as String? ?? '');
+  if (bytes == null) throw const ApiException(0, 'bad_photo', 'This photo could not be opened.');
+  return bytes;
+});
 
 /// What we know about the signed-in customer. Household and Industry are separate profiles
 /// that can both exist; `active` decides which one orders, addresses and rates are scoped to.

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 enum Profile { household, industry }
 
 enum KycStatus { none, pending, rejected, approved }
@@ -150,6 +153,7 @@ class Order {
     this.waitTotalS,
     this.adminReview = false,
     this.fetchedAt,
+    this.photos = const [],
   });
   final String id;
   final Profile profile;
@@ -190,6 +194,9 @@ class Order {
   /// Our team has taken the pickup over: nobody accepted it in time, or no vendor is near.
   final bool adminReview;
   final DateTime? fetchedAt;
+
+  /// Ids of the scrap photos the vendor took. Each one is loaded on its own with `orders/<id>/photos/<photoId>`.
+  final List<String> photos;
 
   /// Seconds left right now, counted from when the server last said. Null when there is no wait.
   int? waitLeftNow([DateTime? now]) {
@@ -265,10 +272,23 @@ class Order {
       waitTotalS: j['waitTotalS'] as int?,
       adminReview: j['adminReview'] == true,
       fetchedAt: DateTime.now(),
+      photos: [for (final p in (j['photos'] as List? ?? const [])) p.toString()],
       totalPaid: j['totalPaise'] == null
           ? null
           : rupeesOf(j['totalPaise']).toDouble(),
     );
+  }
+}
+
+/// The picture inside a `data:image/...;base64,...` URL, or null when it is not one.
+Uint8List? decodeDataUrl(String url) {
+  final i = url.indexOf('base64,');
+  if (!url.startsWith('data:image/') || i < 0) return null;
+  try {
+    final b = base64Decode(url.substring(i + 7));
+    return b.isEmpty ? null : b;
+  } catch (_) {
+    return null;
   }
 }
 

@@ -245,6 +245,15 @@ describe('orders', () => {
     await vpost(`pickups/${offer.id}/paid`, VP, { ...loc, pin });
     const done = (await get(`orders/${o.id}`)).json();
     expect(done).toMatchObject({ status: 'completed', totalPaise: 7500 });
+    // The vendor's scrap photos reach the customer: ids on the order, and the picture itself from its own endpoint.
+    expect(done.photos).toHaveLength(2);
+    const pic = await get(`orders/${o.id}/photos/${done.photos[0]}`);
+    expect(pic.statusCode).toBe(200);
+    expect(pic.json().mime).toBe('image/png');
+    expect(pic.json().url).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect((await get(`orders/${o.id}/photos/nope`)).statusCode).toBe(404);
+    await household(OTHER);
+    expect((await get(`orders/${o.id}/photos/${done.photos[0]}`, OTHER)).statusCode).toBe(404); // not their pickup
     expect((await post(`orders/${o.id}/rate`, { stars: 6 })).statusCode).toBe(400);
     expect((await post(`orders/${o.id}/rate`, { stars: 5, comment: 'Quick' })).json().rating).toBe(5);
     expect((await post(`orders/${o.id}/rate`, { stars: 4 })).json().code).toBe('already_rated');
