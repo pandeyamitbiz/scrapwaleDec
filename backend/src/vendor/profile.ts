@@ -8,6 +8,7 @@ import { dataUrl, MAX_FILE_BYTES, saveFile } from './files.js';
 import { nearOrder } from './proof.js';
 import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
+import { supportPhone } from '../support.js';
 import { requireFeeCleared, setupFeeRupees, vendorFlags } from './setupFee.js';
 
 export const DOC_KINDS = ['selfie', 'id_proof', 'id_proof_back', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
@@ -163,6 +164,9 @@ async function submitKyc(db: Db, userId: string, v: any, b: Record<string, any>)
 }
 
 export function profileRoutes(app: FastifyInstance) {
+  // Signed in like the rest, so vendors still waiting for approval can use it too.
+  app.get('/v1/vendor/support-phone', async () => ({ phone: await supportPhone() }));
+
   app.get('/v1/vendor/meta', async () => {
     const [cats, subs, pins, plans] = await Promise.all([
       pool.query('select id, name from categories where active order by sort'),

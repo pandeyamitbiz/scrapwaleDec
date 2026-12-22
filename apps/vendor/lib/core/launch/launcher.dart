@@ -11,10 +11,8 @@ import '../widgets/widgets.dart';
 /// Opens the real phone dialer, WhatsApp, mail app and share sheet.
 /// When nothing can handle the action, the value is copied and a toast says so.
 
-// TODO(backend): customer number comes from the order, support number from platform_settings.
-// Placeholders until then.
+// TODO(backend): customer number comes from the order.
 const kCustomerPhone = '+91 90000 00001';
-const kVendorSupportWhatsapp = '+91 96958 70960';
 
 String _digits(String s) => s.replaceAll(RegExp(r'[^0-9]'), '');
 

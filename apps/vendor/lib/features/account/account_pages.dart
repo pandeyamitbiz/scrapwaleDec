@@ -11,8 +11,10 @@ import '../../core/i18n/strings_work.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/account_data.dart';
-import '../../core/capture/capture.dart';
+import '../../core/launch/launcher.dart';
 import '../../data/models.dart';
+import '../../data/support_phone.dart';
+import '../../core/capture/capture.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
 import '../home/home_screen.dart';
@@ -443,7 +445,15 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
           Row(children: [
             Expanded(child: Text(ref.tw('sdAddrLockB'), style: context.tt.bodySmall)),
             TextButton(
-              onPressed: () => context.push('/help/new', extra: {'topic': 'other', 'message': ref.tw('sdAddrMsg')}),
+              onPressed: () {
+                final support = ref.read(supportPhoneProvider).value;
+                // With a support number the owner chats on WhatsApp at once; without one the request goes in as a ticket.
+                if (support != null) {
+                  openWhatsApp(context, ref, support, text: ref.tw('sdAddrMsg'));
+                } else {
+                  context.push('/help/new', extra: {'topic': 'other', 'message': ref.tw('sdAddrMsg')});
+                }
+              },
               child: Text(ref.tw('sdAddrAsk'), style: context.tt.labelMedium!.copyWith(color: c.info)),
             ),
           ]),
