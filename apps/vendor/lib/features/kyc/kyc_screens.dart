@@ -590,7 +590,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
             Expanded(child: SecondaryButton(label: ref.ta(d.docs.containsKey(k) || d.sentDocs.contains(k) ? 'docRepl' : 'docAdd'), icon: Icons.add_a_photo_outlined, onPressed: () => _pick(k))),
           ]),
         ],
-        if (_err && d.missingDocs.isNotEmpty) FieldMsg(ref.ta('docMissing')),
+        if (_err && d.missingDocs.isNotEmpty) FieldMsg('${ref.ta('docMissing')}: ${d.missingDocs.map((k) => ref.ta('doc_$k')).join(', ')}'),
         const SizedBox(height: Sp.s6),
         LabeledField(label: ref.ta('upiL'), controller: _upi, hint: 'name@bank', help: ref.ta('upiOpt')),
         if (d.vendorType == 'Business' || d.serve != Serve.household) ...[

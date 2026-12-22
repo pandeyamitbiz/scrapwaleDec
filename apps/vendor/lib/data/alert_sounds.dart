@@ -36,7 +36,7 @@ enum AlertKind {
         'offer.new' => AlertKind.newOrder,
         'order.assigned' => AlertKind.assigned,
         'order.cancelled_vendor' => AlertKind.cancelled,
-        'kyc.approved' || 'kyc.rejected' => AlertKind.account,
+        'kyc.approved' || 'kyc.rejected' || 'kyc.reminder' => AlertKind.account,
         _ => null,
       };
 }
