@@ -4,6 +4,7 @@ import { catalogRoutes } from './catalog.js';
 import { placesRoutes } from './places.js';
 import { orderRoutes } from './orders.js';
 import { profileRoutes } from './profile.js';
+import { supportPhone } from '../support.js';
 import { notificationRoutes } from '../notifications/routes.js';
 
 export { releaseScheduled } from './orders.js';
@@ -12,6 +13,7 @@ export { releaseScheduled } from './orders.js';
 export async function customerApi(app: FastifyInstance) {
   app.addHook('preHandler', requireApp('customer'));
   profileRoutes(app);
+  app.get('/v1/customer/support-phone', async () => ({ phone: await supportPhone() }));
   catalogRoutes(app);
   orderRoutes(app);
   placesRoutes(app, 'customer');

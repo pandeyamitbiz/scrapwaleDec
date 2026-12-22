@@ -10,6 +10,7 @@ import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
+import '../../data/support_phone.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
 
@@ -86,7 +87,8 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
       ]),
       footer: Column(mainAxisSize: MainAxisSize.min, children: [
         PrimaryButton(label: ref.t('check'), loading: _loading, onPressed: _check),
-        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),
+        if (ref.watch(supportPhoneProvider).value case final support?)
+          TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, support)),
       ]),
     );
   }
@@ -136,7 +138,8 @@ class RejectedScreen extends ConsumerWidget {
             if (context.mounted) context.go('/review');
           },
         ),
-        TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),
+        if (ref.watch(supportPhoneProvider).value case final support?)
+          TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, support)),
       ]),
     );
   }

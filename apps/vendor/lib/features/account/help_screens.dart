@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
+import '../../core/i18n/strings_work.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/account_data.dart';
+import '../../data/support_phone.dart';
 import '../trip/trip_screen.dart' show confirmSheet;
 
 const _faqKeys = ['1', '2', '3', '4', '5', '6'];
@@ -49,6 +51,7 @@ class HelpScreen extends ConsumerWidget {
     final c = context.c;
     final lang = ref.watch(langProvider);
     final tickets = ref.watch(ticketsProvider);
+    final support = ref.watch(supportPhoneProvider).value;
 
     Widget faq(String n) => Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -112,7 +115,12 @@ class HelpScreen extends ConsumerWidget {
             const SizedBox(height: Sp.s1),
             Text(ref.t('hpTalkB'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
             const SizedBox(height: Sp.s3),
-            PrimaryButton(label: ref.t('help'), icon: Icons.chat_bubble_outline, onPressed: () => openWhatsApp(context, ref, kVendorSupportWhatsapp)),
+            if (support != null) ...[
+              PrimaryButton(label: ref.t('help'), icon: Icons.chat_bubble_outline, onPressed: () => openWhatsApp(context, ref, support)),
+              const SizedBox(height: Sp.s2),
+              SecondaryButton(label: ref.tw('hpCallUs'), icon: Icons.call_outlined, onPressed: () => callNumber(context, ref, support)),
+            ] else
+              PrimaryButton(label: ref.t('hpNew'), onPressed: () => context.push('/help/new')),
           ]),
         ),
         Padding(padding: const EdgeInsets.only(top: Sp.s6, bottom: Sp.s1), child: Text(ref.t('hpFaq'), style: context.tt.labelMedium)),

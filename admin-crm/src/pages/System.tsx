@@ -105,6 +105,39 @@ function OfferWindowCard() {
   );
 }
 
+/** The number the customer and vendor apps use for Call and WhatsApp support. Only a Super Admin can change it. Empty hides the buttons. */
+function SupportPhoneCard() {
+  const qc = useQueryClient();
+  const { data, error } = useQuery({ queryKey: ['support-phone'], queryFn: () => repo.settings.getSupportPhone() });
+  const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { if (data) setV(data.phone); }, [data, editing]);
+  if (error) return <ErrorBox error={error} />;
+  const digits = v.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+  const valid = digits === '' || /^[6-9]\d{9}$/.test(digits);
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await repo.settings.setSupportPhone(digits);
+      setMsg({ ok: true, text: digits ? 'Saved. Both apps now use this number.' : 'Saved. The support buttons are hidden in both apps.' });
+      setEditing(false); await qc.invalidateQueries({ queryKey: ['support-phone'] });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack">
+      {data?.canEdit ? <CardHead title="Support number" editing={editing} busy={busy} onToggle={() => { setEditing(!editing); setMsg(null); }} /> : <h2>Support number</h2>}
+      <div className="row" style={{ gap: 8 }}><span>Now:</span>{data ? <Badge tone={data.phone ? 'info' : 'mute'}>{data.phone ? `+91 ${data.phone}` : 'Not set'}</Badge> : <span className="muted">Loading</span>}</div>
+      <div className="field"><label htmlFor="supportPhone">Support mobile number (10 digits)</label>
+        <input id="supportPhone" className="input" inputMode="tel" value={v} disabled={!data?.canEdit || !editing} onChange={(e) => setV(e.target.value)} />
+        <span className="hint">Customers and vendors tap Call or WhatsApp in the apps to reach this number. It should be on WhatsApp. Leave empty to hide the buttons. {data && !data.canEdit ? 'Only a Super Admin can change this.' : 'Only Super Admins can change this.'}</span></div>
+      {msg && <div className={`banner ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+      {editing && <div className="row"><button className="btn primary" disabled={busy || !data?.canEdit || !valid || digits === data?.phone} onClick={() => void save()}>Save support number</button></div>}
+    </div>
+  );
+}
+
 /** The one-time fee a new vendor pays after sign-up. Saved on its own (not with Save settings) and audited. 0 means no fee. */
 function SetupFeeCard() {
   const qc = useQueryClient();
@@ -348,7 +381,7 @@ export function SettingsPage() {
         {cur.key === 'fees' && <><FieldsCard title="Trial, grace and reminders" section="fees" data={data} /><SetupFeeCard /></>}
         {cur.key === 'payments' && <RazorpayCard />}
         {cur.key === 'integrations' && <><MapsKeyCard /><DataGovKeyCard /><PushCard /></>}
-        {cur.key === 'alerts' && <FieldsCard title="Alerts and apps" section="alerts" data={data} />}
+        {cur.key === 'alerts' && <><SupportPhoneCard /><FieldsCard title="Alerts and apps" section="alerts" data={data} /></>}
       </div>
     </>
   );

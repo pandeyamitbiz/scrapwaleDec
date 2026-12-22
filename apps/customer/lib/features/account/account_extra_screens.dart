@@ -11,13 +11,12 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/auth_api.dart';
 import '../../data/repositories.dart';
+import '../../data/support_phone.dart';
 
 /// Account completion screens: notification settings, help and support, delete account,
 /// privacy policy and terms. Only the offers switch and account deletion talk to the server.
 
 // TODO(backend): replace with the real support contacts from CRM settings.
-const kSupportWhatsapp = '+91 96958 70960';
-const kSupportPhone = '+91 96958 70960';
 const kSupportEmail = 'support@thescrapwale.com';
 
 /// Sub-screen bar: back + title (same as the account sub-screens).
@@ -274,6 +273,7 @@ class _HelpScreenState extends ConsumerState<HelpScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final support = ref.watch(supportPhoneProvider).value;
     return FlowScaffold(
       leading: _bar(context, ref.t('hpT')),
       body: Column(
@@ -284,8 +284,10 @@ class _HelpScreenState extends ConsumerState<HelpScreen> {
             style: context.tt.bodyMedium!.copyWith(color: c.textMuted),
           ),
           const SizedBox(height: Sp.s3),
-          _contact(LucideIcons.messageCircle, ref.t('hpWa'), kSupportWhatsapp, () => openWhatsApp(context, ref, kSupportWhatsapp), action: LucideIcons.chevronRight),
-          _contact(LucideIcons.phone, ref.t('hpCall'), kSupportPhone, () => callNumber(context, ref, kSupportPhone), action: LucideIcons.chevronRight),
+          if (support != null) ...[
+            _contact(LucideIcons.messageCircle, ref.t('hpWa'), support, () => openWhatsApp(context, ref, support), action: LucideIcons.chevronRight),
+            _contact(LucideIcons.phone, ref.t('hpCall'), support, () => callNumber(context, ref, support), action: LucideIcons.chevronRight),
+          ],
           _contact(LucideIcons.mail, ref.t('hpMail'), kSupportEmail, () => composeEmail(context, ref, kSupportEmail), action: LucideIcons.chevronRight),
           const SizedBox(height: Sp.s6),
           Text(ref.t('hpFaq'), style: context.tt.labelLarge),
