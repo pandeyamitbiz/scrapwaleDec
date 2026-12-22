@@ -243,6 +243,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     ChoiceChipX(label: 'हिन्दी', selected: lang == 'hi', onTap: () => ref.read(langProvider.notifier).set('hi')),
                   ]),
                 ),
+                navRow(Icons.verified_user_outlined, ref.ta('kdT'), ref.ta('kdS'), () => context.push('/kyc-docs')),
                 navRow(Icons.notifications_none, ref.t('nfT'), ref.t('nfS'), () => context.push('/notifications')),
                 navRow(Icons.chat_bubble_outline, ref.t('aHelp'), ref.t('aHelpS'), () => context.push('/help')),
                 navRow(Icons.privacy_tip_outlined, ref.t('lgT'), null, () => context.push('/privacy')),

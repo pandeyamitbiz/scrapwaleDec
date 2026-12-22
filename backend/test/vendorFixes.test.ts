@@ -330,3 +330,28 @@ describe('admin', () => {
     expect((await rpc(c, 'customers.resetPin', 'nope')).statusCode).toBe(400);
   });
 });
+
+describe('KYC files are view-only once verified', () => {
+  const docRow = (id: string) => pool.query(`insert into vendor_kyc_docs (id, vendor_id, kind, file_name, mime, size_kb, uploaded_at, path) values ($1,'A','selfie','selfie.jpg','image/jpeg',1,now(),$2)`, [id, `${id}.jpg`]);
+  it('refuses a new file for an approved shop', async () => {
+    await vendor('A', PHONE, { kyc: 'Approved' });
+    const r = await upload('selfie');
+    expect(r.statusCode).toBe(403);
+    expect(r.json().code).toBe('kyc_locked');
+    expect((await pool.query('select count(*)::int as n from vendor_uploads')).rows[0].n).toBe(0);
+  });
+  it('lets a pending shop swap a file, which replaces the one under review', async () => {
+    await vendor('A', PHONE, { kyc: 'Pending' });
+    await docRow('OLD');
+    expect((await upload('selfie')).statusCode).toBe(200);
+    const rows = (await pool.query(`select id, review_ok from vendor_kyc_docs where vendor_id = 'A' and kind = 'selfie'`)).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).not.toBe('OLD');
+    expect(rows[0].review_ok).toBeNull();
+  });
+  it('still lets a rejected shop upload, and a vendor view its own file', async () => {
+    await vendor('A', PHONE, { kyc: 'Rejected' });
+    expect((await upload('selfie')).statusCode).toBe(200);
+    expect((await get('kyc-docs/selfie')).statusCode).toBe(404); // not copied to the review list until KYC is sent
+  });
+});
