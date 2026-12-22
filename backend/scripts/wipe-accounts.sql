@@ -17,7 +17,7 @@ truncate table customers, vendors, users restart identity cascade;
 do $$
 declare t text;
 begin
-  foreach t in array array['otp_challenges','notification_log','whatsapp_optouts','deletions','phone_conflicts','push_outbox','device_tokens','notifications'] loop
+  foreach t in array array['otp_challenges','notification_log','wa_outbox','whatsapp_optouts','deletions','phone_conflicts','push_outbox','device_tokens','notifications'] loop
     if to_regclass(t) is not null then execute format('truncate table %I restart identity cascade', t); end if;
   end loop;
 end $$;

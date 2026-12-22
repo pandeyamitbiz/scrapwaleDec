@@ -8,7 +8,7 @@ import { join } from 'node:path';
 export async function reset() {
   await migrate();
   await pool.query('alter table audit_log drop constraint if exists no_audit');
-  await pool.query('truncate app_secrets, roles, vendors, coupons, cities, geo_states, geo_regions, categories, customers, fee_plans, notification_templates, leads, deletions, settings, audit_log, jobs, staff, payments, users, otp_challenges, notification_log, whatsapp_optouts restart identity cascade');
+  await pool.query('truncate app_secrets, roles, vendors, coupons, cities, geo_states, geo_regions, categories, customers, fee_plans, notification_templates, leads, deletions, settings, audit_log, jobs, staff, payments, users, otp_challenges, notification_log, wa_outbox, whatsapp_optouts restart identity cascade');
   await pool.query(readFileSync(join(import.meta.dirname, '..', 'migrations', '002_defaults.sql'), 'utf8'));
   await tx(async (db) => {
     await db.query(`insert into cities (id, name) values ('delhi','Delhi')`);

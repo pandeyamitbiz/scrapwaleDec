@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { HttpError } from './db.js';
 import { recordStatus, recordStop } from './notify.js';
+import type { WaTemplateName } from './notifications/waTemplates.js';
 
 export const WEBHOOK_PATH = '/v1/webhooks/whatsapp';
 export type Lang = 'en' | 'hi';
@@ -92,8 +93,29 @@ export const sendOtp = (phone: string, code: string, lang: Lang = 'en') =>
     { type: 'button', sub_type: 'url', index: '0', parameters: [text(code)] },
   ]);
 
-export type UtilityTemplate = 'vendor_docs_received' | 'vendor_approved' | 'vendor_action_needed' | 'admin_order_needs_vendor';
+export type UtilityTemplate = WaTemplateName | 'vendor_docs_received' | 'vendor_approved' | 'vendor_action_needed' | 'admin_order_needs_vendor';
 
-/** params fill {{1}}, {{2}}, ... in the approved template body, in order. */
-export const sendUtility = (phone: string, name: UtilityTemplate, params: string[], lang: Lang = 'en') =>
-  sendTemplate(phone, name, lang, params.length ? [{ type: 'body', parameters: params.map(text) }] : []);
+/** Hands a PDF to Meta and returns its media id, so the file is never on a public link. */
+async function uploadPdf(doc: WaDocument) {
+  const { token, phoneNumberId, apiVersion } = config.whatsapp;
+  if (!token) throw new WhatsAppError(0, undefined, 'WHATSAPP_TOKEN is not set.');
+  const form = new FormData();
+  form.set('messaging_product', 'whatsapp');
+  form.set('type', 'application/pdf');
+  form.set('file', new Blob([new Uint8Array(doc.data)], { type: 'application/pdf' }), doc.filename);
+  const res = await fetch(`https://graph.facebook.com/${apiVersion}/${phoneNumberId}/media`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(20_000),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data.id) throw new WhatsAppError(res.status, data?.error?.code, data?.error?.message ?? 'WhatsApp upload failed.');
+  return data.id as string;
+}
+export interface WaDocument { data: Buffer; filename: string }
+
+/** params fill {{1}}, {{2}}, ... in the approved template body, in order. `doc` goes in a template whose header is a document. */
+export async function sendUtility(phone: string, name: UtilityTemplate, params: string[], lang: Lang = 'en', doc?: WaDocument) {
+  const components: object[] = [];
+  if (doc) components.push({ type: 'header', parameters: [{ type: 'document', document: { id: await uploadPdf(doc), filename: doc.filename } }] });
+  if (params.length) components.push({ type: 'body', parameters: params.map(text) });
+  return sendTemplate(phone, name, lang, components);
+}

@@ -4,6 +4,7 @@ import { h, paged, need, rupees, type Handler } from '../rpc.js';
 import { loadVendors, ratingFromRow } from '../views.js';
 import { setting } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
+import { waVendorKycVerified } from '../notifications/whatsappQueue.js';
 import { dataUrl, removeFile } from '../vendor/files.js';
 import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
 
@@ -59,6 +60,7 @@ export const vendors: Record<string, Handler> = {
     if (decision === 'Approved') await ctx.db.query(`update vendors set plan_ends = now() + make_interval(days => $2) where id = $1 and plan_ends is null and sub = 'Trial'`, [id, await setting(ctx.db, 'trial_days', 30)]);
     await audit(ctx.db, ctx.actor, v.kyc === 'Approved' ? 'KYC withdrawn' : `KYC ${decision.toLowerCase()}`, id);
     await emitToVendor(ctx.db, id, decision === 'Approved' ? 'kyc.approved' : 'kyc.rejected', `kyc:${id}:${decision}:${Date.now()}`);
+    if (decision === 'Approved') await waVendorKycVerified(ctx.db, id);
   }),
   /** Marks the one-time setup fee as handled by hand (paid offline, or forgiven). */
   'vendors.waiveSetupFee': h('vendors.kyc', async (ctx, id: string) => {

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { MAX_FILE_BYTES, saveFile } from '../vendor/files.js';
 import { km } from '../geo.js';
+import { waCustomerWelcome } from '../notifications/whatsappQueue.js';
 import { resolvePlace } from './locale.js';
 import { body, newId, phoneLabel, profilesOf, requireProfile, segmentOf, text } from './common.js';
 
@@ -48,10 +49,12 @@ export function profileRoutes(app: FastifyInstance) {
       if (segment === 'Household') await db.query('update customers set name = $2 where id = $1', [existing.id, name]);
     } else {
       const display = segment === 'Household' ? name : (mine[0]?.name || 'New business');
+      const id = newId('C');
       await db.query(
         `insert into customers (id, name, phone, segment, city, kyc, user_id, pin) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
         // One fixed PIN per phone number: a second profile reuses the first one's.
-        [newId('C'), display, phoneLabel(u.phone), segment, mine[0]?.city ?? '', 'NA', u.userId, mine[0]?.pin ?? String(randomInt(0, 10000)).padStart(4, '0')]);
+        [id, display, phoneLabel(u.phone), segment, mine[0]?.city ?? '', 'NA', u.userId, mine[0]?.pin ?? String(randomInt(0, 10000)).padStart(4, '0')]);
+      if (!mine.length) await waCustomerWelcome(db, id);
     }
     return me(db, u.userId);
   }));

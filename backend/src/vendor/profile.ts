@@ -6,6 +6,7 @@ import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { dataUrl, MAX_FILE_BYTES, saveFile } from './files.js';
 import { nearOrder } from './proof.js';
+import { waVendorWelcome } from '../notifications/whatsappQueue.js';
 import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
 import { supportPhone } from '../support.js';
@@ -128,6 +129,7 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
   await setList(db, 'vendor_categories', 'category_id', id, cats);
   await setList(db, 'vendor_service_pincodes', 'pincode', id, service);
   await syncDocs(db, id, fresh);
+  if (!existing) await waVendorWelcome(db, id);
   await audit(db, `vendor ${id}`, existing ? 'Vendor resubmitted' : 'Vendor signed up', `${id}: KYC ${status}`);
 }
 

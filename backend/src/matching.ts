@@ -4,6 +4,7 @@ import { km } from './geo.js';
 import { cityRate } from './customer/locale.js';
 import type { PoolClient } from 'pg';
 import { emitToCustomerOf, emitToVendor } from './notifications/emit.js';
+import { waAdminAssigned } from './notifications/whatsappQueue.js';
 
 /** Plan states where an order may still be matched or dispatched. */
 export const OPEN_STATES = ['Searching', 'NoVendorFound', 'Scheduled'];
@@ -211,6 +212,7 @@ export async function adminAssign(db: Db, orderId: string, vendorId: string, ite
   const area = (await db.query('select area, city from orders where id = $1', [orderId])).rows[0];
   await emitToVendor(db, vendorId, 'order.assigned', `assigned:${a.id}`, { vars: { order: orderId, area: area?.area || area?.city }, data: { orderId, assignmentId: String(a.id) } });
   await emitToCustomerOf(db, orderId, 'order.accepted', String(a.id), { shop: cand.shop });
+  await waAdminAssigned(db, a.id, actor);
   await refreshOrder(db, orderId);
   return cand.shop;
 }
