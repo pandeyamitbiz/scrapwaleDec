@@ -82,6 +82,11 @@ export function OrderDetailPage() {
               <dt>Placed</dt><dd>{when(o.createdAt)}</dd>
               <dt>Estimate</dt><dd>{rupees(o.estimatePaise)}</dd>
               <dt>Final total</dt><dd>{rupees(o.totalPaise)} <span className="hint">paid by the vendor to the customer</span></dd>
+              {(o.cancelReason || o.cancelNote) && <>
+                <dt>Cancelled because</dt>
+                <dd>{o.cancelReason ?? <span className="muted">No reason given</span>}
+                  {o.cancelNote && <div className="small">“{o.cancelNote}”</div>}</dd>
+              </>}
               {o.resolution && <>
                 <dt>Review decision</dt>
                 <dd>{o.resolution.outcome}

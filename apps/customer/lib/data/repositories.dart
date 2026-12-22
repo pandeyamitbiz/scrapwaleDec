@@ -416,8 +416,8 @@ class OrdersController extends Notifier<List<Order>> {
   Future<void> reschedule(String id, String label, DateTime at) async =>
       _put(await _api.post('orders/$id/reschedule', {'slotAt': at.toUtc().toIso8601String(), 'slotLabel': label}));
 
-  Future<void> cancel(String id, {String? reason}) async =>
-      _put(await _api.post('orders/$id/cancel', {'reason': ?reason}));
+  Future<void> cancel(String id, {String? reason, String? note}) async =>
+      _put(await _api.post('orders/$id/cancel', {'reason': ?reason, if (note != null && note.trim().isNotEmpty) 'note': note.trim()}));
 
   Future<void> rate(String id, double stars, {String comment = ''}) async =>
       _put(await _api.post('orders/$id/rate', {'stars': stars.round(), 'comment': comment}));

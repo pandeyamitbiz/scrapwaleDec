@@ -61,6 +61,7 @@ export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Pr
       disputeReason: r.dispute_reason ?? undefined, lat: r.lat, lng: r.lng, pincode: r.pincode ?? undefined, zoneId: r.zone_id ?? undefined,
       zoneName: r.zone_name ?? undefined, zoneWhy: r.zone_why, handledBy: r.handled_by, needsAdmin: r.needs_admin,
       priceQuotedAt: iso(r.price_quoted_at)!, hubNote: r.hub_note ?? undefined, resolution: r.resolution ?? undefined,
+      cancelReason: r.cancel_reason ?? undefined, cancelNote: r.cancel_note ?? undefined,
     };
   });
 }
