@@ -3,6 +3,7 @@ import { h, paged, need, type Handler } from '../rpc.js';
 import { radiusM } from '../vendor/proof.js';
 import { dataUrl } from '../vendor/files.js';
 import { loadOrders, loadVendors, iso } from '../views.js';
+import { waOrderCompleted } from '../notifications/whatsappQueue.js';
 import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, refreshOrder } from '../matching.js';
 import type { CorrectedLine, DisputeOutcome, EligibleVendor } from '../../../admin-crm/src/data/types.js';
 
@@ -122,6 +123,7 @@ export const orders: Record<string, Handler> = {
     }
     const resolution = { outcome, note, by: ctx.actor, at: new Date().toISOString(), totalBeforePaise: before, totalPaise: total };
     await ctx.db.query(`update orders set status = 'Completed', total_paise = $2, resolution = $3 where id = $1`, [id, total, JSON.stringify(resolution)]);
+    await waOrderCompleted(ctx.db, id, 'resolved');
     await addEvent(ctx.db, id, `Dispute resolved: ${outcome}`, ctx.actor, note);
     await audit(ctx.db, ctx.actor, 'Dispute resolved', `${id}: ${outcome}${outcome === 'Set corrected weights' ? `, total now ${total}` : ''}`);
   }),

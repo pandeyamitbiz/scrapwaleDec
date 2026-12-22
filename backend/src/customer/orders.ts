@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { OPEN_STATES, addEvent, createOrder, matchOrder } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
+import { waOrderPlaced } from '../notifications/whatsappQueue.js';
 import { body, appStatus, canCancel, requireProfile, segmentOf, text } from './common.js';
 
 const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
@@ -107,6 +108,7 @@ export function orderRoutes(app: FastifyInstance) {
     await db.query(
       `update orders set slot_at = $2, address_id = $3, address_label = $4, address_line = $5, client_ref = $6 where id = $1`,
       [id, slot?.at ?? null, addr.id, addr.label, addr.line, ref]);
+    await waOrderPlaced(db, id);
     const o = (await db.query('select * from orders where id = $1', [id])).rows[0];
     return orderView(db, o, await cancelUntil(db));
   }));

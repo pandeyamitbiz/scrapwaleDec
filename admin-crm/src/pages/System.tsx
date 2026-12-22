@@ -70,7 +70,7 @@ const FIELDS: { key: string; label: string; hint: string; section: string }[] = 
   { key: 'max_offers_per_step', label: 'Max offers per step', hint: '', section: 'orders' },
   { key: 'shortlist_size', label: 'Shortlist size (1 to 5)', hint: 'How many nearest vendors are shortlisted for an order.', section: 'orders' },
   { key: 'max_split_vendors', label: 'Max vendors per split order (1 to 5)', hint: 'When nobody covers every item, the order is split across at most this many vendors.', section: 'orders' },
-  { key: 'admin_whatsapp', label: 'Admin WhatsApp number', hint: 'Gets a WhatsApp message when an order has no available vendor and needs you to assign one. Indian mobile, 10 digits. Leave empty to turn off. Needs the approved template admin_order_needs_vendor.', section: 'alerts' },
+  { key: 'admin_whatsapp', label: 'Admin WhatsApp number', hint: 'Gets a WhatsApp message when an order has no available vendor and needs you to assign one, and when an admin assigns an order to a vendor. Indian mobile, 10 digits. Leave empty to turn off. Needs the approved templates admin_order_needs_vendor and admin_order_assigned.', section: 'alerts' },
   { key: 'maintenance_banner', label: 'Maintenance banner', hint: 'Shown in both apps when not empty.', section: 'alerts' },
 ];
 

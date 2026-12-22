@@ -3,6 +3,7 @@ import { bad, HttpError, pool, tx, type Db } from '../db.js';
 import { addEvent, matchOrder, respondOffer, setting } from '../matching.js';
 import { nearOrder } from './proof.js';
 import { emitToCustomerOf } from '../notifications/emit.js';
+import { waOrderCompleted } from '../notifications/whatsappQueue.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { requireFeeCleared } from './setupFee.js';
 
@@ -75,6 +76,7 @@ async function syncOrder(db: Db, orderId: string) {
   await db.query('update orders set status = $2, total_paise = coalesce($3, total_paise) where id = $1', [orderId, status, total]);
   const type = ({ Enroute: 'order.enroute', Arrived: 'order.arrived', Verifying: 'order.verifying', Completed: 'order.completed' } as const)[status as 'Enroute'];
   if (type && status !== o.status) await emitToCustomerOf(db, orderId, type, status);
+  if (status === 'Completed') await waOrderCompleted(db, orderId);
 }
 
 async function setStage(db: Db, assignmentId: number, stage: string, totalPaise: number | null = null) {

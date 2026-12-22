@@ -1,7 +1,7 @@
 // What we sent on WhatsApp, what Meta says happened to it, and who asked us to stop.
 import type { Db } from './db.js';
 import { pool, tx } from './db.js';
-import { sendOtp, sendUtility, waPhone, WhatsAppError, type Lang, type UtilityTemplate } from './whatsapp.js';
+import { sendOtp, sendUtility, waPhone, WhatsAppError, type Lang, type UtilityTemplate, type WaDocument } from './whatsapp.js';
 
 async function logged(db: Db, phone: string, template: string, ref: string | null, send: () => Promise<string>) {
   const id = (await db.query('insert into notification_log (phone, template, ref) values ($1,$2,$3) returning id', [phone, template, ref])).rows[0].id;
@@ -19,10 +19,10 @@ export const notifyOtp = (phone: string, code: string, lang: Lang, ref: string) 
   logged(pool, waPhone(phone), 'otp', ref, () => sendOtp(phone, code, lang));
 
 /** Account messages. Returns false, and sends nothing, if the number replied STOP. */
-export async function notifyUtility(phone: string, name: UtilityTemplate, params: string[], lang: Lang = 'en') {
+export async function notifyUtility(phone: string, name: UtilityTemplate, params: string[], lang: Lang = 'en', doc?: WaDocument) {
   const to = waPhone(phone);
   if ((await pool.query('select 1 from whatsapp_optouts where phone = $1', [to])).rowCount) return false;
-  await logged(pool, to, name, null, () => sendUtility(to, name, params, lang));
+  await logged(pool, to, name, null, () => sendUtility(to, name, params, lang, doc));
   return true;
 }
 
