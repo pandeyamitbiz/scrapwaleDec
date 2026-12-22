@@ -62,6 +62,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/home', (_) => const HomeShell()),
       r('/trip', (s) => TripScreen(pickupId: s.extra as String? ?? 'o1')),
       r('/plan-manage', (_) => const ManagePlanScreen()),
+      r('/kyc-docs', (_) => const KycDocsScreen()),
       r('/shop-details', (_) => const ShopDetailsScreen()),
       r('/notifications', (_) => const NotificationsScreen()),
       r('/inbox', (_) => const InboxScreen()),

@@ -244,6 +244,7 @@ const _en = <String, String>{
   'lcNoWa': "Couldn't open WhatsApp. Number copied.",
   'lcNoMail': "No mail app found. Email address copied.",
   'lcNoShare': "Sharing isn't available here. Text copied.",
+  'lcNoWeb': "Couldn't open the browser. Link copied.",
   // Rates
   'rT': 'My buying rates',
   'rSub': 'Price you pay, per kg or per piece',
@@ -795,6 +796,7 @@ const _hi = <String, String>{
   'lcNoWa': "WhatsApp नहीं खुल सका। नंबर कॉपी हो गया।",
   'lcNoMail': "मेल ऐप नहीं मिला। ईमेल पता कॉपी हो गया।",
   'lcNoShare': "यहाँ शेयर उपलब्ध नहीं है। टेक्स्ट कॉपी हो गया।",
+  'lcNoWeb': "ब्राउज़र नहीं खुल सका। लिंक कॉपी हो गया।",
   // Rates
   'rT': 'मेरे खरीद रेट',
   'rSub': 'आप प्रति किलो या प्रति पीस कितना देते हैं',

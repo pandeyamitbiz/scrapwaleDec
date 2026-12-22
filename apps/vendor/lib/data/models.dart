@@ -184,3 +184,27 @@ class PickupOffer {
   final double distanceKm;
   final int estimate;
 }
+
+/// One KYC file as the vendor sees it.
+class KycDocItem {
+  const KycDocItem({required this.kind, required this.sent, this.ok, this.note});
+  final String kind;
+
+  /// Whether a file for this kind is with our team.
+  final bool sent;
+
+  /// The reviewer's verdict: true = verified, false = needs a new photo, null = not reviewed yet.
+  final bool? ok;
+  final String? note;
+}
+
+/// The KYC state plus every file asked for. Once [locked] (the shop is approved) the files are view-only.
+class KycDocs {
+  const KycDocs({required this.status, required this.items});
+  final KycStatus status;
+  final List<KycDocItem> items;
+  bool get locked => status == KycStatus.approved;
+
+  /// A shop whose KYC is with the team can still replace a file, in place.
+  bool get canReplace => status == KycStatus.pending;
+}

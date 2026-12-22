@@ -6,6 +6,7 @@ import '../../app/session.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/developer_credit.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -243,6 +244,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     ChoiceChipX(label: 'हिन्दी', selected: lang == 'hi', onTap: () => ref.read(langProvider.notifier).set('hi')),
                   ]),
                 ),
+                navRow(Icons.verified_user_outlined, ref.ta('kdT'), ref.ta('kdS'), () => context.push('/kyc-docs')),
                 navRow(Icons.notifications_none, ref.t('nfT'), ref.t('nfS'), () => context.push('/notifications')),
                 navRow(Icons.chat_bubble_outline, ref.t('aHelp'), ref.t('aHelpS'), () => context.push('/help')),
                 navRow(Icons.privacy_tip_outlined, ref.t('lgT'), null, () => context.push('/privacy')),
@@ -260,6 +262,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     child: Text(ref.t('dlT'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
                   ),
                 ),
+                const SizedBox(height: Sp.s3),
+                const DeveloperCredit(),
               ]),
             ),
           ),

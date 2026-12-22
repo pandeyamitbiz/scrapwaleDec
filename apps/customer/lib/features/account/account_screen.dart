@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/developer_credit.dart';
 import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
@@ -352,6 +353,8 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
                   onPressed: () => context.push('/delete-account'),
                 ),
               ),
+              const SizedBox(height: Sp.s3),
+              const DeveloperCredit(),
             ],
           ),
         ),

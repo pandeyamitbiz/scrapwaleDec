@@ -117,6 +117,26 @@ export const catalog: Record<string, Handler> = {
     await auditStatus(ctx, 'City', name, was?.active, c.active);
   }),
 
+  /** Delete a city only when nothing uses it. Otherwise say what uses it, so the admin can switch it off instead. */
+  'catalog.deleteCity': h('catalog.edit', async (ctx, id: string) => {
+    const city = (await ctx.db.query('select * from cities where id = $1', [id])).rows[0];
+    if (!city) throw notFound(id);
+    const uses: [string, string][] = [
+      ['zones', 'select count(*)::int n from zones where city = $1'],
+      ['pincodes', 'select count(*)::int n from pincodes where city = $1'],
+      ['vendors', 'select count(*)::int n from vendors where city = $1'],
+      ['customers', 'select count(*)::int n from customers where city = $1'],
+      ['orders', 'select count(*)::int n from orders where city = $1'],
+      ['saved addresses', 'select count(*)::int n from customer_addresses where city = $1'],
+      ['leads', 'select count(*)::int n from leads where city = $1'],
+    ];
+    const used: string[] = [];
+    for (const [label, q] of uses) { const n = (await ctx.db.query(q, [city.name])).rows[0].n as number; if (n > 0) used.push(`${n} ${label}`); }
+    need(!used.length, `${city.name} cannot be deleted: it still has ${used.join(', ')}. Switch the city to Inactive instead.`);
+    await ctx.db.query('delete from cities where id = $1', [id]);
+    await audit(ctx.db, ctx.actor, 'City deleted', city.name);
+  }),
+
   // ---- zones (price groups) and pincodes (the service unit) ----
   'zones.list': h(['pricing.edit', 'vendors.view'], (ctx) => zoneList(ctx)),
   'zones.save': h('pricing.edit', async (ctx, z: Zone, copyFrom?: string) => {

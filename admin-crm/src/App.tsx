@@ -95,6 +95,7 @@ function Shell({ children }: { children: ReactNode }) {
             <button className="btn sm" onClick={() => void signOut()}>Sign out</button></span>
         </header>
         <main className="content">{children}</main>
+        <footer className="credit">Designed and Developed by <a href="https://ameetpandey.com" target="_blank" rel="noopener">Amit Pandey</a></footer>
         {pw && <ChangePassword onClose={() => setPw(false)} />}
       </div>
     </div>

@@ -25,6 +25,8 @@ export interface Order {
   handledBy: 'Auto' | 'Admin'; priceQuotedAt: string; hubNote?: string;
   /** Set when an admin closes a disputed order. The lines above then hold the corrected weights and rates. */
   resolution?: DisputeResolution;
+  /** Set when the customer cancelled from the app: the reason they picked and an optional note. */
+  cancelReason?: string; cancelNote?: string;
 }
 /** A photo the vendor took of the scrap while weighing it. */
 export interface PickupPhoto {

@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,8 @@ import '../../data/account_data.dart';
 import '../../core/launch/launcher.dart';
 import '../../data/models.dart';
 import '../../data/support_phone.dart';
+import '../../core/capture/capture.dart';
+import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
 import '../home/home_screen.dart';
 import '../trip/trip_screen.dart' show confirmSheet;
@@ -504,6 +507,108 @@ class NotificationsScreen extends ConsumerWidget {
         const SizedBox(height: Sp.s4),
         MessageBanner(kind: MsgKind.info, body: ref.t('nfPerm')),
       ]),
+    );
+  }
+}
+
+
+// ---------------------------------------------------------------- KYC documents
+
+final kycDocsProvider = FutureProvider.autoDispose<KycDocs>((ref) => ref.watch(vendorRepoProvider).kycDocs());
+
+/// Verified (approved) shops see their documents view-only. While KYC is Pending a file can be replaced.
+class KycDocsScreen extends ConsumerStatefulWidget {
+  const KycDocsScreen({super.key});
+  @override
+  ConsumerState<KycDocsScreen> createState() => _KycDocsScreenState();
+}
+
+class _KycDocsScreenState extends ConsumerState<KycDocsScreen> {
+  String? _busy;
+
+  Future<void> _replace(String kind) async {
+    final path = await captureImage(context, ref);
+    if (path == null || !mounted) return;
+    setState(() => _busy = kind);
+    try {
+      await ref.read(vendorRepoProvider).replaceKycDoc(kind, path);
+      ref.invalidate(kycDocsProvider);
+      if (mounted) showToast(context, ref.ta('kdDone'));
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _view(String kind) async {
+    try {
+      final bytes = await ref.read(vendorRepoProvider).kycDocBytes(kind);
+      if (!mounted) return;
+      if (bytes == null) {
+        showToast(context, ref.ta('kdNoView'));
+        return;
+      }
+      await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(ref.ta('doc_$kind'))),
+          body: InteractiveViewer(child: Center(child: Image.memory(bytes))),
+        ),
+      ));
+    } catch (e) {
+      if (mounted) showToast(context, ref.errText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final async = ref.watch(kycDocsProvider);
+    return FlowScaffold(
+      leading: BackBtn(onTap: () => context.pop()),
+      body: async.when(
+        loading: () => const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16)]),
+        error: (_, _) => _errorBlock(ref, 'errT', () => ref.invalidate(kycDocsProvider)),
+        data: (d) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(ref.ta('kdT'), style: context.tt.titleLarge),
+          const SizedBox(height: Sp.s2),
+          Text(ref.ta(d.locked ? 'kdLocked' : d.canReplace ? 'kdPend' : 'kdOther'), style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
+          const SizedBox(height: Sp.s4),
+          for (final it in d.items) ...[
+            AppCard(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(ref.ta('doc_${it.kind}'), style: context.tt.labelMedium),
+                const SizedBox(height: Sp.s1),
+                Text(
+                  ref.ta(!it.sent ? 'kdNone' : it.ok == true ? 'kdOk' : it.ok == false ? 'kdRedo' : 'kdWait'),
+                  style: context.tt.bodySmall!.copyWith(color: it.ok == true ? c.success : (it.ok == false || !it.sent) ? c.dangerText : c.textMuted),
+                ),
+                if (it.ok == false && (it.note ?? '').isNotEmpty) Text(it.note!, style: context.tt.bodySmall!.copyWith(color: c.textMuted)),
+                // View is always there. Upload or replace only while the shop is not verified.
+                const SizedBox(height: Sp.s2),
+                Row(children: [
+                  if (it.sent) Expanded(child: SecondaryButton(label: ref.ta('kdView'), icon: Icons.visibility_outlined, onPressed: () => _view(it.kind))),
+                  if (it.sent && d.canReplace) const SizedBox(width: Sp.s2),
+                  if (d.canReplace)
+                    Expanded(
+                      child: SecondaryButton(
+                        label: ref.ta(it.sent ? 'docRepl' : 'docAdd'),
+                        icon: Icons.add_a_photo_outlined,
+                        onPressed: _busy == null ? () => _replace(it.kind) : null,
+                      ),
+                    ),
+                ]),
+              ]),
+            ),
+            const SizedBox(height: Sp.s3),
+          ],
+        ]),
+      ),
+      footer: async.maybeWhen(
+        data: (d) => !d.locked && !d.canReplace ? PrimaryButton(label: ref.ta('kdFix'), onPressed: () => context.push('/documents')) : null,
+        orElse: () => null,
+      ),
     );
   }
 }
