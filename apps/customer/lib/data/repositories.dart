@@ -24,7 +24,7 @@ abstract class AuthRepository {
   Future<OtpCheck> verifyOtp(String phone, String code);
   Future<void> signInWithGoogle();
   Future<void> signOut();
-  Future<void> deleteAccount();
+  Future<void> deleteAccount({required String reason, String note = ''});
 }
 
 const _kOb = 'ts_cust_ob';
@@ -224,8 +224,8 @@ class CustomerController extends Notifier<CustomerState> {
   }
 
   /// Asks our team to erase the account, then signs out. Throws if a pickup is still open.
-  Future<void> deleteAccount() async {
-    await ref.read(authRepoProvider).deleteAccount();
+  Future<void> deleteAccount({required String reason, String note = ''}) async {
+    await ref.read(authRepoProvider).deleteAccount(reason: reason, note: note);
     _forget();
   }
 
@@ -443,10 +443,8 @@ final ordersProvider = NotifierProvider<OrdersController, List<Order>>(OrdersCon
 
 /// A rating a vendor gave this customer after a pickup.
 class ReceivedRating {
-  const ReceivedRating(this.stars, this.comment, this.at, this.from, this.profile);
+  const ReceivedRating(this.stars, this.profile);
   final int stars;
-  final String comment, from;
-  final DateTime at;
   final Profile profile;
 }
 
@@ -456,9 +454,6 @@ final receivedRatingsProvider = FutureProvider.autoDispose<List<ReceivedRating>>
     for (final x in (r['ratings'] as List).cast<Json>())
       ReceivedRating(
         x['stars'] as int,
-        x['comment'] as String,
-        DateTime.parse(x['at'] as String).toLocal(),
-        x['from'] as String,
         x['segment'] == 'Industry' ? Profile.industry : Profile.household,
       ),
   ];

@@ -180,13 +180,13 @@ export function orderRoutes(app: FastifyInstance) {
     return orderView(db, o, await cancelUntil(db));
   }));
 
-  /** What vendors said about this customer after pickups. */
+  /** What vendors rated this customer after pickups. Only stars and the profile: no vendor name, comment or date, so ratings stay anonymous. */
   app.get('/v1/customer/ratings', async (req) => {
     const rows = (await pool.query(
-      `select r.stars, r.comment, r.at, r.from_name, c.segment
+      `select r.stars, c.segment
          from ratings r join orders o on o.id = r.order_id join customers c on c.id = o.customer_id
         where c.user_id = $1 and r.direction = 'Vendor to customer' and r.status = 'Visible' order by r.at desc limit 200`, [req.appUser!.userId])).rows;
-    return { ratings: rows.map((r) => ({ stars: r.stars as number, comment: r.comment as string, at: new Date(r.at).toISOString(), from: r.from_name as string, segment: r.segment as string })) };
+    return { ratings: rows.map((r) => ({ stars: r.stars as number, segment: r.segment as string })) };
   });
 }
 

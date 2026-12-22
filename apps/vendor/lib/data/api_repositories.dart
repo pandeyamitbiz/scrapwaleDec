@@ -278,7 +278,7 @@ class ApiVendorRepository implements VendorRepository {
   }
 
   @override
-  Future<void> requestDeletion() async => _api.post('delete-request');
+  Future<void> requestDeletion({required String reason, String note = ''}) async => _api.post('delete-request', {'reason': reason, 'note': note});
 
   @override
   Future<List<String>> rejectionNotes() async {

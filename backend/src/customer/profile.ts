@@ -24,6 +24,16 @@ async function me(db: Db, userId: string) {
   };
 }
 
+/** The preset reasons the customer app offers when deleting an account (code -> text the admin sees). */
+export const DELETE_REASONS: Record<string, string> = {
+  not_using: 'Not using the app any more',
+  no_vendor: 'No vendor came to my area',
+  low_rate: 'Rates are too low',
+  bad_experience: 'Had a bad experience',
+  privacy: 'Privacy concern',
+  other: 'Other',
+};
+
 export function profileRoutes(app: FastifyInstance) {
   app.get('/v1/customer/me', async (req) => me(pool, req.appUser!.userId));
 
@@ -136,14 +146,18 @@ export function profileRoutes(app: FastifyInstance) {
     return {};
   }));
 
-  /** Account deletion: asks our team to erase the data. Needs no pickup in progress. */
+  /** Account deletion: asks our team to erase the data, with the reason the person gave. Needs no pickup in progress. */
   app.post('/v1/customer/account/delete', async (req) => tx(async (db) => {
     const u = req.appUser!;
     const open = (await db.query(
       `select 1 from orders o join customers c on c.id = o.customer_id where c.user_id = $1 and o.status not in ('Completed','Cancelled') limit 1`, [u.userId])).rowCount;
     if (open) throw new HttpError(409, 'Finish or cancel your pickups in progress first.', 'active_orders');
     const name = (await profilesOf(db, u.userId))[0]?.name || u.phone;
-    await db.query(`insert into deletions (id, who, phone, app, verified) values ($1,$2,$3,'Customer',true)`, [newId('D'), name, phoneLabel(u.phone), ]);
+    const b = body(req);
+    const code = text(b.reason, 100);
+    const reason = DELETE_REASONS[code] ?? code; // a preset code from the app, or older free text
+    await db.query(`insert into deletions (id, who, phone, app, verified, reason, note) values ($1,$2,$3,'Customer',true,$4,$5)`,
+      [newId('D'), name, phoneLabel(u.phone), reason, text(b.note, 300)]);
     await db.query('update refresh_tokens set revoked_at = now() where user_id = $1 and revoked_at is null', [u.userId]);
     return {};
   }));

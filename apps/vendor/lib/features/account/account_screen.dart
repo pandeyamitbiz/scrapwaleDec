@@ -12,7 +12,9 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
 import 'plan_lines.dart';
-import '../trip/trip_screen.dart' show confirmSheet;
+
+/// Reason codes the server knows (`VENDOR_DELETE_REASONS` in backend/src/vendor/profile.ts); labels are `dlr_<code>`.
+const deleteReasonCodes = ['few_orders', 'plan_cost', 'closed_business', 'hard_to_use', 'other'];
 
 class AccountScreen extends ConsumerStatefulWidget {
   const AccountScreen({super.key, this.startOnCats = false});
@@ -272,10 +274,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
 
   /// Play Store requires in-app deletion (BACKEND_SPEC section 6). Says exactly what goes and what stays.
   Future<void> _confirmDelete() async {
-    final ok = await confirmSheet(context, title: ref.t('dlT'), body: ref.t('dlB'), keepLabel: ref.t('dlKeep'), actLabel: ref.t('dlGo'), destructive: true);
-    if (ok != true || !mounted) return;
+    final why = await _askDeleteReason();
+    if (why == null || !mounted) return;
     try {
-      await ref.read(vendorRepoProvider).requestDeletion();
+      await ref.read(vendorRepoProvider).requestDeletion(reason: why.$1, note: why.$2);
       await ref.read(authRepoProvider).signOut();
     } catch (e) {
       if (mounted) showToast(context, ref.errText(e));
@@ -283,6 +285,66 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     }
     clearSession(ref);
     if (mounted) context.go('/splash');
+  }
+
+  /// Sheet that says what goes and what stays, and asks why (preset reason, optional note). Null = kept the account.
+  Future<(String, String)?> _askDeleteReason() {
+    final c = context.c;
+    final note = TextEditingController();
+    return showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: c.surface,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Sp.s5))),
+      builder: (ctx) {
+        String? reason;
+        bool missing = false;
+        return StatefulBuilder(
+          builder: (ctx, setState) => Consumer(
+            builder: (ctx, ref, _) => SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(Sp.s4, 0, Sp.s4, Sp.s4 + MediaQuery.of(ctx).viewInsets.bottom),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(ref.t('dlT'), style: ctx.tt.titleMedium),
+                const SizedBox(height: Sp.s2),
+                Text(ref.t('dlB'), style: ctx.tt.bodyMedium!.copyWith(color: ctx.c.textMuted)),
+                const SizedBox(height: Sp.s3),
+                Text(ref.t('dlWhy'), style: ctx.tt.labelMedium),
+                const SizedBox(height: Sp.s2),
+                Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
+                  for (final code in deleteReasonCodes)
+                    ChoiceChipX(
+                      label: ref.t('dlr_$code'),
+                      selected: reason == code,
+                      onTap: () => setState(() {
+                        reason = code;
+                        missing = false;
+                      }),
+                    ),
+                ]),
+                if (missing) FieldMsg(ref.t('dlPick')),
+                const SizedBox(height: Sp.s3),
+                LabeledField(label: ref.t('dlNote'), controller: note, hint: ref.t('dlNoteHint'), maxLength: 300, minLines: 2, maxLines: 3),
+                const SizedBox(height: Sp.s3),
+                PrimaryButton(label: ref.t('dlKeep'), onPressed: () => Navigator.pop(ctx)),
+                Center(
+                  child: TextButton(
+                    onPressed: () {
+                      if (reason == null) {
+                        setState(() => missing = true);
+                        return;
+                      }
+                      Navigator.pop(ctx, (reason!, note.text.trim()));
+                    },
+                    child: Text(ref.t('dlGo'), style: ctx.tt.labelLarge!.copyWith(color: ctx.c.dangerText)),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
+    ).whenComplete(note.dispose);
   }
 
   Future<void> _confirmLogout() async {

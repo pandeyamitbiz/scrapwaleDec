@@ -299,7 +299,7 @@ export const system: Record<string, Handler> = {
     need((await ctx.db.query('update leads set status = $2 where id = $1', [id, s])).rowCount, `Not found: ${id}`);
   }),
   'deletions.list': h('deletions.manage', (ctx, p) => paged(ctx, { select: '*', from: 'deletions', search: ['who', 'phone'], filters: { status: 'status', app: 'app' },
-    sorts: { requestedAt: 'requested_at' }, defaultSort: 'requested_at desc, id', map: (rows) => rows.map((r) => ({ id: r.id, who: r.who, phone: r.phone, app: r.app, requestedAt: iso(r.requested_at)!, verified: r.verified, status: r.status })) }, p)),
+    sorts: { requestedAt: 'requested_at' }, defaultSort: 'requested_at desc, id', map: (rows) => rows.map((r) => ({ id: r.id, who: r.who, phone: r.phone, app: r.app, requestedAt: iso(r.requested_at)!, verified: r.verified, status: r.status, reason: r.reason, note: r.note })) }, p)),
   'deletions.advance': h('deletions.manage', async (ctx, id: string) => {
     const d = (await ctx.db.query('select * from deletions where id = $1 for update', [id])).rows[0]; if (!d) throw notFound(id);
     need(d.verified, 'The phone is not verified yet. Do not delete.');

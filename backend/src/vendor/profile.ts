@@ -163,6 +163,15 @@ async function submitKyc(db: Db, userId: string, v: any, b: Record<string, any>)
   await audit(db, `vendor ${v.id}`, 'Vendor sent KYC for review', v.id);
 }
 
+/** The preset reasons the vendor app offers when deleting an account (code -> text the admin sees). */
+export const VENDOR_DELETE_REASONS: Record<string, string> = {
+  few_orders: 'Not getting enough orders',
+  plan_cost: 'Plan costs too much',
+  closed_business: 'Closed or changed my business',
+  hard_to_use: 'App is hard to use',
+  other: 'Other',
+};
+
 export function profileRoutes(app: FastifyInstance) {
   // Signed in like the rest, so vendors still waiting for approval can use it too.
   app.get('/v1/vendor/support-phone', async () => ({ phone: await supportPhone() }));
@@ -408,8 +417,12 @@ export function profileRoutes(app: FastifyInstance) {
   app.post('/v1/vendor/delete-request', async (req) => tx(async (db) => {
     const v = await findVendor(db, req, true);
     const phone = `+91 ${last10(req.appUser!.phone)}`;
+    const b = body(req);
+    const code = text(b.reason, 100);
+    const reason = VENDOR_DELETE_REASONS[code] ?? code; // a preset code from the app, or older free text
+    const note = text(b.note, 300);
     const open = (await db.query(`select 1 from deletions where phone = $1 and app = 'Vendor' and status <> 'Done'`, [phone])).rowCount;
-    if (!open) await db.query(`insert into deletions (id, who, phone, app, verified) values ($1,$2,$3,'Vendor',true)`, [newId('DEL'), v ? v.shop : 'Vendor signing up', phone]);
+    if (!open) await db.query(`insert into deletions (id, who, phone, app, verified, reason, note) values ($1,$2,$3,'Vendor',true,$4,$5)`, [newId('DEL'), v ? v.shop : 'Vendor signing up', phone, reason, note]);
     if (v) await db.query('update vendors set online = false where id = $1', [v.id]);
     return {};
   }));

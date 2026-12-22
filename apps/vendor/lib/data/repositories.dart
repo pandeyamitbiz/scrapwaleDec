@@ -59,7 +59,7 @@ abstract class VendorRepository {
 
   /// Account deletion request (BACKEND_SPEC section 6). Backend later: a deletion_requests row
   /// plus the scheduled job that removes or anonymises the data.
-  Future<void> requestDeletion();
+  Future<void> requestDeletion({required String reason, String note = ''});
 
   /// Saves what the shop buys.
   Future<void> setCategories(List<String> cats);
@@ -208,7 +208,7 @@ class MockVendorRepository implements VendorRepository {
   }
 
   @override
-  Future<void> requestDeletion() async => Future<void>.delayed(const Duration(milliseconds: 900));
+  Future<void> requestDeletion({required String reason, String note = ''}) async => Future<void>.delayed(const Duration(milliseconds: 900));
 
   @override
   Future<void> setCategories(List<String> cats) async {}
