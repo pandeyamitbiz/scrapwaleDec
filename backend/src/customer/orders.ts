@@ -6,6 +6,16 @@ import { body, appStatus, canCancel, requireProfile, segmentOf, text } from './c
 
 const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
 const MAX_OPEN_ORDERS = 10;
+/** The preset cancel reasons the customer app offers (code -> text the admin sees). */
+export const CANCEL_REASONS: Record<string, string> = {
+  changed_mind: 'Changed my mind',
+  booked_by_mistake: 'Booked by mistake',
+  wrong_time: 'Need a different date or time',
+  found_other: 'Found another buyer',
+  vendor_late: 'Vendor is taking too long',
+  rate_low: 'Rate is too low',
+  other: 'Other',
+};
 
 /** The order as the customer sees it. Money is in paise. */
 export async function orderView(db: Db, o: any, cancelUntil: string) {
@@ -34,7 +44,7 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
     lines: items.map((i) => ({ subtypeId: i.subtype_id, name: i.subtype, category: i.category, kg: i.est_kg, ratePaise: i.rate_paise, unit: i.unit ?? 'kg', actualKg: weighed ? i.actual_kg : null })),
     estimatePaise: o.estimate_paise, totalPaise: done ? o.total_paise : null,
     canCancel: canCancel(o.status, cancelUntil),
-    cancelReason: o.cancel_reason ?? null, rating: stars,
+    cancelReason: o.cancel_reason ?? null, cancelNote: o.cancel_note ?? null, rating: stars,
   };
 }
 
@@ -119,8 +129,12 @@ export function orderRoutes(app: FastifyInstance) {
     const held = (await db.query(`select id, vendor_id from order_assignments where order_id = $1 and status in ('Offered','Accepted')`, [o.id])).rows;
     await db.query(`update order_assignments set status = 'Cancelled', decided_at = now() where order_id = $1 and status in ('Offered','Accepted')`, [o.id]);
     for (const a of held) await emitToVendor(db, a.vendor_id, 'order.cancelled_vendor', `cancelled:${a.id}`, { vars: { order: o.id }, data: { orderId: o.id, assignmentId: String(a.id) } });
-    await db.query(`update orders set status = 'Cancelled', needs_admin = false, cancel_reason = $2 where id = $1`, [o.id, text(body(req).reason, 200) || null]);
-    await addEvent(db, o.id, 'Cancelled by customer', 'Customer', text(body(req).reason, 200) || undefined);
+    const b = body(req);
+    const rawReason = text(b.reason, 200);
+    const reason = CANCEL_REASONS[rawReason] ?? (rawReason || null); // a preset code from the app, or older free text
+    const note = text(b.note, 300) || null;
+    await db.query(`update orders set status = 'Cancelled', needs_admin = false, cancel_reason = $2, cancel_note = $3 where id = $1`, [o.id, reason, note]);
+    await addEvent(db, o.id, 'Cancelled by customer', 'Customer', [reason, note].filter(Boolean).join(': ') || undefined);
     return orderView(db, (await db.query('select * from orders where id = $1', [o.id])).rows[0], until);
   }));
 

@@ -211,6 +211,15 @@ describe('orders', () => {
     expect(c).toMatchObject({ status: 'cancelled', cancelReason: 'Changed my mind' });
     expect((await pool.query('select status from order_assignments')).rows[0].status).toBe('Cancelled');
   });
+  it('stores a preset cancel reason and an optional note', async () => {
+    await addVendor('A');
+    const addr = await household();
+    const o = (await place(addr)).json();
+    const c = (await post(`orders/${o.id}/cancel`, { reason: 'rate_low', note: 'Offered more elsewhere' })).json();
+    expect(c).toMatchObject({ status: 'cancelled', cancelReason: 'Rate is too low', cancelNote: 'Offered more elsewhere' });
+    const row = (await pool.query('select cancel_reason, cancel_note from orders where id = $1', [o.id])).rows[0];
+    expect(row).toEqual({ cancel_reason: 'Rate is too low', cancel_note: 'Offered more elsewhere' });
+  });
   it('follows the vendor through to paid, shows weighed lines, and takes one rating', async () => {
     const VP = '919855555555';
     await addVendor('A'); await pool.query(`update vendors set phone = $1 where id = 'A'`, [`+91 ${VP.slice(-10)}`]); await user(VP);

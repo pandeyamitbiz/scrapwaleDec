@@ -413,56 +413,110 @@ class OrderDetailScreen extends ConsumerWidget {
   }
 }
 
-/// Cancel sheet (prototype `xT`): fee warning only once the vendor is on the way.
+/// Reason codes the server knows (`CANCEL_REASONS` in backend/src/customer/orders.ts); labels are `xr_<code>`.
+const cancelReasonCodes = [
+  'changed_mind',
+  'booked_by_mistake',
+  'wrong_time',
+  'found_other',
+  'vendor_late',
+  'rate_low',
+  'other',
+];
+
+/// Cancel sheet (prototype `xT`): asks why (preset reasons + optional note);
+/// fee warning only once the vendor is on the way.
 void showCancelSheet(
   BuildContext context,
   WidgetRef ref,
   Order o, {
   VoidCallback? onCancelled,
 }) {
+  final note = TextEditingController();
   showAppSheet<void>(context, (ctx) {
-    return Consumer(
-      builder: (ctx, ref, _) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(ref.t('xT'), style: ctx.tt.titleMedium),
-            const SizedBox(height: Sp.s2),
-            Text(
-              ref.t('xB'),
-              style: ctx.tt.bodyMedium!.copyWith(color: ctx.c.textMuted),
-            ),
-            const SizedBox(height: Sp.s3),
-            if (o.status == OrderStatus.enroute) ...[
-              MessageBanner(kind: MsgKind.warning, body: ref.t('xFee')),
-              const SizedBox(height: Sp.s3),
-            ],
-            PrimaryButton(
-              label: ref.t('xKeep'),
-              onPressed: () => Navigator.of(ctx).pop(),
-            ),
-            Center(
-              child: TextBtn(
-                label: ref.t('xGo'),
-                danger: true,
-                onPressed: () async {
-                  try {
-                    await ref.read(ordersProvider.notifier).cancel(o.id);
-                  } catch (_) {
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    if (context.mounted) showToast(context, ref.t('errT'));
-                    return;
-                  }
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  if (!context.mounted) return;
-                  showToast(context, ref.t('xDone'));
-                  onCancelled?.call();
-                },
+    String? reason;
+    bool missing = false, busy = false;
+    return StatefulBuilder(
+      builder: (ctx, setState) => Consumer(
+        builder: (ctx, ref, _) => SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(ref.t('xT'), style: ctx.tt.titleMedium),
+              const SizedBox(height: Sp.s2),
+              Text(
+                ref.t('xB'),
+                style: ctx.tt.bodyMedium!.copyWith(color: ctx.c.textMuted),
               ),
-            ),
-          ],
-        );
-      },
+              const SizedBox(height: Sp.s3),
+              if (o.status == OrderStatus.enroute) ...[
+                MessageBanner(kind: MsgKind.warning, body: ref.t('xFee')),
+                const SizedBox(height: Sp.s3),
+              ],
+              Text(ref.t('xWhy'), style: ctx.tt.labelMedium),
+              const SizedBox(height: Sp.s2),
+              Wrap(
+                spacing: Sp.s2,
+                runSpacing: Sp.s2,
+                children: [
+                  for (final code in cancelReasonCodes)
+                    ChoiceChipX(
+                      label: ref.t('xr_$code'),
+                      selected: reason == code,
+                      onTap: () => setState(() {
+                        reason = code;
+                        missing = false;
+                      }),
+                    ),
+                ],
+              ),
+              if (missing) FieldMsg(ref.t('xPick')),
+              const SizedBox(height: Sp.s3),
+              LabeledField(
+                label: ref.t('xNote'),
+                controller: note,
+                hint: ref.t('xNoteHint'),
+                maxLength: 300,
+                minLines: 2,
+                maxLines: 3,
+              ),
+              const SizedBox(height: Sp.s3),
+              PrimaryButton(
+                label: ref.t('xKeep'),
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+              Center(
+                child: TextBtn(
+                  label: ref.t('xGo'),
+                  danger: true,
+                  onPressed: () async {
+                    if (busy) return;
+                    if (reason == null) {
+                      setState(() => missing = true);
+                      return;
+                    }
+                    busy = true;
+                    try {
+                      await ref
+                          .read(ordersProvider.notifier)
+                          .cancel(o.id, reason: reason, note: note.text);
+                    } catch (_) {
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      if (context.mounted) showToast(context, ref.t('errT'));
+                      return;
+                    }
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (!context.mounted) return;
+                    showToast(context, ref.t('xDone'));
+                    onCancelled?.call();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-  });
+  }).whenComplete(note.dispose);
 }

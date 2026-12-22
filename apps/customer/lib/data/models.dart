@@ -138,6 +138,7 @@ class Order {
     this.vendor = '',
     this.rating,
     this.cancelReason,
+    this.cancelNote,
     this.canCancel = false,
     this.unassigned = 0,
     this.needsRates = false,
@@ -164,7 +165,7 @@ class Order {
   /// Shop names that accepted the pickup, joined with " + " when it is split. Empty while searching.
   final String vendor;
   final double? rating;
-  final String? cancelReason;
+  final String? cancelReason, cancelNote;
 
   /// Whether the server still lets the customer cancel.
   final bool canCancel;
@@ -254,6 +255,7 @@ class Order {
       vendor: vendors.join(' + '),
       rating: (j['rating'] as num?)?.toDouble(),
       cancelReason: j['cancelReason'] as String?,
+      cancelNote: j['cancelNote'] as String?,
       canCancel: j['canCancel'] == true,
       unassigned: j['unassigned'] as int? ?? 0,
       needsRates: j['needsRates'] == true,
