@@ -4,13 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
 import { waitingSince, type KycDoc, type Rating, type Vendor, type VendorPatch, type VendorPriceRow } from '../data/types';
+import { docLabel, kycView, whatsappLink } from '../data/kyc';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { ChangePlanDialog, ExtendTrialDialog } from './Subscriptions';
 
-/** The file kind as the reviewer reads it. Aadhaar has two photos, front and back. */
-const DOC_LABELS: Record<string, string> = { id_proof: 'Aadhaar front', id_proof_back: 'Aadhaar back' };
-const docLabel = (kind: string) => DOC_LABELS[kind] ?? kind;
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, PendingBadge, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
 
 /** Setup fee state for one vendor. Waived covers vendors who joined before the fee and fees an admin forgave. */
@@ -342,11 +340,41 @@ function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(
   );
 }
 
+/** Says where the vendor's KYC stands, why, and what to do next. Shown on every vendor that is not approved. */
+function KycPanel({ v, canDecide, onTake, onApprove, onReject }: { v: Vendor; canDecide: boolean; onTake(): void; onApprove(): void; onReject(): void }) {
+  const k = kycView(v);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  async function remind() {
+    setBusy(true); setMsg(null);
+    try {
+      const { phones } = await repo.vendors.remindKyc(v.id);
+      setMsg(phones > 0 ? { ok: true, text: 'Reminder sent to the vendor app.' }
+        : { ok: false, text: 'Saved in the vendor app inbox, but no phone of theirs gets notifications. Message them on WhatsApp too.' });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+    setBusy(false);
+  }
+  return (
+    <section className={`banner ${k.tone}`} style={{ marginBottom: 16 }} aria-label="KYC status">
+      <b>{k.title}</b>
+      {k.lines.map((l) => <div key={l} style={{ marginTop: 4, whiteSpace: 'pre-line' }}>{l}</div>)}
+      {canDecide ? <div className="row" style={{ marginTop: 8 }}>
+        {k.canTake && <button className="btn sm primary" onClick={onTake}>Take files for review</button>}
+        <button className="btn sm primary" onClick={onApprove} disabled={!!k.approveBlock} title={k.approveBlock || undefined}>Approve KYC</button>
+        <button className="btn sm danger" onClick={onReject} disabled={!!k.rejectBlock} title={k.rejectBlock || undefined}>Reject KYC</button>
+        {k.canRemind && <button className="btn sm" onClick={remind} disabled={busy}>{busy ? 'Sending...' : 'Remind in app'}</button>}
+        {k.canRemind && <a className="btn sm" style={{ display: 'inline-flex', alignItems: 'center' }} href={whatsappLink(v)} target="_blank" rel="noreferrer">Message on WhatsApp</a>}
+      </div> : <div style={{ marginTop: 8 }}>Your role cannot approve or reject KYC. Ask a Super Admin for the KYC permission.</div>}
+      {msg && <div role={msg.ok ? 'status' : 'alert'} style={{ marginTop: 8 }}>{msg.text}</div>}
+    </section>
+  );
+}
+
 export function VendorDetailPage() {
   const { id = '' } = useParams();
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [dlg, setDlg] = useState<'approve' | 'reject' | 'suspend' | 'reinstate' | 'plan' | 'trial' | 'waive' | null>(null);
+  const [dlg, setDlg] = useState<'approve' | 'reject' | 'take' | 'suspend' | 'reinstate' | 'plan' | 'trial' | 'waive' | null>(null);
   const [doc, setDoc] = useState<KycDoc | null>(null);
   const [flag, setFlag] = useState<KycDoc | null>(null);
   const [del, setDel] = useState<KycDoc | null>(null);
@@ -364,24 +392,22 @@ export function VendorDetailPage() {
     try { await repo.vendors.reviewDoc(v.id, d.id, ok, note); await done(); } catch (e) { setRowErr((e as Error).message); }
   };
   const flagged = v.kycDocs.filter((d) => d.review?.ok === false);
-  const allOk = v.kycDocs.length > 0 && v.kycDocs.every((d) => d.review?.ok === true);
+  const feeDue = v.setupFee.amount > 0 && !v.setupFee.paid;
   const draftReason = flagged.map((d) => `${docLabel(d.kind)}: ${d.review?.note}`).join('\n');
 
   return (
     <>
       <PageHead title={v.shop} sub={`${v.id} · ${v.owner} · ${v.phone}`}
         actions={<>
-          {can('vendors.kyc') && v.kyc !== 'Approved' && v.kyc !== 'Incomplete' && <button className="btn primary" onClick={() => setDlg('approve')} disabled={!allOk}
-            title={allOk ? undefined : 'Mark every file OK first'}>Approve KYC</button>}
           {can('vendors.kyc') && !v.setupFee.paid && v.setupFee.amount > 0 && <button className="btn" onClick={() => setDlg('waive')}>Mark setup fee paid / waive</button>}
-          {can('vendors.kyc') && v.kyc !== 'Rejected' && v.kyc !== 'Incomplete' && <button className="btn danger" onClick={() => setDlg('reject')}>{v.kyc === 'Approved' ? 'Withdraw approval' : 'Reject KYC'}</button>}
+          {can('vendors.kyc') && v.kyc === 'Approved' && <button className="btn danger" onClick={() => setDlg('reject')}>Withdraw approval</button>}
           {can('vendors.kyc') && v.kyc === 'Approved' && (suspended
             ? <button className="btn" onClick={() => setDlg('reinstate')}>Reinstate</button>
             : <button className="btn danger" onClick={() => setDlg('suspend')}>Suspend</button>)}
         </>} />
       <p className="small"><Link to="/vendors">← All vendors</Link></p>
-      {v.pending && <div className="banner warn" style={{ marginBottom: 16 }}>Pending: gets no new orders until {[v.setupFee.amount > 0 && !v.setupFee.paid && `the ₹${v.setupFee.amount} setup fee is paid`, !v.kycComplete && 'KYC is sent'].filter(Boolean).join(' and ')}.{v.onboardingSkipped && ' The vendor chose to skip for now.'}</div>}
-      {v.kyc === 'Rejected' && <div className="banner err" style={{ marginBottom: 16 }}>Rejected: {v.kycReason}</div>}
+      {v.kyc !== 'Approved' && <KycPanel v={v} canDecide={can('vendors.kyc')} onTake={() => setDlg('take')} onApprove={() => setDlg('approve')} onReject={() => setDlg('reject')} />}
+      {feeDue && <div className="banner warn" style={{ marginBottom: 16 }}>Setup fee not paid: this vendor gets no new orders until the ₹{v.setupFee.amount} setup fee is paid or waived.{v.onboardingSkipped && ' The vendor chose to skip for now.'}</div>}
       {v.suspended && <div className="banner err" style={{ marginBottom: 16 }}>
         Suspended {when(v.suspended.at)} by {v.suspended.by}: {v.suspended.reason}. Their fee plan ({v.planName}, {v.sub}) is unchanged.</div>}
       <div className="grid g2">
@@ -422,7 +448,7 @@ export function VendorDetailPage() {
                     : <span className="muted small">Needs KYC permission</span>}</td>
                 </tr>
               ))}
-              {v.kycDocs.length === 0 && <tr><td className="muted">No files uploaded yet.</td></tr>}
+              {v.kycDocs.length === 0 && <tr><td className="muted">{v.kycGaps?.unsent.length ? `Nothing sent for review yet. Uploaded but not sent: ${v.kycGaps.unsent.map(docLabel).join(', ')}.` : 'The vendor has not uploaded any files yet.'}</td></tr>}
             </tbody>
           </table>
           {rowErr && <div className="banner err" role="alert" style={{ marginTop: 8 }}>{rowErr}</div>}
@@ -453,6 +479,9 @@ export function VendorDetailPage() {
       {doc && <DocViewer vendorId={v.id} doc={doc} onClose={() => setDoc(null)} />}
       {dlg === 'approve' && <ConfirmDialog title="Approve this vendor?" confirmLabel="Approve" body={`${v.shop} can go online and receive orders once their fee plan is in order.`}
         onConfirm={async () => { await repo.vendors.decideKyc(v.id, 'Approved', ''); await done(); }} onClose={() => setDlg(null)} />}
+      {dlg === 'take' && <ConfirmDialog title="Take these files for review?" confirmLabel="Take for review"
+        body={`${v.shop} uploaded every file but did not press send. The files move to the review list, KYC becomes Pending, and it is written to the audit log.`}
+        onConfirm={async () => { await repo.vendors.takeKyc(v.id); await done(); }} onClose={() => setDlg(null)} />}
       {flag && <FlagDialog doc={flag} onSave={(note) => repo.vendors.reviewDoc(v.id, flag.id, false, note).then(done)} onClose={() => setFlag(null)} />}
       {del && <ConfirmDialog title={`Delete ${docLabel(del.kind)} permanently?`} danger confirmLabel="Delete file"
         body={<>The file <b>{del.fileName}</b> is erased and cannot be recovered. The vendor will see {docLabel(del.kind)} as missing and upload it again.{v.kyc !== 'Rejected' && ' Their KYC goes back to Rejected until they resubmit.'}</>}

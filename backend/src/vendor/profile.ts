@@ -5,6 +5,7 @@ import { setting } from '../matching.js';
 import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { dataUrl, MAX_FILE_BYTES, saveFile } from './files.js';
+import { kycGaps, requiredDocs } from './kycGaps.js';
 import { nearOrder } from './proof.js';
 import { startCheckout } from '../payments.js';
 import { activeKeys } from '../razorpay.js';
@@ -12,15 +13,6 @@ import { supportPhone } from '../support.js';
 import { requireFeeCleared, setupFeeRupees, vendorFlags } from './setupFee.js';
 
 export const DOC_KINDS = ['selfie', 'id_proof', 'id_proof_back', 'pan', 'shop_photo', 'gst_cert', 'business_proof', 'scale_photo'];
-/** plans/whatsapp-auth-vendor-approval.md section 3. */
-export function requiredDocs(type: string, serve: string) {
-  // Aadhaar (or other photo ID): id_proof is the front, id_proof_back the back. Both are required.
-  const out = ['selfie', 'id_proof', 'id_proof_back', 'shop_photo'];
-  // GST is optional for everyone: a certificate is only checked when the vendor chooses to send one.
-  if (type === 'Business') out.push('pan', 'business_proof');
-  void serve;
-  return out;
-}
 const SEGMENTS: Record<string, string[]> = { household: ['Household'], industry: ['Industry'], both: ['Household', 'Industry'] };
 const serveOf = (segments: string[]) => (segments.length > 1 ? 'both' : segments[0] === 'Industry' ? 'industry' : 'household');
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
@@ -61,6 +53,8 @@ async function me(db: Db, userId: string, v: any) {
     ...(await vendorFlags(db, v)),
     state: v.suspended_at ? 'Suspended' : (v.kyc as string),
     uploaded,
+    // Exactly what is still needed before our team can decide, so the app can name it.
+    kycGaps: await kycGaps(db, v),
     reason: v.suspended_reason ?? v.kyc_reason ?? null,
     vendor: {
       id: v.id, shop: v.shop, owner: v.owner, phone: last10(v.phone), biz: v.biz_name ?? '', gstin: v.gstin ?? '', address: v.address ?? '',
@@ -99,7 +93,7 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
   const fresh = (await db.query(
     `select distinct on (kind) * from vendor_uploads where user_id = $1 and assignment_id is null order by kind, uploaded_at desc`, [userId])).rows;
   const old = existing ? (await db.query('select kind, path, review_ok from vendor_kyc_docs where vendor_id = $1', [existing.id])).rows : [];
-  const missing = requiredDocs(type, serve).filter((k) => !fresh.some((f) => f.kind === k) && !old.some((d) => d.kind === k));
+  const missing = requiredDocs(type).filter((k) => !fresh.some((f) => f.kind === k) && !old.some((d) => d.kind === k));
   // A file the reviewer turned down has to be replaced, not sent again.
   const redo = old.filter((d) => d.review_ok === false && !fresh.some((f) => f.kind === d.kind && f.path !== d.path));
   // Sign-up no longer needs KYC: without every file the shop is saved as Incomplete and KYC is sent later (POST /v1/vendor/kyc).
@@ -132,7 +126,7 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
 }
 
 /** Copies what the vendor uploaded onto the shop's verification files. An unchanged file keeps the reviewer's verdict. */
-async function syncDocs(db: Db, id: string, fresh: any[]) {
+export async function syncDocs(db: Db, id: string, fresh: any[]) {
   for (const f of fresh) {
     const prev = (await db.query('select id, path from vendor_kyc_docs where vendor_id = $1 and kind = $2', [id, f.kind])).rows[0];
     if (prev?.path === f.path) continue; // unchanged: keep the reviewer's verdict
@@ -154,7 +148,7 @@ async function submitKyc(db: Db, userId: string, v: any, b: Record<string, any>)
   const fresh = (await db.query(
     `select distinct on (kind) * from vendor_uploads where user_id = $1 and assignment_id is null order by kind, uploaded_at desc`, [userId])).rows;
   const old = (await db.query('select kind, path, review_ok from vendor_kyc_docs where vendor_id = $1', [v.id])).rows;
-  const missing = requiredDocs(v.vendor_type ?? 'Individual', '').filter((k) => !fresh.some((f) => f.kind === k) && !old.some((d) => d.kind === k));
+  const missing = requiredDocs(v.vendor_type ?? 'Individual').filter((k) => !fresh.some((f) => f.kind === k) && !old.some((d) => d.kind === k));
   if (missing.length) throw new HttpError(400, 'Add all the required photos and documents.', 'missing_docs');
   const redo = old.filter((d) => d.review_ok === false && !fresh.some((f) => f.kind === d.kind && f.path !== d.path));
   if (redo.length) throw new HttpError(400, 'Upload a new photo for the files our team asked you to redo.', 'missing_docs');
@@ -162,6 +156,15 @@ async function submitKyc(db: Db, userId: string, v: any, b: Record<string, any>)
   await syncDocs(db, v.id, fresh);
   await audit(db, `vendor ${v.id}`, 'Vendor sent KYC for review', v.id);
 }
+
+/** The preset reasons the vendor app offers when deleting an account (code -> text the admin sees). */
+export const VENDOR_DELETE_REASONS: Record<string, string> = {
+  few_orders: 'Not getting enough orders',
+  plan_cost: 'Plan costs too much',
+  closed_business: 'Closed or changed my business',
+  hard_to_use: 'App is hard to use',
+  other: 'Other',
+};
 
 export function profileRoutes(app: FastifyInstance) {
   // Signed in like the rest, so vendors still waiting for approval can use it too.
@@ -408,8 +411,12 @@ export function profileRoutes(app: FastifyInstance) {
   app.post('/v1/vendor/delete-request', async (req) => tx(async (db) => {
     const v = await findVendor(db, req, true);
     const phone = `+91 ${last10(req.appUser!.phone)}`;
+    const b = body(req);
+    const code = text(b.reason, 100);
+    const reason = VENDOR_DELETE_REASONS[code] ?? code; // a preset code from the app, or older free text
+    const note = text(b.note, 300);
     const open = (await db.query(`select 1 from deletions where phone = $1 and app = 'Vendor' and status <> 'Done'`, [phone])).rowCount;
-    if (!open) await db.query(`insert into deletions (id, who, phone, app, verified) values ($1,$2,$3,'Vendor',true)`, [newId('DEL'), v ? v.shop : 'Vendor signing up', phone]);
+    if (!open) await db.query(`insert into deletions (id, who, phone, app, verified, reason, note) values ($1,$2,$3,'Vendor',true,$4,$5)`, [newId('DEL'), v ? v.shop : 'Vendor signing up', phone, reason, note]);
     if (v) await db.query('update vendors set online = false where id = $1', [v.id]);
     return {};
   }));

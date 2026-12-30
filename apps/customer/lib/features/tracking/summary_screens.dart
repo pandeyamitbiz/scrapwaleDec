@@ -189,12 +189,13 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
               children: [
                 Text(ref.t('smPhotos'), style: context.tt.labelMedium),
                 const SizedBox(height: Sp.s2),
-                Row(
+                Wrap(
+                  spacing: Sp.s2,
+                  runSpacing: Sp.s2,
                   children: [
-                    for (var n = 1; n <= 2; n++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: Sp.s2),
-                        child: Semantics(
+                    if (o.photos.isEmpty)
+                      for (var n = 1; n <= 2; n++)
+                        Semantics(
                           label: ref.t('smPhotoCap', {'n': n}),
                           image: true,
                           child: const IconTile(
@@ -202,8 +203,14 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
                             size: 24,
                             box: Sp.s16,
                           ),
+                        )
+                    else
+                      for (var n = 0; n < o.photos.length; n++)
+                        PickupPhotoTile(
+                          orderId: o.id,
+                          photoId: o.photos[n],
+                          label: ref.t('smPhotoCap', {'n': n + 1}),
                         ),
-                      ),
                   ],
                 ),
               ],
@@ -226,10 +233,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                l.name,
-                                style: context.tt.bodyMedium,
-                              ),
+                              Text(l.name, style: context.tt.bodyMedium),
                               Text(
                                 ref.t('smAt', {
                                   'q':
@@ -501,6 +505,63 @@ class _RateScreenState extends ConsumerState<RateScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A scrap photo the vendor took. Shows the real picture; the box icon appears only while it loads or if it cannot be opened.
+class PickupPhotoTile extends ConsumerWidget {
+  const PickupPhotoTile({
+    super.key,
+    required this.orderId,
+    required this.photoId,
+    required this.label,
+  });
+  final String orderId, photoId;
+  final String label;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final photo = ref.watch(
+      orderPhotoProvider((orderId: orderId, photoId: photoId)),
+    );
+    const placeholder = IconTile(LucideIcons.package, size: 24, box: Sp.s16);
+    return Semantics(
+      label: label,
+      image: true,
+      child: photo.when(
+        loading: () => placeholder,
+        error: (_, _) => GestureDetector(
+          onTap: () => ref.invalidate(
+            orderPhotoProvider((orderId: orderId, photoId: photoId)),
+          ),
+          child: placeholder,
+        ),
+        data: (bytes) => GestureDetector(
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (_) => Dialog(
+              backgroundColor: Colors.black,
+              insetPadding: const EdgeInsets.all(Sp.s2),
+              child: InteractiveViewer(
+                child: Image.memory(bytes, fit: BoxFit.contain),
+              ),
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(Rd.sm),
+            child: Image.memory(
+              bytes,
+              key: ValueKey('photo-$photoId'),
+              width: Sp.s16,
+              height: Sp.s16,
+              fit: BoxFit.cover,
+              cacheWidth: 200,
+              errorBuilder: (_, _, _) => placeholder,
+            ),
+          ),
+        ),
       ),
     );
   }

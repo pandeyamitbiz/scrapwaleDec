@@ -18,9 +18,33 @@ Future<String> nextAfterSignup(WidgetRef ref) async {
 
 /// Loads what the vendor already sent, then opens the KYC photos screen.
 Future<void> openKyc(BuildContext context, WidgetRef ref) async {
-  final d = await ref.read(vendorRepoProvider).sentDraft();
-  if (d != null) ref.read(draftProvider.notifier).update((_) => d);
+  try {
+    final d = await ref.read(vendorRepoProvider).sentDraft();
+    if (d != null) ref.read(draftProvider.notifier).update((_) => d);
+  } catch (e) {
+    if (context.mounted) showToast(context, ref.errText(e));
+    return;
+  }
   if (context.mounted) context.push('/documents');
+}
+
+/// Says exactly what is still needed for KYC, or that only sending is left. Nothing when the server did not say.
+class KycNeeds extends ConsumerWidget {
+  const KycNeeds(this.gaps, {super.key});
+  final KycGaps gaps;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (gaps.ready) return MessageBanner(kind: MsgKind.warning, title: ref.ta('kgReadyT'), body: ref.ta('kgReadyB'));
+    String names(List<String> kinds) => kinds.map((k) => '• ${ref.ta('doc_$k')}').join('\n');
+    final parts = [
+      if (gaps.missing.isNotEmpty) '${ref.ta('kgMissing')}\n${names(gaps.missing)}',
+      if (gaps.redo.isNotEmpty) '${ref.ta('kgRedo')}\n${names(gaps.redo)}',
+      if (gaps.needsUpi) ref.ta('kgUpi'),
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return MessageBanner(kind: MsgKind.error, title: ref.ta('kgT'), body: parts.join('\n'));
+  }
 }
 
 /// One-time setup fee after sign-up. Skipped automatically when the fee is 0.
@@ -221,11 +245,12 @@ class _PendingSetupScreenState extends ConsumerState<PendingSetupScreen> with Wi
               const SizedBox(height: Sp.s6),
               Text(ref.ta('penT'), style: context.tt.titleLarge),
               const SizedBox(height: Sp.s2),
-              Text(ref.ta('penB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
+              Text(ref.ta(f.feeDue && !f.kycComplete ? 'penB' : f.feeDue ? 'penBFee' : 'penBKyc'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
               const SizedBox(height: Sp.s6),
               if (f.feeAmount > 0)
                 _choice(Icons.payments_outlined, ref.ta('penPay', {'a': f.feeAmount}), ref.ta(f.feePaid ? 'penPaid' : 'penPayB'), _pay, done: f.feePaid),
               _choice(Icons.badge_outlined, ref.ta('penKyc'), ref.ta(f.kycComplete ? 'penKycDone' : 'penKycB'), () => openKyc(context, ref), done: f.kycComplete),
+              if (!f.kycComplete) ...[KycNeeds(f.gaps), const SizedBox(height: Sp.s3)],
               if (_opened) SecondaryButton(label: ref.ta('feePaidCheck'), icon: Icons.refresh, onPressed: _load),
             ]),
     );

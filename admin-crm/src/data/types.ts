@@ -67,6 +67,14 @@ export interface ItemRequest {
   id: string; vendorId: string; vendor: string; phone: string; name: string; categoryId?: string; category?: string; unit: string; note: string;
   status: 'Pending' | 'Approved' | 'Mapped' | 'Rejected'; subtypeId?: string; item?: string; adminNote?: string; decidedBy?: string; decidedAt?: string; at: string;
 }
+/** What is still missing before a KYC decision. Kinds are file kinds such as `selfie` or `id_proof`. */
+export interface KycGaps {
+  /** Required files that never reached us. */ missing: string[];
+  /** Files marked "needs a new photo" that the vendor has not replaced yet. */ redo: string[];
+  /** Files the vendor uploaded without pressing "Send KYC for review", so they are not on the review list. */ unsent: string[];
+  /** An individual has not given a UPI ID. */ needsUpi: boolean;
+  /** Nothing is missing: the files only have to be sent for review. */ ready: boolean;
+}
 export interface Vendor {
   kycDocs: KycDoc[];
   id: string; shop: string; owner: string; phone: string; city: string; gstin?: string;
@@ -79,6 +87,7 @@ export interface Vendor {
   /** One-time setup fee. `amount` is the current fee in rupees; paid is also true when an admin waived it (or the vendor joined before the fee). */
   setupFee: { amount: number; paid: boolean; paidAt?: string; waived: boolean };
   kycComplete: boolean; onboardingSkipped: boolean;
+  /** Only on `vendors.get`. */ kycGaps?: KycGaps;
   /** True while the vendor gets no new orders: setup fee unpaid, or KYC not sent. */
   pending: boolean;
 }
@@ -167,7 +176,7 @@ export interface Payment {
 }
 export interface InvoiceView { payment: Payment; vendor: { id: string; shop: string; owner: string; city: string; gstin?: string } | null }
 export interface Lead { id: string; kind: 'Contact' | 'Vendor interest'; name: string; phone: string; city: string; message: string; at: string; status: 'New' | 'Contacted' | 'Closed' }
-export interface Deletion { id: string; who: string; phone: string; app: 'Customer' | 'Vendor' | 'Web'; requestedAt: string; verified: boolean; status: 'Requested' | 'In progress' | 'Done' }
+export interface Deletion { id: string; who: string; phone: string; app: 'Customer' | 'Vendor' | 'Web'; requestedAt: string; verified: boolean; status: 'Requested' | 'In progress' | 'Done'; reason: string; note: string }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target: string }
 export interface Health {
   listenerAlive: boolean; queueDepth: number; deadJobs: number; failedPushes24h: number;

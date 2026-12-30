@@ -250,8 +250,8 @@ class ApiAuthRepository implements AuthRepository {
 
   /// Asks our team to erase the account (the server refuses while a pickup is open), then signs out.
   @override
-  Future<void> deleteAccount() async {
-    await _api.call('POST', '/v1/customer/account/delete', const <String, Object>{});
+  Future<void> deleteAccount({required String reason, String note = ''}) async {
+    await _api.call('POST', '/v1/customer/account/delete', <String, Object>{'reason': reason, 'note': note.trim()});
     await signOut();
   }
 }

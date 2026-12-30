@@ -13,6 +13,7 @@ import '../../data/models.dart';
 import '../../data/support_phone.dart';
 import '../../data/repositories.dart';
 import '../../data/vendor_data.dart';
+import '../setup/setup_screens.dart';
 
 class PendingScreen extends ConsumerStatefulWidget {
   const PendingScreen({super.key});
@@ -94,7 +95,11 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
   }
 }
 
-final _rejectionProvider = FutureProvider.autoDispose<List<String>>((ref) => ref.read(vendorRepoProvider).rejectionNotes());
+final _rejectionProvider = FutureProvider.autoDispose<(List<String>, KycGaps)>((ref) async {
+  final repo = ref.read(vendorRepoProvider);
+  final notes = await repo.rejectionNotes();
+  return (notes, (await repo.flags()).gaps);
+});
 
 class RejectedScreen extends ConsumerWidget {
   const RejectedScreen({super.key});
@@ -104,9 +109,28 @@ class RejectedScreen extends ConsumerWidget {
     final d = ref.watch(draftProvider);
     // After an app restart the draft is empty: show the same reasons and prefill the form.
     final biz = d.serve == null || d.needsBiz;
-    final notes = ref.watch(_rejectionProvider).value ?? const [];
+    final info = ref.watch(_rejectionProvider);
+    final (notes, gaps) = info.value ?? (const <String>[], const KycGaps());
     // The server says why; the sample reasons are only for the mock.
-    final reasons = ref.watch(catalogProvider).server ? notes : [for (final r in ['r1', 'r2', if (biz) 'r3']) ref.t(r)];
+    final server = ref.watch(catalogProvider).server;
+    final reasons = server ? notes : [for (final r in ['r1', 'r2', if (biz) 'r3']) ref.t(r)];
+    Future<void> editDetails() async {
+      final n = ref.read(draftProvider.notifier);
+      if (ref.read(catalogProvider).server) {
+        try {
+          final sent = await ref.read(vendorRepoProvider).sentDraft();
+          if (sent != null) n.update((_) => sent.copyWith(fixes: {'resubmit'}));
+        } catch (e) {
+          if (context.mounted) showToast(context, ref.errText(e));
+          return;
+        }
+      } else {
+        if (ref.read(draftProvider).serve == null) n.prefill();
+        n.update((s) => s.copyWith(fixes: {'loc', 'shop', if (s.needsBiz) 'gst'}));
+      }
+      if (context.mounted) context.go('/review');
+    }
+
     return FlowScaffold(
       topPad: Sp.s10,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -117,27 +141,18 @@ class RejectedScreen extends ConsumerWidget {
         Text(ref.t('rjB'), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
         const SizedBox(height: Sp.s6),
         for (final r in reasons) Padding(padding: const EdgeInsets.only(bottom: Sp.s2), child: MessageBanner(kind: MsgKind.error, body: r)),
+        if (info.hasError)
+          MessageBanner(kind: MsgKind.error, body: ref.errText(info.error!), action: TextBtn(label: ref.t('retry'), onPressed: () => ref.invalidate(_rejectionProvider)))
+        else if (server && info.hasValue && reasons.isEmpty && !gaps.needsDocs)
+          MessageBanner(kind: MsgKind.error, body: ref.ta('rjNone')),
+        // Not when everything is in place: the reason may be about the shop details.
+        if (server && !gaps.ready) KycNeeds(gaps),
       ]),
       footer: Column(mainAxisSize: MainAxisSize.min, children: [
-        PrimaryButton(
-          label: ref.t('fixGo'),
-          onPressed: () async {
-            final n = ref.read(draftProvider.notifier);
-            if (ref.read(catalogProvider).server) {
-              try {
-                final sent = await ref.read(vendorRepoProvider).sentDraft();
-                if (sent != null) n.update((_) => sent.copyWith(fixes: {'resubmit'}));
-              } catch (e) {
-                if (context.mounted) showToast(context, ref.errText(e));
-                return;
-              }
-            } else {
-              if (ref.read(draftProvider).serve == null) n.prefill();
-              n.update((s) => s.copyWith(fixes: {'loc', 'shop', if (s.needsBiz) 'gst'}));
-            }
-            if (context.mounted) context.go('/review');
-          },
-        ),
+        // Files our team asked for are sent from the documents screen; shop details are fixed on the review screen.
+        PrimaryButton(label: ref.t('fixGo'), onPressed: gaps.needsDocs ? () => openKyc(context, ref) : editDetails),
+        if (server)
+          TextBtn(label: ref.ta(gaps.needsDocs ? 'rjEdit' : 'kdFix'), fullWidth: true, onPressed: gaps.needsDocs ? editDetails : () => openKyc(context, ref)),
         if (ref.watch(supportPhoneProvider).value case final support?)
           TextBtn(label: ref.t('help'), icon: Icons.chat_bubble_outline, fullWidth: true, onPressed: () => openWhatsApp(context, ref, support)),
       ]),

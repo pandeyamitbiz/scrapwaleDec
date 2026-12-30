@@ -3,10 +3,32 @@ enum Serve { household, industry, both }
 /// `incomplete`: signed up, KYC not sent yet (the vendor can do it later).
 enum KycStatus { none, incomplete, pending, rejected, approved }
 
+/// What still stands between the shop and approval, worked out by the server.
+class KycGaps {
+  const KycGaps({this.missing = const [], this.redo = const [], this.needsUpi = false, this.ready = false});
+  factory KycGaps.fromJson(Map<String, dynamic>? j) => j == null
+      ? const KycGaps()
+      : KycGaps(
+          missing: (j['missing'] as List? ?? const []).cast<String>(),
+          redo: (j['redo'] as List? ?? const []).cast<String>(),
+          needsUpi: j['needsUpi'] as bool? ?? false,
+          ready: j['ready'] as bool? ?? false,
+        );
+
+  /// Files never uploaded, and files our team asked to take again.
+  final List<String> missing, redo;
+  final bool needsUpi;
+
+  /// Every file is uploaded: only "Send KYC for review" is left.
+  final bool ready;
+  bool get needsDocs => missing.isNotEmpty || redo.isNotEmpty;
+}
+
 /// What decides the Pending screen: the one-time setup fee and whether KYC is in. Server-driven.
 class VendorFlags {
-  const VendorFlags({this.feeAmount = 0, this.feePaid = true, this.kycComplete = true, this.skipped = false, this.pending = false});
+  const VendorFlags({this.feeAmount = 0, this.feePaid = true, this.kycComplete = true, this.skipped = false, this.pending = false, this.gaps = const KycGaps()});
   final int feeAmount;
+  final KycGaps gaps;
   final bool feePaid, kycComplete, skipped, pending;
   bool get feeDue => feeAmount > 0 && !feePaid;
 }

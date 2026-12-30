@@ -104,7 +104,7 @@ void main() {
     await auth.sendOtp('9876543210');
     await auth.verifyOtp('9876543210', '123456');
     expect(await auth.hasSession(), isTrue);
-    await c.read(vendorRepoProvider).requestDeletion();
+    await c.read(vendorRepoProvider).requestDeletion(reason: 'other');
     await auth.signOut();
     expect(await auth.hasSession(), isFalse);
   });

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { OPEN_STATES, addEvent, createOrder, matchOrder } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
+import { dataUrl } from '../vendor/files.js';
 import { body, appStatus, canCancel, requireProfile, segmentOf, text } from './common.js';
 
 const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
@@ -16,6 +17,10 @@ export const CANCEL_REASONS: Record<string, string> = {
   rate_low: 'Rate is too low',
   other: 'Other',
 };
+
+/** The scrap photos the vendors took on this order. Only this table kind: it also holds identity documents. */
+const photoSql = `select u.id from vendor_uploads u join order_assignments a on a.id = u.assignment_id
+  where a.order_id = $1 and u.kind = 'pickup_photo' order by u.uploaded_at, u.id`;
 
 /** The order as the customer sees it. Money is in paise. */
 export async function orderView(db: Db, o: any, cancelUntil: string) {
@@ -34,8 +39,9 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
   const adminReview = searching && (!!o.needs_admin || !!o.escalated_at);
   const left = searching && !adminReview && o.wait_ends_at ? Math.max(0, Math.ceil((new Date(o.wait_ends_at).getTime() - Date.now()) / 1000)) : null;
   const total = o.wait_ends_at ? Math.round((new Date(o.wait_ends_at).getTime() - new Date(o.created_at).getTime()) / 1000) : null;
+  const photos = (await db.query(photoSql, [o.id])).rows.map((r) => r.id as string);
   return {
-    id: o.id, segment: o.segment, status: appStatus(o.status), raw: o.status,
+    id: o.id, segment: o.segment, status: appStatus(o.status), raw: o.status, photos,
     waitLeftS: left, waitTotalS: total, adminReview: adminReview || (searching && left === 0),
     slot: o.slot === 'ASAP' ? null : o.slot, slotAt: o.slot_at ? new Date(o.slot_at).toISOString() : null,
     createdAt: new Date(o.created_at).toISOString(),
@@ -79,6 +85,16 @@ export function orderRoutes(app: FastifyInstance) {
     const rows = (await pool.query(
       `select o.* from orders o join customers c on c.id = o.customer_id where c.user_id = $1 order by o.created_at desc, o.id desc limit 100`, [req.appUser!.userId])).rows;
     return { orders: await Promise.all(rows.map((o) => orderView(pool, o, until))) };
+  });
+
+  /** One scrap photo of the caller's own pickup, as a data URL so the app can show it with its normal signed-in request. */
+  app.get('/v1/customer/orders/:id/photos/:photoId', async (req) => {
+    const o = await own(pool, req, false);
+    const r = (await pool.query(
+      `select u.path, u.mime from vendor_uploads u join order_assignments a on a.id = u.assignment_id
+        where u.id = $1 and a.order_id = $2 and u.kind = 'pickup_photo'`, [String((req.params as any).photoId), o.id])).rows[0];
+    if (!r) throw notFound();
+    return { url: await dataUrl(r.path, r.mime), mime: r.mime as string };
   });
 
   app.get('/v1/customer/orders/:id', async (req) => orderView(pool, await own(pool, req, false), await cancelUntil(pool)));
@@ -164,13 +180,13 @@ export function orderRoutes(app: FastifyInstance) {
     return orderView(db, o, await cancelUntil(db));
   }));
 
-  /** What vendors said about this customer after pickups. */
+  /** What vendors rated this customer after pickups. Only stars and the profile: no vendor name, comment or date, so ratings stay anonymous. */
   app.get('/v1/customer/ratings', async (req) => {
     const rows = (await pool.query(
-      `select r.stars, r.comment, r.at, r.from_name, c.segment
+      `select r.stars, c.segment
          from ratings r join orders o on o.id = r.order_id join customers c on c.id = o.customer_id
         where c.user_id = $1 and r.direction = 'Vendor to customer' and r.status = 'Visible' order by r.at desc limit 200`, [req.appUser!.userId])).rows;
-    return { ratings: rows.map((r) => ({ stars: r.stars as number, comment: r.comment as string, at: new Date(r.at).toISOString(), from: r.from_name as string, segment: r.segment as string })) };
+    return { ratings: rows.map((r) => ({ stars: r.stars as number, segment: r.segment as string })) };
   });
 }
 
