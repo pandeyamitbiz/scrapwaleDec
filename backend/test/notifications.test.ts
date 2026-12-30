@@ -168,8 +168,8 @@ describe('CRM key upload', () => {
 describe('CRM live alerts', () => {
   it('announces an order that needs a vendor once, and lists it for the bell', async () => {
     const { alertCrmNoVendor, addClient } = await import('../src/notifications/adminStream.js');
-    await world(); // vendor A is far from nothing: use an unserved pincode so matching gives up
-    const id = await tx((db) => createOrder(db, { customerId: 'C1', pincode: '999999', lat: 28.5, lng: 77.0, items: [{ subtypeId: 'iron', estKg: 5 }] }));
+    await world(); // vendor A is far from nothing: use an unserved pincode far from every vendor so matching gives up
+    const id = await tx((db) => createOrder(db, { customerId: 'C1', pincode: '999999', lat: 12.9, lng: 77.6, items: [{ subtypeId: 'iron', estKg: 5 }] }));
     const got: string[] = [];
     const rm = addClient({ write: (s) => got.push(s), end: () => {} });
     expect(await alertCrmNoVendor()).toBe(1);

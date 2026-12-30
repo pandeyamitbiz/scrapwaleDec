@@ -89,13 +89,9 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
     `select idx from order_items where order_id = $1 and assignment_id is null order by idx`, [orderId])).rows.map((r) => r.idx);
   if (!pending.length) { await refreshOrder(db, orderId); return { offered: 0, unassigned: [] as number[] }; }
 
-  const pin = o.pincode ? (await db.query('select p.active as pa, z.active as za from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1', [o.pincode])).rows[0] : undefined;
-  if (!pin || !pin.pa || !pin.za) {
-    await db.query(`update orders set status = 'NoVendorFound', handled_by = 'Admin', needs_admin = true where id = $1`, [orderId]);
-    await addEvent(db, orderId, 'Pincode has no active zone. Waiting for an admin to assign a vendor', actor);
-    await emitToCustomerOf(db, orderId, 'order.no_vendor', 'none');
-    return { offered: 0, unassigned: pending };
-  }
+  // An order in an active city is always accepted. With no active zone for its pincode it still goes to the nearest
+  // online vendors of the city (see candidatesFor); only when none can take it does it wait for an admin.
+  const zoneless = !o.zone_id;
   if (o.handled_by === 'Admin') {
     await db.query('update orders set needs_admin = true where id = $1', [orderId]);
     await addEvent(db, orderId, 'Some items have no zone price. Waiting for an admin to set rates', actor);
@@ -104,7 +100,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
   const declined = (await db.query(`select distinct vendor_id from order_assignments where order_id = $1 and status in ('Declined','Expired')`, [orderId])).rows.map((r) => r.vendor_id);
   // Automatic matching only reaches vendors within the radius (default 10 km). An admin can pick anyone.
   const radius = await setting(db, 'match_radius_km', 10);
-  const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius });
+  const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius, adminOutsideZones: zoneless });
   const shortN = await setting(db, 'shortlist_size', 3);
   const maxSplit = await setting(db, 'max_split_vendors', 3);
   const timeout = await setting(db, 'offer_timeout_s', 300);
@@ -145,7 +141,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
   const unassigned = pending.filter((i) => !covered.has(i));
   if (!plan.length) {
     await db.query(`update orders set status = 'NoVendorFound' where id = $1`, [orderId]);
-    await addEvent(db, orderId, 'No vendor found for this pincode', actor);
+    await addEvent(db, orderId, zoneless ? 'No vendor found in this city. Waiting for an admin to assign one' : 'No vendor found for this pincode', actor);
     await emitToCustomerOf(db, orderId, 'order.no_vendor', 'none');
   } else {
     await db.query(`update orders set status = 'Searching' where id = $1`, [orderId]);
@@ -255,7 +251,8 @@ export async function createOrder(db: PoolClient, input: {
     // No zone for this pincode: show the lowest price in the city as an estimate. The order still goes to an admin, who sets the real rate.
     lines.push({ s, kg: it.estKg, rate, est: rate || await cityRate(db, input.city ?? pin?.city ?? cust.city ?? null, it.subtypeId, cust.segment) });
   }
-  const priced = served && lines.every((l) => l.rate > 0);
+  // Outside every zone the city estimate is the rate, so the order can still go to vendors automatically.
+  const priced = lines.every((l) => (served ? l.rate : l.est) > 0);
   const est = lines.reduce((a, l) => a + Math.round(l.kg * l.est), 0);
   await db.query(
     `insert into orders (id, customer_id, customer, phone, segment, city, area, status, slot, estimate_paise, lat, lng, pincode, zone_id, zone_name, zone_why, handled_by, needs_admin)
@@ -265,7 +262,7 @@ export async function createOrder(db: PoolClient, input: {
       served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced]);
   let idx = 0;
   for (const l of lines) await db.query(
-    'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise, unit) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, l.rate, l.s.unit ?? 'kg']);
+    'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise, unit) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, served ? l.rate : l.est, l.s.unit ?? 'kg']);
   await db.query("update orders set wait_ends_at = now() + ($2 || ' seconds')::interval where id = $1", [id, String(await setting(db, 'customer_wait_s', 600))]);
   await addEvent(db, id, 'Created', 'Customer');
   await db.query('update customers set orders = orders + 1 where id = $1', [cust.id]);
