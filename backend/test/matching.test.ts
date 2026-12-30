@@ -93,17 +93,15 @@ describe('pincode matching', () => {
     await pool.query(`update orders set status = 'Enroute' where id = $1`, [id]); // pickup continues; nothing in matching pulls the order back
     expect((await order(id)).vendor_id).toBe('GRACE');
   });
-  it('sends an order from an unknown pincode to an admin', async () => {
+  it('offers an order from an unknown pincode of an active city to a vendor of that city', async () => {
     await addVendor('V1');
     const id = await place(['news'], { pincode: '999999' });
-    expect(await order(id)).toMatchObject({ status: 'NoVendorFound', handled_by: 'Admin', needs_admin: true, zone_id: null });
+    expect(await order(id)).toMatchObject({ status: 'Searching', handled_by: 'Auto', zone_id: null });
+    expect((await asg(id))[0].vendor_id).toBe('V1');
   });
-  it('lets an admin hand an out-of-zone pickup to a vendor in the same city, but automatic matching does not', async () => {
-    await addVendor('V1');
+  it('sends an order from an unknown pincode to an admin when no vendor can take it', async () => {
     const id = await place(['news'], { pincode: '999999' });
-    expect(await asg(id)).toHaveLength(0);
-    await tx((db) => adminAssign(db, id, 'V1', [], 'ops@t.test'));
-    expect((await order(id)).status).toBe('Assigned');
+    expect(await order(id)).toMatchObject({ status: 'NoVendorFound', needs_admin: true, zone_id: null });
   });
   it('rematch withdraws old offers and plans again', async () => {
     const id = await place(['news']);
