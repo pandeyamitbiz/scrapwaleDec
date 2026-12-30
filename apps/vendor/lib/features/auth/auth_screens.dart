@@ -255,12 +255,12 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     };
     final mm = '0:${_left.toString().padLeft(2, '0')}';
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('ot'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
         Text(ref.t('ob', {'p': _mask(ref.watch(phoneProvider))}), style: context.tt.bodyLarge!.copyWith(color: c.textMuted)),
-        TextBtn(label: ref.t('chg'), onPressed: () => context.pop()),
+        TextBtn(label: ref.t('chg'), onPressed: () => context.goBack()),
         const SizedBox(height: Sp.s2),
         OtpInput(
           key: _otp,
@@ -282,7 +282,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                 : TextBtn(label: ref.t('resend'), onPressed: _resend),
           ),
       ]),
-      footer: locked ? PrimaryButton(label: ref.t('chg'), onPressed: () => context.pop()) : PrimaryButton(label: ref.t('verify'), loading: _verifying, onPressed: _verify),
+      footer: locked ? PrimaryButton(label: ref.t('chg'), onPressed: () => context.goBack()) : PrimaryButton(label: ref.t('verify'), loading: _verifying, onPressed: _verify),
     );
   }
 }

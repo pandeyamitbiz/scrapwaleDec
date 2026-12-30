@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:go_router/go_router.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
 import 'package:latlong2/latlong.dart';
 
@@ -245,7 +244,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final addr = more.isEmpty ? _addr : '$more, $_addr';
     final place = PickedPlace(addr, _pin.text, _center.latitude, _center.longitude);
     ref.read(draftProvider.notifier).update((s) => s.copyWith(addr: place.addr, pincode: place.pincode, lat: place.lat, lng: place.lng));
-    context.pop();
+    context.goBack();
   }
 
   Widget _googleMap() => gm.GoogleMap(
@@ -362,7 +361,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               top: MediaQuery.paddingOf(context).top + Sp.s2,
               child: Column(children: [
                 Row(children: [
-                  roundBtn(Icons.arrow_back, () => context.pop()),
+                  roundBtn(Icons.arrow_back, () => context.goBack()),
                   const SizedBox(width: Sp.s2),
                   Expanded(
                     child: Material(

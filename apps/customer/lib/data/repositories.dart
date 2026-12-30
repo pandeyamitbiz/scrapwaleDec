@@ -298,6 +298,8 @@ class AddressesController extends Notifier<List<Address>> {
     house: a['house'] as String? ?? '',
     floor: a['floor'] as String? ?? '',
     landmark: a['landmark'] as String? ?? '',
+    lat: (a['lat'] as num?)?.toDouble(),
+    lng: (a['lng'] as num?)?.toDouble(),
   );
 
   Future<void> load() async {
@@ -329,6 +331,38 @@ class AddressesController extends Notifier<List<Address>> {
       if (landmark.isNotEmpty) 'landmark': landmark,
     }));
     state = [...state, a];
+    return a;
+  }
+
+  /// Changes a saved address. Same checks as [add]; throws [ApiException] `not_served` when the new pincode is not served.
+  Future<Address> update(
+    String id, {
+    required String label,
+    required String line,
+    required String pincode,
+    double? lat,
+    double? lng,
+    String house = '',
+    String floor = '',
+    String landmark = '',
+    bool makeDefault = false,
+  }) async {
+    final seg = state.firstWhere((e) => e.id == id).profile;
+    final a = _from({
+      ...await _api.post('addresses/$id', {
+        'label': label,
+        'line': line,
+        'pincode': pincode,
+        'lat': ?lat,
+        'lng': ?lng,
+        'house': house,
+        'floor': floor,
+        'landmark': landmark,
+        if (makeDefault) 'makeDefault': true,
+      }),
+      'segment': seg == Profile.industry ? 'Industry' : 'Household',
+    });
+    await load();
     return a;
   }
 

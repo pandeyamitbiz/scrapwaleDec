@@ -98,8 +98,13 @@ class Address {
     this.house = '',
     this.floor = '',
     this.landmark = '',
+    this.lat,
+    this.lng,
   });
   final String id, label, line, area, pincode;
+
+  /// Where the pin was dropped on the map; needed to edit the address.
+  final double? lat, lng;
 
   /// What the customer typed on top of the map pin.
   final String house, floor, landmark;

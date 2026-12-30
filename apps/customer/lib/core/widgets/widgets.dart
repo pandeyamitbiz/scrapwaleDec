@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../i18n/strings.dart';
@@ -1511,4 +1512,10 @@ class _StarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StarPainter o) => o.color != color || o.filled != filled;
+}
+
+/// Back that never dead-ends: pops when there is a page below, otherwise lands on Home.
+/// A bare `context.pop()` does nothing (or throws) after a `go()`, a notification tap or a restored route.
+extension SafeBack on BuildContext {
+  void goBack() => canPop() ? pop() : go('/home');
 }

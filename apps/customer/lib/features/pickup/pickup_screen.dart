@@ -123,7 +123,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
       _err = '';
       switch (_step) {
         case _Step.scrap || _Step.gate:
-          context.pop();
+          context.goBack();
         case _Step.addr:
           _step = _Step.scrap;
         case _Step.when:
@@ -252,7 +252,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   Widget _close() => IconBtn(
     icon: LucideIcons.x,
     label: ref.t('rpClose'),
-    onTap: () => context.pop(),
+    onTap: () => context.goBack(),
   );
 
   Widget _heading(String t, String b) => Column(
@@ -506,7 +506,10 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         for (final a in list)
           Padding(
             padding: const EdgeInsets.only(top: Sp.s2),
-            child: OptionTile(
+            child: Stack(
+              alignment: Alignment.centerRight,
+              children: [
+                OptionTile(
               selected: _addrId == a.id,
               small: true,
               iconSize: 16,
@@ -518,6 +521,21 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
                 _addrId = a.id;
                 _err = '';
               }),
+                ),
+                // Change the address without leaving the booking.
+                Padding(
+                  padding: const EdgeInsets.only(right: Sp.s10),
+                  child: IconBtn(
+                    icon: LucideIcons.pencil,
+                    size: 18,
+                    label: ref.t('adEdit'),
+                    onTap: () async {
+                      final r = await context.push<Address>('/add-address', extra: a);
+                      if (r != null && mounted) setState(() => _addrId = r.id);
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
         Padding(
@@ -763,7 +781,16 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+        // System back steps through the booking (review > time > address > scrap) instead of leaving it from step 2.
+        canPop: _step == _Step.scrap || _step == _Step.gate,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _back();
+        },
+        child: _content(context),
+      );
+
+  Widget _content(BuildContext context) {
     final cs = ref.watch(customerProvider);
     ref.watch(langProvider);
     if (_step == _Step.gate) return _gate();

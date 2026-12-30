@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
@@ -64,7 +63,7 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
     }
     if (!mounted) return;
     showToast(context, ref.t('rsDone'));
-    context.pop();
+    context.goBack();
   }
 
   @override
@@ -75,7 +74,7 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
         .firstOrNull;
     final bar = Row(
       children: [
-        BackBtn(onTap: () => context.pop()),
+        BackBtn(onTap: () => context.goBack()),
         Text(ref.t('rsT'), style: context.tt.labelLarge),
       ],
     );
@@ -124,7 +123,7 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
                 context,
                 ref,
                 o,
-                onCancelled: () => context.pop(),
+                onCancelled: () => context.goBack(),
               ),
             ),
           ),

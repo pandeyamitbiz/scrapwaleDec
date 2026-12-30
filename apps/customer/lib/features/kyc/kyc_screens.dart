@@ -63,7 +63,7 @@ class _KycScreenState extends ConsumerState<KycScreen> {
       .where((a) => a.profile == Profile.industry)
       .toList();
 
-  void _leave() => context.canPop() ? context.pop() : context.go('/home');
+  void _leave() => context.canPop() ? context.goBack() : context.go('/home');
 
   void _back() {
     if (_step <= 1) {

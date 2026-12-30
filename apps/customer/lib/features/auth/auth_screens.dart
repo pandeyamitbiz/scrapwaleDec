@@ -153,7 +153,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   Widget build(BuildContext context) {
     return FlowScaffold(
       center: true,
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -323,7 +323,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     final mm = '0:${_left.toString().padLeft(2, '0')}';
     return FlowScaffold(
       center: true,
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -339,7 +339,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             child: TextBtn(
               label: ref.t('chg'),
               flush: true,
-              onPressed: () => context.pop(),
+              onPressed: () => context.goBack(),
             ),
           ),
           const SizedBox(height: Sp.s4),
@@ -373,7 +373,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         ],
       ),
       footer: locked
-          ? PrimaryButton(label: ref.t('chg'), onPressed: () => context.pop())
+          ? PrimaryButton(label: ref.t('chg'), onPressed: () => context.goBack())
           : PrimaryButton(
               label: ref.t('verify'),
               loading: _verifying,

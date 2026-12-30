@@ -199,7 +199,7 @@ class OrderDetailScreen extends ConsumerWidget {
     final o = ref.watch(ordersProvider).where((e) => e.id == id).firstOrNull;
     final bar = Row(
       children: [
-        BackBtn(onTap: () => context.pop()),
+        BackBtn(onTap: () => context.goBack()),
         Text(ref.t('dTitle'), style: context.tt.labelLarge),
       ],
     );

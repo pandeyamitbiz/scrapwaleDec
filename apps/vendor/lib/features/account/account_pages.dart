@@ -226,7 +226,7 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
         );
 
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('mpT'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
@@ -275,10 +275,10 @@ class ShopDetailsScreen extends ConsumerWidget {
     return async.when(
       data: (d) => _ShopForm(initial: d),
       loading: () => FlowScaffold(
-        leading: BackBtn(onTap: () => context.pop()),
+        leading: BackBtn(onTap: () => context.goBack()),
         body: const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16)]),
       ),
-      error: (_, _) => FlowScaffold(leading: BackBtn(onTap: () => context.pop()), body: _errorBlock(ref, 'errT', () => ref.invalidate(shopDetailsProvider))),
+      error: (_, _) => FlowScaffold(leading: BackBtn(onTap: () => context.goBack()), body: _errorBlock(ref, 'errT', () => ref.invalidate(shopDetailsProvider))),
     );
   }
 }
@@ -338,7 +338,7 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
       return;
     }
     if (!_dirty) {
-      context.pop();
+      context.goBack();
       return;
     }
     setState(() {
@@ -352,7 +352,7 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
       ref.invalidate(accountProvider);
       ref.read(homeProvider.notifier).setNames(cur.shop.trim(), cur.owner.trim());
       showToast(context, ref.t(recheck ? 'sdRecheck' : 'sdSaved'));
-      context.pop();
+      context.goBack();
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
@@ -368,7 +368,7 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
     if (stay) {
       _stopEditing();
     } else {
-      context.pop();
+      context.goBack();
     }
   }
 
@@ -385,7 +385,7 @@ class _ShopFormState extends ConsumerState<_ShopForm> {
         if (!didPop) _leave();
       },
       child: FlowScaffold(
-        leading: BackBtn(onTap: () => _dirty ? _leave() : context.pop()),
+        leading: BackBtn(onTap: () => _dirty ? _leave() : context.goBack()),
         body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text(ref.t('aShop'), style: context.tt.titleLarge)),
@@ -493,7 +493,7 @@ class NotificationsScreen extends ConsumerWidget {
         );
 
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('nfT'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
@@ -566,7 +566,7 @@ class _KycDocsScreenState extends ConsumerState<KycDocsScreen> {
     final c = context.c;
     final async = ref.watch(kycDocsProvider);
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: async.when(
         loading: () => const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16)]),
         error: (_, _) => _errorBlock(ref, 'errT', () => ref.invalidate(kycDocsProvider)),

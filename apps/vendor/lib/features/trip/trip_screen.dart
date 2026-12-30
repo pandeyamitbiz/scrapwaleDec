@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
@@ -309,7 +308,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
 
     if (s.loading) {
       return shell(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        bar(ref.t('trT'), () => context.pop()),
+        bar(ref.t('trT'), () => context.goBack()),
         const Padding(
           padding: EdgeInsets.all(Sp.s4),
           child: Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16 * 2), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16)]),
@@ -318,7 +317,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     }
     if (s.error || p == null) {
       return shell(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        bar(ref.t('trT'), () => context.pop()),
+        bar(ref.t('trT'), () => context.goBack()),
         Padding(
           padding: const EdgeInsets.all(Sp.s4),
           child: Column(children: [
@@ -359,7 +358,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     if (await ref.read(tripProvider.notifier).release()) {
       if (!mounted) return;
       showToast(context, ref.t('trReleased'));
-      context.pop();
+      context.goBack();
     } else {
       _fail();
     }
@@ -486,13 +485,13 @@ class _StageView extends ConsumerWidget {
       PickupStatus.arrived => PrimaryButton(label: ref.t('trWeigh'), icon: Icons.scale_outlined, onPressed: ctl.beginWeigh),
       PickupStatus.verifying => PrimaryButton(label: ref.t('trPaid'), icon: Icons.payments_outlined, loading: s.busy, onPressed: confirmPaid),
       PickupStatus.disputed => null,
-      _ => PrimaryButton(label: ref.t('trBack'), onPressed: () => context.pop()),
+      _ => PrimaryButton(label: ref.t('trBack'), onPressed: () => context.goBack()),
     };
 
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(Sp.s2, Sp.s2, Sp.s4, 0),
-        child: Row(children: [BackBtn(onTap: () => context.pop()), Expanded(child: Text(ref.t('trT'), style: context.tt.labelLarge))]),
+        child: Row(children: [BackBtn(onTap: () => context.goBack()), Expanded(child: Text(ref.t('trT'), style: context.tt.labelLarge))]),
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [

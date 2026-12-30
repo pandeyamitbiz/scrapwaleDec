@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/developer_credit.dart';
 import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
@@ -403,7 +404,7 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
 /// Sub-screen bar: back + title (prototype `acSub`).
 Widget _subBar(WidgetRef ref, BuildContext context, String title) => Row(
   children: [
-    BackBtn(onTap: () => context.pop()),
+    BackBtn(onTap: () => context.goBack()),
     Text(title, style: context.tt.labelLarge),
   ],
 );
@@ -411,6 +412,27 @@ Widget _subBar(WidgetRef ref, BuildContext context, String title) => Row(
 /// Prototype `view==='addr'`.
 class AddressesScreen extends ConsumerWidget {
   const AddressesScreen({super.key});
+
+  Future<void> _confirmDelete(BuildContext context, WidgetRef ref, Address a) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ref.t('adDelQ')),
+        content: Text(ref.t('adDelB')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ref.t('adCancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ref.t('adDel'))),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await ref.read(addressesProvider.notifier).remove(a.id);
+      } on ApiException {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ref.t('errT'))));
+      }
+    }
+  }
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = ref.watch(customerProvider);
@@ -441,13 +463,30 @@ class AddressesScreen extends ConsumerWidget {
                 icon: LucideIcons.mapPin,
                 title: a.label,
                 sub: '${a.line}, ${a.area}',
-                trailing: a.isDefault
-                    ? StatusChip(
+                onTap: () => context.push('/add-address', extra: a),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (a.isDefault)
+                      StatusChip(
                         label: ref.t('adDef'),
                         bg: c.primarySubtle,
                         fg: c.primary,
-                      )
-                    : null,
+                      ),
+                    IconBtn(
+                      icon: LucideIcons.pencil,
+                      size: 18,
+                      label: ref.t('adEdit'),
+                      onTap: () => context.push('/add-address', extra: a),
+                    ),
+                    IconBtn(
+                      icon: LucideIcons.trash2,
+                      size: 18,
+                      label: ref.t('adDel'),
+                      onTap: () => _confirmDelete(context, ref, a),
+                    ),
+                  ],
+                ),
               ),
         ],
       ),

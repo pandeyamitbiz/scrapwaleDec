@@ -13,7 +13,7 @@ import '../../data/repositories.dart';
 import '../orders/orders_screen.dart';
 
 void _leave(BuildContext context) =>
-    context.canPop() ? context.pop() : context.go('/home');
+    context.canPop() ? context.goBack() : context.go('/home');
 
 /// Prototype `csSummary`: completed pickup, what was weighed, final total, rate card.
 class SummaryScreen extends ConsumerStatefulWidget {

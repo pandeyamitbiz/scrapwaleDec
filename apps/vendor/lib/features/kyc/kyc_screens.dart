@@ -130,7 +130,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final errs = ref.read(catalogProvider).server ? d.validateServer() : d.validateShop();
     setState(() => _e = errs);
     if (errs.isNotEmpty) return;
-    widget.editing ? context.pop() : context.push('/categories');
+    widget.editing ? context.goBack() : context.push('/categories');
   }
 
   String? _err(String k) => _e[k] == null ? null : ref.ta(_e[k]!);
@@ -144,7 +144,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final biz = d.needsBiz || (server && d.vendorType == 'Business');
     const steps = 3;
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 1, 'm': steps}), style: context.tt.bodySmall)),
       progress: widget.editing ? null : 1 / steps,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -374,7 +374,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
     final server = catalog.server;
     const steps = 3;
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       trailing: widget.editing ? null : Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': 2, 'm': steps}), style: context.tt.bodySmall)),
       progress: widget.editing ? null : 2 / steps,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -397,7 +397,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             setState(() => _err = true);
             return;
           }
-          widget.editing ? context.pop() : context.push('/review');
+          widget.editing ? context.goBack() : context.push('/review');
         },
       ),
     );
@@ -483,7 +483,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final server = ref.watch(catalogProvider).server;
     const steps = 3;
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       trailing: Padding(padding: const EdgeInsets.only(right: Sp.s4), child: Text(ref.t('step', {'n': steps, 'm': steps}), style: context.tt.bodySmall)),
       progress: 1,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -573,7 +573,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     final d = ref.watch(draftProvider);
     final c = context.c;
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       trailing: null,
       progress: null,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

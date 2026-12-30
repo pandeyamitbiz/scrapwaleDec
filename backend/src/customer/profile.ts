@@ -112,8 +112,8 @@ export function profileRoutes(app: FastifyInstance) {
     if ((await db.query('select count(*)::int as n from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rows[0].n >= 10) throw bad('You can save up to 10 addresses.');
     const first = !(await db.query('select 1 from customer_addresses where customer_id = $1 and deleted_at is null', [profile.id])).rowCount;
     const id = newId('A');
-    // The pin the customer dropped on the map is required: it must be in India and, for a pincode with a known centre, within 40 km of it.
-    const good = inIndia && (p.lat === null || p.lng === null || km({ lat: pinLat, lng: pinLng }, { lat: p.lat, lng: p.lng }) <= 40);
+    // The pin the customer dropped on the map is required: it must be in India and, for a pincode with a known centre, within 80 km (rural pincodes cover a wide area) of it.
+    const good = inIndia && (p.lat === null || p.lng === null || km({ lat: pinLat, lng: pinLng }, { lat: p.lat, lng: p.lng }) <= 80);
     if (!good) throw new HttpError(400, 'Pick the pickup spot on the map. Search for a place or move the pin to your door.', 'pin_required');
     await db.query(
       'insert into customer_addresses (id, customer_id, label, line, pincode, lat, lng, is_default, house, floor, landmark, city, area) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
@@ -121,6 +121,33 @@ export function profileRoutes(app: FastifyInstance) {
     if (!profile.city) await db.query('update customers set city = $2 where id = $1', [profile.id, p.city]);
     const a = (await db.query('select * from customer_addresses where id = $1', [id])).rows[0];
     return addressRow(a, segment, p.area, p.city);
+  }));
+
+  /** Edit a saved address: same checks as adding one. Pickups already booked keep the address they were booked with. */
+  app.post('/v1/customer/addresses/:id', async (req) => tx(async (db) => {
+    const b = body(req);
+    const a = (await db.query(
+      `select a.*, c.segment from customer_addresses a join customers c on c.id = a.customer_id where a.id = $1 and c.user_id = $2 and a.deleted_at is null for update of a`,
+      [String((req.params as any).id), req.appUser!.userId])).rows[0];
+    if (!a) throw new HttpError(404, 'Address not found.', 'not_found');
+    const label = text(b.label, 30), line = text(b.line, 200), pin = text(b.pincode, 6);
+    if (!label) throw bad('Pick a name for this address.');
+    if (line.length < 3) throw bad('Enter the house or flat and street.');
+    const pinLat = Number(b.lat), pinLng = Number(b.lng);
+    const inIndia = Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98;
+    const p = await resolvePlace(db, pin, inIndia ? { lat: pinLat, lng: pinLng } : null);
+    if (!p) throw new HttpError(422, 'We do not pick up from this pincode yet.', 'not_served');
+    const good = inIndia && (p.lat === null || p.lng === null || km({ lat: pinLat, lng: pinLng }, { lat: p.lat, lng: p.lng }) <= 80);
+    if (!good) throw new HttpError(400, 'Pick the pickup spot on the map. Search for a place or move the pin to your door.', 'pin_required');
+    await db.query(
+      'update customer_addresses set label=$2, line=$3, pincode=$4, lat=$5, lng=$6, house=$7, floor=$8, landmark=$9, city=$10, area=$11 where id=$1',
+      [a.id, label, line, pin, pinLat, pinLng, text(b.house, 60) || null, text(b.floor, 30) || null, text(b.landmark, 80) || null, p.city, p.area]);
+    if (b.makeDefault === true && !a.is_default) {
+      await db.query('update customer_addresses set is_default = false where customer_id = $1', [a.customer_id]);
+      await db.query('update customer_addresses set is_default = true where id = $1', [a.id]);
+    }
+    const out = (await db.query('select * from customer_addresses where id = $1', [a.id])).rows[0];
+    return addressRow(out, a.segment, p.area, p.city);
   }));
 
   app.post('/v1/customer/addresses/:id/delete', async (req) => tx(async (db) => {

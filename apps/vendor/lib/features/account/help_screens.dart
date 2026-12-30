@@ -105,7 +105,7 @@ class HelpScreen extends ConsumerWidget {
         );
 
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('aHelp'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s4),
@@ -174,7 +174,7 @@ class _NewRequestState extends ConsumerState<NewRequestScreen> {
       if (!mounted) return;
       ref.invalidate(ticketsProvider);
       showToast(context, ref.t('hpSent'));
-      context.pop();
+      context.goBack();
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
@@ -187,7 +187,7 @@ class _NewRequestState extends ConsumerState<NewRequestScreen> {
   Widget build(BuildContext context) {
     final c = context.c;
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('hpNewT'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
@@ -253,9 +253,9 @@ class TicketScreen extends ConsumerWidget {
     final async = ref.watch(ticketProvider(id));
 
     return async.when(
-      loading: () => FlowScaffold(leading: BackBtn(onTap: () => context.pop()), body: const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16 * 2)])),
+      loading: () => FlowScaffold(leading: BackBtn(onTap: () => context.goBack()), body: const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16 * 2)])),
       error: (_, _) => FlowScaffold(
-        leading: BackBtn(onTap: () => context.pop()),
+        leading: BackBtn(onTap: () => context.goBack()),
         body: Column(children: [
           MessageBanner(kind: MsgKind.error, title: ref.t('errT'), body: ref.t('errB')),
           const SizedBox(height: Sp.s4),
@@ -264,10 +264,10 @@ class TicketScreen extends ConsumerWidget {
       ),
       data: (t) {
         if (t == null) {
-          return FlowScaffold(leading: BackBtn(onTap: () => context.pop()), body: MessageBanner(kind: MsgKind.warning, body: ref.t('hpGone')));
+          return FlowScaffold(leading: BackBtn(onTap: () => context.goBack()), body: MessageBanner(kind: MsgKind.warning, body: ref.t('hpGone')));
         }
         return FlowScaffold(
-          leading: BackBtn(onTap: () => context.pop()),
+          leading: BackBtn(onTap: () => context.goBack()),
           body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(ref.t('tp_${t.topic}'), style: context.tt.titleLarge),
             const SizedBox(height: Sp.s2),

@@ -33,7 +33,10 @@ const _tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 /// The same sheet then asks only for house number, floor and a landmark: one screen, not two steps.
 /// Pops with the saved [Address].
 class AddAddressScreen extends ConsumerStatefulWidget {
-  const AddAddressScreen({super.key});
+  const AddAddressScreen({super.key, this.edit});
+
+  /// Set to change a saved address instead of adding one.
+  final Address? edit;
   @override
   ConsumerState<AddAddressScreen> createState() => _AddAddressScreenState();
 }
@@ -77,7 +80,19 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _locate(silent: true));
+    final e = widget.edit;
+    if (e != null && e.lat != null && e.lng != null) {
+      _center = LatLng(e.lat!, e.lng!);
+      _placed = true;
+      _house.text = e.house;
+      _floor.text = e.floor;
+      _landmark.text = e.landmark;
+      _pin.text = e.pincode;
+      _lab = const ['rpLHome', 'rpLWork', 'rpLOther'].indexWhere((k) => ref.t(k) == e.label).clamp(0, 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _resolve(_center));
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _locate(silent: true));
+    }
   }
 
   @override
@@ -315,17 +330,30 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     final cs = ref.read(customerProvider);
     const labs = ['rpLHome', 'rpLWork', 'rpLOther'];
     try {
-      final a = await ref.read(addressesProvider.notifier).add(
-        label: ref.t(labs[_lab]),
-        line: _line(),
-        pincode: pin,
-        profile: cs.active,
-        lat: _center.latitude,
-        lng: _center.longitude,
-        house: _house.text.trim(),
-        floor: _floor.text.trim(),
-        landmark: _landmark.text.trim(),
-      );
+      final e = widget.edit;
+      final a = e != null
+          ? await ref.read(addressesProvider.notifier).update(
+              e.id,
+              label: ref.t(labs[_lab]),
+              line: _line(),
+              pincode: pin,
+              lat: _center.latitude,
+              lng: _center.longitude,
+              house: _house.text.trim(),
+              floor: _floor.text.trim(),
+              landmark: _landmark.text.trim(),
+            )
+          : await ref.read(addressesProvider.notifier).add(
+              label: ref.t(labs[_lab]),
+              line: _line(),
+              pincode: pin,
+              profile: cs.active,
+              lat: _center.latitude,
+              lng: _center.longitude,
+              house: _house.text.trim(),
+              floor: _floor.text.trim(),
+              landmark: _landmark.text.trim(),
+            );
       if (!mounted) return;
       hapticOk();
       context.pop(a);
@@ -334,12 +362,21 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       setState(() {
         _saving = false;
         if (e.code == 'not_served') _pinStatus = 'not_served';
-        _failMsg = e.code == 'not_served' ? '' : ref.t(e.status == 0 ? 'adNet' : 'errT');
+        // Say what the server said (pin too far from the pincode, missing field...) instead of a vague "can't connect".
+        _failMsg = e.code == 'not_served'
+            ? ''
+            : e.status == 0
+                ? ref.t('adNet')
+                : e.code == 'pin_required'
+                    ? ref.t('adPinReq')
+                    : (e.status == 400 || e.status == 422) && e.message.isNotEmpty
+                        ? e.message
+                        : ref.t('errT');
       });
     }
   }
 
-  void _back() => context.pop();
+  void _back() => context.goBack();
 
   // ---- widgets --------------------------------------------------------
   Widget _round(IconData icon, VoidCallback? onTap, {String? label}) {
@@ -691,7 +728,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
             ),
             if (_failMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: Sp.s3), child: FieldMsg(_failMsg)),
             const SizedBox(height: Sp.s4),
-            PrimaryButton(label: ref.t('rpSaveUse'), loading: _saving, onPressed: canGo ? _save : null),
+            PrimaryButton(label: ref.t(widget.edit != null ? 'adSaveEdit' : 'rpSaveUse'), loading: _saving, onPressed: canGo ? _save : null),
           ],
          ),
         ),

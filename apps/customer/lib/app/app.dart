@@ -86,7 +86,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/terms', (_) => const LegalScreen(privacy: false)),
       GoRoute(
         path: '/add-address',
-        pageBuilder: (_, s) => _page<Address>(s, const AddAddressScreen()),
+        pageBuilder: (_, s) => _page<Address>(s, AddAddressScreen(edit: s.extra is Address ? s.extra as Address : null)),
       ),
     ],
   );

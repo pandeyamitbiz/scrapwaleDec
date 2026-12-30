@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
@@ -77,7 +76,7 @@ class _ItemRequestState extends ConsumerState<ItemRequestScreen> {
         };
 
     return FlowScaffold(
-      leading: BackBtn(onTap: () => context.pop()),
+      leading: BackBtn(onTap: () => context.goBack()),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.tw('irT'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),

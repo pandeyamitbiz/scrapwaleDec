@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/i18n/strings.dart';
@@ -16,7 +15,7 @@ Widget _bar(WidgetRef ref, BuildContext context, String title) => Row(
     IconBtn(
       icon: LucideIcons.arrowLeft,
       label: ref.t('bk'),
-      onTap: () => context.pop(),
+      onTap: () => context.goBack(),
     ),
     Text(title, style: context.tt.labelLarge),
   ],

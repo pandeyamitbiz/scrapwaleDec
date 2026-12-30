@@ -22,7 +22,7 @@ const kSupportEmail = 'support@thescrapwale.com';
 /// Sub-screen bar: back + title (same as the account sub-screens).
 Widget _bar(BuildContext context, String title) => Row(
   children: [
-    BackBtn(onTap: () => context.pop()),
+    BackBtn(onTap: () => context.goBack()),
     Text(title, style: context.tt.labelLarge),
   ],
 );

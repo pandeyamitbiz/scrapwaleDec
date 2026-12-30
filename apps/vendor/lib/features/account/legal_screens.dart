@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
@@ -16,7 +15,7 @@ class LegalScreen extends ConsumerWidget {
     final p = privacy ? 'pv' : 'tm';
     return FlowScaffold(
       leading: Row(children: [
-        BackBtn(onTap: () => context.pop()),
+        BackBtn(onTap: () => context.goBack()),
         Text(ref.t(privacy ? 'lgT' : 'lgTT'), style: context.tt.labelLarge),
       ]),
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

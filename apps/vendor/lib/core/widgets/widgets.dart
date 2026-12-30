@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../i18n/strings.dart';
 import '../theme/app_theme.dart';
@@ -610,4 +611,10 @@ void showToast(BuildContext context, String msg) {
   final m = ScaffoldMessenger.of(context);
   m.hideCurrentSnackBar();
   m.showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
+}
+
+/// Back that never dead-ends: pops when there is a page below, otherwise lands on Home.
+/// A bare `context.pop()` does nothing (or throws) after a `go()`, a notification tap or a restored route.
+extension SafeBack on BuildContext {
+  void goBack() => canPop() ? pop() : go('/home');
 }
