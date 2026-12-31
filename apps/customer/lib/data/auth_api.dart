@@ -116,6 +116,35 @@ class ApiSession {
     }
   }
 
+  /// A signed-in GET that answers with a file (the invoice PDF). An expired access token is renewed once.
+  Future<List<int>> download(String path) async {
+    for (var attempt = 0;; attempt++) {
+      final token = await read(_kAccess);
+      final http.Response res;
+      try {
+        final req = http.Request('GET', Uri.parse('$kApiUrl$path'))..headers['authorization'] = 'Bearer $token';
+        res = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 60)));
+      } catch (_) {
+        throw const ApiException(0, 'network', 'Could not reach the server.');
+      }
+      if (res.statusCode == 401 && attempt == 0) {
+        await refresh();
+        continue;
+      }
+      if (res.statusCode >= 400) {
+        Object? data;
+        try {
+          data = jsonDecode(utf8.decode(res.bodyBytes));
+        } catch (_) {
+          data = null;
+        }
+        final map = data is Map<String, dynamic> ? data : <String, dynamic>{};
+        throw ApiException(res.statusCode, map['code'] as String? ?? 'error', map['message'] as String? ?? '');
+      }
+      return res.bodyBytes;
+    }
+  }
+
   /// A file goes up as the raw request body. An expired access token is renewed once.
   Future<void> upload(String path, List<int> bytes) async {
     for (var attempt = 0;; attempt++) {

@@ -4,6 +4,7 @@ import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { OPEN_STATES, addEvent, createOrder, matchOrder, radiusKm, unmatchedOrders, vendorsInRange } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
 import { dataUrl } from '../vendor/files.js';
+import { loadInvoice, invoicePdf } from './invoice.js';
 import { resolvePlace } from './locale.js';
 import { body, appStatus, canCancel, requireProfile, segmentOf, text } from './common.js';
 
@@ -111,6 +112,15 @@ export function orderRoutes(app: FastifyInstance) {
         where u.id = $1 and a.order_id = $2 and u.kind = 'pickup_photo'`, [String((req.params as any).photoId), o.id])).rows[0];
     if (!r) throw notFound();
     return { url: await dataUrl(r.path, r.mime), mime: r.mime as string };
+  });
+
+  /** The invoice of a completed pickup as a PDF, with the weights, rates, bonus, charges and what was paid. Made when asked for. */
+  app.get('/v1/customer/orders/:id/invoice', async (req, reply) => {
+    const o = await own(pool, req, false);
+    const inv = o.status === 'Completed' ? await loadInvoice(pool, o.id) : null;
+    if (!inv) throw new HttpError(409, 'Your invoice is ready once the pickup is complete.', 'not_completed');
+    const pdf = await invoicePdf(inv);
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `attachment; filename="Scrapwale-invoice-${o.id}.pdf"`).header('cache-control', 'private, no-store').send(pdf);
   });
 
   app.get('/v1/customer/orders/:id', async (req) => orderView(pool, await own(pool, req, false), await cancelUntil(pool)));

@@ -25,6 +25,7 @@ export function DashboardPage() {
         {stat(data.needsAdmin, 'Orders waiting for an admin', '/orders', data.needsAdmin ? 'bad' : '')}
         {stat(data.disputes, 'Orders under review', '/orders', data.disputes ? 'bad' : '')}
         {stat(data.kycPending, 'Vendor KYC waiting', '/vendors', data.kycPending ? 'warn' : '')}
+        {stat(data.bizKycPending, 'Business KYC waiting', '/business-kyc', data.bizKycPending ? 'warn' : '')}
         {stat(data.onlineVendors, 'Vendors online', '/vendors')}
         {stat(data.expiringSubs, 'Fee plans in grace or expired', '/vendors', data.expiringSubs ? 'warn' : '')}
         {stat(data.today.completed, 'Completed in 24 h', '/orders')}

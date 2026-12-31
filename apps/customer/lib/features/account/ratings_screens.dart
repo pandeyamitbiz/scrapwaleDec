@@ -85,6 +85,7 @@ class _RatingsReceivedScreenState extends ConsumerState<RatingsReceivedScreen> w
       );
     }
     return FlowScaffold(
+      onRefresh: () async => ref.invalidate(receivedRatingsProvider),
       leading: bar,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

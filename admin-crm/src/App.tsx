@@ -10,6 +10,7 @@ import { Login } from './pages/Login';
 import { DashboardPage } from './pages/Dashboard';
 import { OrderDetailPage, OrdersPage } from './pages/Orders';
 import { VendorDetailPage, VendorsPage } from './pages/Vendors';
+import { BusinessKycPage } from './pages/BusinessKyc';
 import { AuditPage, CustomersPage, DeletionsPage, LeadsPage, PaymentsPage } from './pages/Lists';
 import { FeePlansPage } from './pages/Pricing';
 import { PriceCitiesPage, PriceZonesPage, ZonePricesPage } from './pages/PriceExplorer';
@@ -26,10 +27,11 @@ import { ItemRequestsPage } from './pages/ItemRequests';
 import { TemplatesPage } from './pages/Templates';
 import { HealthPage, SettingsPage } from './pages/System';
 
-interface NavItem { to: string; label: string; perm: Permission; group: string; badge?: 'kyc' | 'disputes' | 'reports' }
+interface NavItem { to: string; label: string; perm: Permission; group: string; badge?: 'kyc' | 'bizkyc' | 'disputes' | 'reports' }
 const NAV: NavItem[] = [
   { to: '/orders', label: 'Orders', perm: 'orders.view', group: 'Operations', badge: 'disputes' },
   { to: '/vendors', label: 'Vendors', perm: 'vendors.view', group: 'Operations', badge: 'kyc' },
+  { to: '/business-kyc', label: 'Business KYC', perm: 'vendors.kyc', group: 'Operations', badge: 'bizkyc' },
   { to: '/ratings', label: 'Ratings', perm: 'ratings.moderate', group: 'Operations', badge: 'reports' },
   { to: '/customers', label: 'Customers', perm: 'customers.view', group: 'Operations' },
   { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog' },
@@ -66,7 +68,7 @@ function Guard({ perm, children }: { perm?: Permission; children: ReactNode }) {
 function Shell({ children }: { children: ReactNode }) {
   const { staff, can, signOut } = useAuth();
   const { data } = useQuery({ queryKey: ['dashboard'], queryFn: () => repo.dashboard(), enabled: can('orders.view') || can('vendors.view') });
-  const badge = (b?: NavItem['badge']) => (b === 'kyc' ? data?.kycPending : b === 'reports' ? data?.ratingReports : b === 'disputes' ? (data?.disputes ?? 0) + (data?.needsAdmin ?? 0) : 0);
+  const badge = (b?: NavItem['badge']) => (b === 'kyc' ? data?.kycPending : b === 'bizkyc' ? data?.bizKycPending : b === 'reports' ? data?.ratingReports : b === 'disputes' ? (data?.disputes ?? 0) + (data?.needsAdmin ?? 0) : 0);
   let last = '';
   const [pw, setPw] = useState(false);
   return (
@@ -118,6 +120,7 @@ export function App() {
               <Route path="ratings" element={<Guard perm="ratings.moderate"><RatingsPage /></Guard>} />
               <Route path="vendors" element={<Guard perm="vendors.view"><VendorsPage /></Guard>} />
               <Route path="vendors/:id" element={<Guard perm="vendors.view"><VendorDetailPage /></Guard>} />
+              <Route path="business-kyc" element={<Guard perm="vendors.kyc"><BusinessKycPage /></Guard>} />
               <Route path="customers" element={<Guard perm="customers.view"><CustomersPage /></Guard>} />
               <Route path="catalog" element={<Guard perm="catalog.edit"><CatalogPage /></Guard>} />
               <Route path="item-requests" element={<Guard perm="catalog.edit"><ItemRequestsPage /></Guard>} />

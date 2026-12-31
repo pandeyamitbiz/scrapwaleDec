@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
@@ -131,7 +132,9 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
     );
 
     return FlowScaffold(
+      onRefresh: ref.read(ordersProvider.notifier).refresh,
       leading: bar,
+      trailing: OrderIdTag(o.id),
       footer: rated
           ? PrimaryButton(
               label: ref.t('smHome'),
@@ -291,6 +294,8 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
               ),
             ),
           const SizedBox(height: Sp.s3),
+          InvoiceButton(o.id),
+          const SizedBox(height: Sp.s3),
           MessageBanner(kind: MsgKind.info, body: ref.t('smPaid')),
           if (rated)
             Padding(
@@ -342,6 +347,7 @@ class _RateScreenState extends ConsumerState<RateScreen> {
   final _vals = List<int>.filled(5, 0);
   final _comment = TextEditingController();
   bool _err = false, _sending = false, _fail = false;
+  String _failWhy = '';
 
   @override
   void dispose() {
@@ -364,11 +370,12 @@ class _RateScreenState extends ConsumerState<RateScreen> {
     final avg = (_vals.reduce((a, b) => a + b) / 5 * 10).round() / 10;
     try {
       await ref.read(ordersProvider.notifier).rate(widget.orderId, avg);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           _sending = false;
           _fail = true;
+          _failWhy = errorText(ref, e, fallbackKey: 'rtFailB');
         });
       }
       return;
@@ -425,7 +432,7 @@ class _RateScreenState extends ConsumerState<RateScreen> {
               child: MessageBanner(
                 kind: MsgKind.error,
                 title: ref.t('rtFailT'),
-                body: ref.t('rtFailB'),
+                body: _failWhy.isEmpty ? ref.t('rtFailB') : _failWhy,
               ),
             ),
           for (var i = 0; i < 5; i++)

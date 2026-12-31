@@ -202,9 +202,16 @@ export interface Health {
   failedPayments24h: number; stuckOrders: { id: string; status: OrderStatus; minutes: number }[];
   jobs: { type: string; queued: number; failed: number; dead: number }[];
 }
+/** A business (Industry) customer's request for approval, with the details they sent. */
+export interface BusinessKyc {
+  id: string; phone: string; biz: string; type: string; owner: string; gstin: string; pan: string; address: string;
+  status: 'Pending' | 'Approved' | 'Rejected'; reason: string | null;
+  submittedAt: string; reviewedBy: string | null; reviewedAt: string | null;
+  docs: { gst: boolean; pan: boolean };
+}
 export interface Dashboard {
   today: { orders: number; completed: number; searching: number; noVendor: number };
-  kycPending: number; disputes: number; needsAdmin: number; ratingReports: number; onlineVendors: number; expiringSubs: number;
+  kycPending: number; bizKycPending: number; disputes: number; needsAdmin: number; ratingReports: number; onlineVendors: number; expiringSubs: number;
   weekOrders: { day: string; orders: number; completed: number }[];
   recent: Order[];
 }

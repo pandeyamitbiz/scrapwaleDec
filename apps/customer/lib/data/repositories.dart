@@ -65,6 +65,8 @@ class CustomerApi {
   Future<Json> get(String path) => _guard(() => _session.call('GET', '/v1/customer/$path'));
   Future<Json> post(String path, [Object? body]) =>
       _guard(() => _session.call('POST', '/v1/customer/$path', body ?? const <String, Object>{}));
+  /// The invoice PDF of a completed pickup.
+  Future<Uint8List> invoice(String orderId) => _guard(() async => Uint8List.fromList(await _session.download('/v1/customer/orders/$orderId/invoice')));
   Future<void> upload(String kind, String filePath) => _guard(() async {
     final bytes = await File(filePath).readAsBytes();
     if (bytes.length > 300 * 1024) throw const ApiException(413, 'too_large', 'That picture is too large. Please take it again.');

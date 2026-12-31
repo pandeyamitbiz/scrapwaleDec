@@ -475,6 +475,9 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
                             ? TextInputType.number
                             : const TextInputType.numberWithOptions(decimal: true),
                         textAlign: TextAlign.center,
+                        textInputAction: TextInputAction.done,
+                        cursorColor: c.primary,
+                        scrollPadding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s4, Sp.s4, 160),
                         inputFormatters: [
                           s.piece
                               ? FilteringTextInputFormatter.digitsOnly

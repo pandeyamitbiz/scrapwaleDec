@@ -3,7 +3,7 @@ import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, phoneDigits, rupees, type Ctx, type Handler } from '../rpc.js';
 import { iso, loadVendors, ratingFromRow } from '../views.js';
 import { setting } from '../matching.js';
-import { emitToVendor, vendorUser } from '../notifications/emit.js';
+import { emitSafe, emitToVendor, vendorUser } from '../notifications/emit.js';
 import { dataUrl, removeFile, saveFile } from '../vendor/files.js';
 import { docLabels, kycGaps, latestUploads } from '../vendor/kycGaps.js';
 import { DOC_KINDS, syncDocs } from '../vendor/profile.js';
@@ -472,18 +472,48 @@ export const customers: Record<string, Handler> = {
     await audit(ctx.db, ctx.actor, 'Customer PIN reset', customerId);
     return { pin };
   }),
-  /** Industry customers waiting for approval, with what they sent. The CRM screen for this is not built yet. */
-  'customers.kycQueue': h('vendors.kyc', async (ctx) => (await ctx.db.query(
-    `select c.id, c.phone, k.biz, k.biz_type, k.owner, k.gstin, k.pan, k.submitted_at from customers c join customer_kyc k on k.customer_id = c.id
-      where c.kyc = 'Pending' order by k.submitted_at`)).rows.map((r) => ({ id: r.id, phone: r.phone, biz: r.biz, type: r.biz_type, owner: r.owner, gstin: r.gstin, pan: r.pan, submittedAt: new Date(r.submitted_at).toISOString() }))),
+  /**
+   * Business (Industry) customers and what they sent for approval. `status` is Pending (default), Approved, Rejected or All.
+   * Each has the two documents (GST certificate, PAN card) it can open with customers.openKycDoc.
+   */
+  'customers.kycQueue': h('vendors.kyc', async (ctx, status: string = 'Pending') => {
+    const st = ['Pending', 'Approved', 'Rejected'].includes(status) ? status : null;
+    const rows = (await ctx.db.query(
+      `select c.id, c.name, c.phone, c.kyc, c.kyc_reason, c.user_id, k.biz, k.biz_type, k.owner, k.gstin, k.pan, k.submitted_at, k.review_by, k.review_at,
+              a.line as address, a.pincode, a.city
+         from customers c join customer_kyc k on k.customer_id = c.id left join customer_addresses a on a.id = k.address_id
+        where c.segment = 'Industry' and ($1::text is null or c.kyc = $1) order by (c.kyc = 'Pending') desc, k.submitted_at desc limit 200`, [st])).rows;
+    const docs = (await ctx.db.query(
+      `select distinct on (user_id, kind) user_id, kind, mime from vendor_uploads where kind in ('cust_gst','cust_pan') and assignment_id is null and user_id = any($1) order by user_id, kind, uploaded_at desc`,
+      [rows.map((r) => r.user_id)])).rows;
+    return rows.map((r) => ({
+      id: r.id as string, phone: r.phone as string, biz: r.biz as string, type: r.biz_type as string, owner: r.owner as string, gstin: r.gstin as string, pan: r.pan as string,
+      status: r.kyc as string, reason: (r.kyc_reason as string | null) ?? null, address: [r.address, r.city, r.pincode].filter(Boolean).join(', '),
+      submittedAt: new Date(r.submitted_at).toISOString(), reviewedBy: (r.review_by as string | null) ?? null, reviewedAt: r.review_at ? new Date(r.review_at).toISOString() : null,
+      docs: { gst: docs.some((d) => d.user_id === r.user_id && d.kind === 'cust_gst'), pan: docs.some((d) => d.user_id === r.user_id && d.kind === 'cust_pan') },
+    }));
+  }),
+  /** One business document as a short-lived data URL. The view is written to the audit log first. */
+  'customers.openKycDoc': h('vendors.kyc', async (ctx, id: string, kind: string) => {
+    need(kind === 'gst' || kind === 'pan', 'Unknown document.');
+    const c = (await ctx.db.query('select id, user_id from customers where id = $1', [id])).rows[0];
+    if (!c) throw notFound(id);
+    const f = (await ctx.db.query(
+      `select path, mime from vendor_uploads where user_id = $1 and kind = $2 and assignment_id is null order by uploaded_at desc limit 1`, [c.user_id, `cust_${kind}`])).rows[0];
+    need(f?.path, 'The customer has not uploaded this document.');
+    await audit(ctx.db, ctx.actor, 'Customer KYC file viewed', `${id} ${kind}`);
+    return { url: await dataUrl(f.path, f.mime), mime: f.mime as string, expiresAt: new Date(Date.now() + 5 * 60000).toISOString() };
+  }),
   'customers.reviewKyc': h('vendors.kyc', async (ctx, id: string, approve: boolean, note?: string) => {
-    const c = (await ctx.db.query('select id, kyc from customers where id = $1 for update', [id])).rows[0];
+    const c = (await ctx.db.query('select id, kyc, user_id from customers where id = $1 for update', [id])).rows[0];
     if (!c) throw notFound(id);
     if (c.kyc !== 'Pending') throw bad('This customer is not waiting for approval.');
     if (!approve && !note?.trim()) throw bad('Say why, so the customer knows what to fix.');
     await ctx.db.query('update customers set kyc = $2, kyc_reason = $3 where id = $1', [id, approve ? 'Approved' : 'Rejected', approve ? null : note!.trim()]);
     await ctx.db.query('update customer_kyc set review_by = $2, review_at = now() where customer_id = $1', [id, ctx.actor]);
     await audit(ctx.db, ctx.actor, approve ? 'Customer business approved' : 'Customer business rejected', `${id}${note ? `: ${note}` : ''}`);
+    // The customer hears about it in the app. A notification problem never undoes the decision.
+    if (c.user_id) await emitSafe(ctx.db, { type: approve ? 'bizkyc.approved' : 'bizkyc.rejected', userId: c.user_id, dedupe: `bizkyc:${id}:${Date.now()}`, data: { customerId: id } });
   }),
 };
 void bad;

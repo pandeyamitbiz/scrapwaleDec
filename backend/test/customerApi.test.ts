@@ -177,12 +177,21 @@ describe('orders', () => {
     const { registry } = await import('../src/app.js');
     const cid = (await pool.query(`select id from customers where segment = 'Industry' and user_id is not null`)).rows[0].id;
     const ctx = { db: pool as any, actor: 'ops@t.test', perms: [] as any };
-    expect((await registry['customers.kycQueue'].fn(ctx) as any[]).map((r) => r.biz)).toEqual(['Metal Works']);
+    const queue = await registry['customers.kycQueue'].fn(ctx) as any[];
+    expect(queue.map((r) => r.biz)).toEqual(['Metal Works']);
+    expect(queue[0]).toMatchObject({ status: 'Pending', docs: { gst: true, pan: true }, address: expect.stringContaining('110085') });
+    expect((await registry['customers.openKycDoc'].fn(ctx, cid, 'gst') as any).url).toMatch(/^data:image\/jpeg;base64,/);
+    await expect(registry['customers.openKycDoc'].fn(ctx, cid, 'passport')).rejects.toThrow();
+    expect((await pool.query(`select count(*)::int as n from audit_log where action = 'Customer KYC file viewed'`)).rows[0].n).toBe(1);
     await expect(registry['customers.reviewKyc'].fn(ctx, cid, false, '')).rejects.toThrow();
     await registry['customers.reviewKyc'].fn(ctx, cid, false, 'GST photo is blurry');
+    expect((await pool.query(`select type from notifications where type = 'bizkyc.rejected'`)).rowCount).toBe(1);
+    expect((await registry['customers.kycQueue'].fn(ctx) as any[])).toHaveLength(0);
+    expect((await registry['customers.kycQueue'].fn(ctx, 'Rejected') as any[]).map((r) => r.reason)).toEqual(['GST photo is blurry']);
     expect((await get('me')).json().profiles.find((p: any) => p.segment === 'Industry')).toMatchObject({ kyc: 'rejected', kycReason: 'GST photo is blurry' });
     expect((await post('kyc', kyc)).statusCode).toBe(200); // fixed and sent again
     await registry['customers.reviewKyc'].fn(ctx, cid, true);
+    expect((await pool.query(`select type from notifications where type = 'bizkyc.approved'`)).rowCount).toBe(1);
     expect((await order()).statusCode).toBe(200);
     void addr;
   });
@@ -210,6 +219,13 @@ describe('orders', () => {
     const c = (await post(`orders/${o.id}/cancel`, { reason: 'Changed my mind' })).json();
     expect(c).toMatchObject({ status: 'cancelled', cancelReason: 'Changed my mind' });
     expect((await pool.query('select status from order_assignments')).rows[0].status).toBe('Cancelled');
+  });
+  it('has no invoice before the pickup is complete', async () => {
+    const addr = await household();
+    const o = (await place(addr)).json();
+    const r = await get(`orders/${o.id}/invoice`);
+    expect(r.statusCode).toBe(409);
+    expect(r.json().code).toBe('not_completed');
   });
   it('stores a preset cancel reason and an optional note', async () => {
     await addVendor('A');
@@ -245,6 +261,13 @@ describe('orders', () => {
     await vpost(`pickups/${offer.id}/paid`, VP, { ...loc, pin });
     const done = (await get(`orders/${o.id}`)).json();
     expect(done).toMatchObject({ status: 'completed', totalPaise: 7500 });
+    // The invoice: a real PDF for the owner, 404 for anyone else, and not before the pickup is complete.
+    const inv = await get(`orders/${o.id}/invoice`);
+    expect(inv.statusCode).toBe(200);
+    expect(inv.headers['content-type']).toBe('application/pdf');
+    expect(inv.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(inv.rawPayload.length).toBeGreaterThan(2000);
+    expect(String(inv.headers['content-disposition'])).toContain(`${o.id}.pdf`);
     // The vendor's scrap photos reach the customer: ids on the order, and the picture itself from its own endpoint.
     expect(done.photos).toHaveLength(2);
     const pic = await get(`orders/${o.id}/photos/${done.photos[0]}`);
@@ -253,6 +276,7 @@ describe('orders', () => {
     expect(pic.json().url).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
     expect((await get(`orders/${o.id}/photos/nope`)).statusCode).toBe(404);
     await household(OTHER);
+    expect((await get(`orders/${o.id}/invoice`, OTHER)).statusCode).toBe(404);
     expect((await get(`orders/${o.id}/photos/${done.photos[0]}`, OTHER)).statusCode).toBe(404); // not their pickup
     expect((await post(`orders/${o.id}/rate`, { stars: 6 })).statusCode).toBe(400);
     expect((await post(`orders/${o.id}/rate`, { stars: 5, comment: 'Quick' })).json().rating).toBe(5);

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/capture/capture.dart';
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
@@ -38,6 +39,7 @@ class _KycScreenState extends ConsumerState<KycScreen> {
   int _step = 1;
   final Set<String> _err = {};
   bool _submitting = false, _fail = false;
+  String _failWhy = '';
   late final _biz = TextEditingController(text: ref.read(kycDraftProvider).biz);
   late final _owner = TextEditingController(
     text: ref.read(kycDraftProvider).owner,
@@ -118,11 +120,12 @@ class _KycScreenState extends ConsumerState<KycScreen> {
     });
     try {
       await ref.read(customerProvider.notifier).submitKyc(_d);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           _submitting = false;
           _fail = true;
+          _failWhy = errorText(ref, e, fallbackKey: 'kySubErrB');
         });
       }
       return;
@@ -141,6 +144,9 @@ class _KycScreenState extends ConsumerState<KycScreen> {
   }
 
   Future<void> _newAddress() async {
+    // The business address belongs to the business profile, whichever one was open before.
+    await ref.read(customerProvider.notifier).switchTo(Profile.industry);
+    if (!mounted) return;
     final a = await context.push<Address>('/add-address');
     if (a != null && mounted) {
       _up((d) => d.copyWith(addressId: a.id));
@@ -476,7 +482,7 @@ class _KycScreenState extends ConsumerState<KycScreen> {
                 child: MessageBanner(
                   kind: MsgKind.error,
                   title: ref.t('kySubErrT'),
-                  body: ref.t('kySubErrB'),
+                  body: _failWhy.isEmpty ? ref.t('kySubErrB') : _failWhy,
                 ),
               ),
           ],
@@ -529,7 +535,15 @@ class _KycStatusScreenState extends ConsumerState<KycStatusScreen>
 
   Future<void> _check() async {
     setState(() => _checking = true);
-    final s = await ref.read(customerProvider.notifier).refreshKyc();
+    KycStatus s;
+    try {
+      s = await ref.read(customerProvider.notifier).refreshKyc();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _checking = false);
+      showToast(context, errorText(ref, e));
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _checking = false;

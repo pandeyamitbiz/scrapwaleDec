@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/geo/geo_service.dart';
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
@@ -97,6 +98,10 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) => _locate(silent: true));
     }
+    // The screen swaps between "map and search" and "details form" while the keyboard is up, so it has to know where the cursor is.
+    _qFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -388,9 +393,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                 ? ref.t('adNet')
                 : e.code == 'pin_required'
                     ? ref.t('adPinReq')
-                    : (e.status == 400 || e.status == 422) && e.message.isNotEmpty
-                        ? e.message
-                        : ref.t('errT');
+                    : errorText(ref, e);
       });
     }
   }
@@ -759,58 +762,73 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   Widget build(BuildContext context) {
     ref.watch(langProvider);
     final c = context.c;
-    final maxSheet = MediaQuery.sizeOf(context).height * .7;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // While typing in the search box the map and the results get the whole space; while typing in the form the form does.
+    // Without this both fought for the little room above the keyboard and the text being typed ended up hidden.
+    final searching = keyboard && _qFocus.hasFocus;
+    final typingForm = keyboard && !_qFocus.hasFocus;
     return Scaffold(
       backgroundColor: c.bg,
-      body: Column(
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(child: _mapView(true)),
-                Positioned.fill(child: _pinOverlay(0)),
-                SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(Sp.s3, Sp.s2, Sp.s3, 0),
-                    child: _searchBar(),
-                  ),
+      body: LayoutBuilder(
+        builder: (context, box) {
+          final maxSheet = typingForm ? box.maxHeight : box.maxHeight * .7;
+          return Column(
+            children: [
+              Expanded(
+                child: Visibility(
+                  visible: !typingForm,
+                  maintainState: true,
+                  child: _mapArea(c),
                 ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: Sp.s3,
-                  child: Center(
-                    child: Material(
-                      color: c.surface,
-                      elevation: 4,
-                      shadowColor: Colors.black38,
-                      borderRadius: BorderRadius.circular(999),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: _locating ? null : _locate,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s3),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _locating
-                                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
-                                  : Icon(LucideIcons.locateFixed, size: 18, color: c.primary),
-                              const SizedBox(width: Sp.s2),
-                              Text(ref.t('adLocate'), style: context.tt.labelMedium!.copyWith(color: c.primary)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          ConstrainedBox(constraints: BoxConstraints(maxHeight: maxSheet), child: _sheet()),
-        ],
+              ),
+              if (!searching) ConstrainedBox(constraints: BoxConstraints(maxHeight: maxSheet), child: _sheet()),
+            ],
+          );
+        },
       ),
     );
   }
+
+  Widget _mapArea(AppColors c) => Stack(
+        children: [
+          Positioned.fill(child: _mapView(true)),
+          Positioned.fill(child: _pinOverlay(0)),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.s3, Sp.s2, Sp.s3, 0),
+              child: _searchBar(),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: Sp.s3,
+            child: Center(
+              child: Material(
+                color: c.surface,
+                elevation: 4,
+                shadowColor: Colors.black38,
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _locating ? null : _locate,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _locating
+                            ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
+                            : Icon(LucideIcons.locateFixed, size: 18, color: c.primary),
+                        const SizedBox(width: Sp.s2),
+                        Text(ref.t('adLocate'), style: context.tt.labelMedium!.copyWith(color: c.primary)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
 }

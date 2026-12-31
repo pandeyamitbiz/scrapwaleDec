@@ -1,5 +1,5 @@
 import type { OrderProof, PickupPhoto,
-  AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
+  AuditEntry, BusinessKyc, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
   Vendor, VendorPatch, VendorPriceRow, VendorTx, CustomerPatch, RatingPerson, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, ItemRequest,
   GeoDistrict, GeoLoadReport, GeoLookup, GeoPincode,
@@ -91,6 +91,12 @@ export interface Repo {
     update(id: string, patch: CustomerPatch): Promise<void>;
     /** Blocks or unblocks the person (both profiles and their sign-in). A reason is needed to block. Returns how many pickups are still open. Audited. */
     setBlocked(id: string, blocked: boolean, reason?: string): Promise<{ openOrders: number }>;
+    /** Business customers who asked for the Industry profile. Pending first. `status` defaults to Pending; 'All' lists every decision too. */
+    kycQueue(status?: BusinessKyc['status'] | 'All'): Promise<BusinessKyc[]>;
+    /** One business document (GST certificate or PAN card) as a short-lived link. Asking for it writes the audit entry. */
+    openKycDoc(customerId: string, kind: 'gst' | 'pan'): Promise<{ url: string; mime: string; expiresAt: string }>;
+    /** Approve, or reject with a reason the customer sees in the app. Needs vendors.kyc. Audited; the customer gets a notification. */
+    reviewKyc(customerId: string, approve: boolean, note?: string): Promise<void>;
     /** Gives the customer a new random 4-digit order PIN (shared by both profiles of one number). The old PIN stops working at once. */
     resetPin(customerId: string): Promise<{ pin: string }>;
   };

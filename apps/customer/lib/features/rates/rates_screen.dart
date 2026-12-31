@@ -104,7 +104,8 @@ class _RatesTabState extends ConsumerState<RatesTab> with LoadStateMixin {
                     ],
                   ),
                 )
-              : ListView(
+              : RefreshList(
+                  onRefresh: _load,
                   padding: const EdgeInsets.fromLTRB(
                     Sp.s4,
                     Sp.s2,

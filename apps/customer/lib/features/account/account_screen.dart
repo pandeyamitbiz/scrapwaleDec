@@ -3,12 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/developer_credit.dart';
 import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
-import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
@@ -81,6 +81,22 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
     startLoad('account', load: ref.read(customerProvider.notifier).load);
   }
 
+  bool _startingBiz = false;
+
+  /// Creates the business profile, makes it the open one and goes on to the business details (KYC).
+  Future<void> _startBusiness() async {
+    setState(() => _startingBiz = true);
+    try {
+      await ref.read(customerProvider.notifier).createIndustry();
+      if (!mounted) return;
+      context.push(ref.read(customerProvider).kyc == KycStatus.none ? '/kyc' : '/kyc-status');
+    } catch (e) {
+      if (mounted) showToast(context, errorText(ref, e));
+    } finally {
+      if (mounted) setState(() => _startingBiz = false);
+    }
+  }
+
   Widget _profileRow(CustomerState cs, Profile p, String sub) {
     final c = context.c;
     final active = cs.active == p;
@@ -151,9 +167,28 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
     final name = cs.name.trim();
     final nameShown = name.isEmpty ? '-' : name;
 
-    // Every customer is a household customer. The business profile is only shown to accounts that already have one.
+    // Every customer starts as a household customer. The business card below lets them ask for the industry profile (KYC follows).
     final profiles = !cs.both
-        ? const SizedBox.shrink()
+        ? AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(ref.t('acBizT'), style: context.tt.labelMedium),
+                const SizedBox(height: Sp.s1),
+                Text(
+                  ref.t('acBizS'),
+                  style: context.tt.bodySmall!.copyWith(color: c.textMuted),
+                ),
+                const SizedBox(height: Sp.s2),
+                PrimaryButton(
+                  label: ref.t(_startingBiz ? 'acBizBusy' : 'acBizA'),
+                  loading: _startingBiz,
+                  icon: LucideIcons.building2,
+                  onPressed: _startBusiness,
+                ),
+              ],
+            ),
+          )
         : AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -202,7 +237,8 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
       children: [
         head,
         Expanded(
-          child: ListView(
+          child: RefreshList(
+            onRefresh: ref.read(customerProvider.notifier).load,
             padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s4),
             children: [
               AppCard(
@@ -302,6 +338,13 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
                 onTap: () => context.push('/notifications'),
               ),
               _Row(
+                icon: LucideIcons.shieldCheck,
+                title: ref.t('acPerm'),
+                sub: ref.t('acPermS'),
+                trailing: Icon(LucideIcons.chevronRight, size: 20, color: c.text),
+                onTap: () => context.push('/permissions'),
+              ),
+              _Row(
                 icon: LucideIcons.messageCircle,
                 title: ref.t('acHelp'),
                 sub: ref.t('acHelpS'),
@@ -343,15 +386,6 @@ class _AccountTabState extends ConsumerState<AccountTab> with LoadStateMixin {
                   danger: true,
                   flush: true,
                   onPressed: () => _logoutSheet(context),
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextBtn(
-                  label: ref.t('acDel'),
-                  danger: true,
-                  flush: true,
-                  onPressed: () => context.push('/delete-account'),
                 ),
               ),
               const SizedBox(height: Sp.s3),
@@ -428,8 +462,8 @@ class AddressesScreen extends ConsumerWidget {
     if (ok == true) {
       try {
         await ref.read(addressesProvider.notifier).remove(a.id);
-      } on ApiException {
-        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ref.t('errT'))));
+      } catch (e) {
+        if (context.mounted) showToast(context, errorText(ref, e));
       }
     }
   }
@@ -442,6 +476,7 @@ class AddressesScreen extends ConsumerWidget {
         .where((a) => a.profile == cs.active)
         .toList();
     return FlowScaffold(
+      onRefresh: ref.read(addressesProvider.notifier).load,
       leading: _subBar(ref, context, ref.t('adT2')),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
