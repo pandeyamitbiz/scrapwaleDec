@@ -52,7 +52,7 @@ export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], 
 
 /** Keeps order.status, vendor, needs_admin and the item/assignment links in step with the assignments. */
 export async function refreshOrder(db: Db, orderId: string) {
-  const o = (await db.query('select status, handled_by from orders where id = $1', [orderId])).rows[0];
+  const o = (await db.query('select status, handled_by, zone_id from orders where id = $1', [orderId])).rows[0];
   if (!o) return;
   const items = (await db.query(
     `select oi.idx, a.status as astatus from order_items oi left join order_assignments a on a.id = oi.assignment_id where oi.order_id = $1`, [orderId])).rows;
@@ -63,7 +63,8 @@ export async function refreshOrder(db: Db, orderId: string) {
   let status = o.status;
   if (open && accepted === items.length && items.length) status = 'Assigned';
   else if (open && accepted > 0 && status === 'NoVendorFound') status = 'Searching'; // some items have a vendor now
-  const needsAdmin = open && (o.handled_by === 'Admin' || (o.status !== 'Scheduled' && uncovered > 0));
+  // A pickup outside every active zone is on the admin list from the start, also while a vendor holds an offer.
+  const needsAdmin = status !== 'Assigned' && open && (o.handled_by === 'Admin' || !o.zone_id || (o.status !== 'Scheduled' && uncovered > 0));
   const names = (await db.query(
     `select a.vendor_id, v.shop from order_assignments a join vendors v on v.id = a.vendor_id where a.order_id = $1 and a.status = 'Accepted' order by a.rank, a.id`, [orderId])).rows;
   const first = names[0];
@@ -259,7 +260,7 @@ export async function createOrder(db: PoolClient, input: {
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
     [id, cust.id, cust.name, cust.phone, cust.segment, pin?.city ?? input.city ?? cust.city, input.area ?? pin?.area ?? 'Outside all zones',
       input.slot && input.slot !== 'ASAP' ? 'Scheduled' : 'Searching', input.slot ?? 'ASAP', est, input.lat, input.lng, served ? pin.pincode : (input.pincode ?? null),
-      served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced]);
+      served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced || !served]);
   let idx = 0;
   for (const l of lines) await db.query(
     'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise, unit) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, served ? l.rate : l.est, l.s.unit ?? 'kg']);

@@ -96,8 +96,15 @@ describe('pincode matching', () => {
   it('offers an order from an unknown pincode of an active city to a vendor of that city', async () => {
     await addVendor('V1');
     const id = await place(['news'], { pincode: '999999' });
-    expect(await order(id)).toMatchObject({ status: 'Searching', handled_by: 'Auto', zone_id: null });
-    expect((await asg(id))[0].vendor_id).toBe('V1');
+    expect(await order(id)).toMatchObject({ status: 'Searching', handled_by: 'Auto', zone_id: null, needs_admin: true });
+    const offer = (await asg(id))[0];
+    expect(offer.vendor_id).toBe('V1');
+    await tx((db) => respondOffer(db, 1, true, 'Vendor'));
+    expect(await order(id)).toMatchObject({ status: 'Assigned', needs_admin: false });
+  });
+  it('puts a scheduled pickup from an unknown pincode on the admin list at once', async () => {
+    const id = await tx((db) => createOrder(db, { customerId: 'C1', pincode: '999999', lat: 28.5, lng: 77.0, slot: 'Tomorrow', items: [{ subtypeId: 'news', estKg: 5 }] }));
+    expect(await order(id)).toMatchObject({ status: 'Scheduled', needs_admin: true });
   });
   it('sends an order from an unknown pincode to an admin when no vendor can take it', async () => {
     const id = await place(['news'], { pincode: '999999' });

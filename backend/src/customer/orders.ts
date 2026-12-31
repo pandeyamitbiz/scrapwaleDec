@@ -36,7 +36,9 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
   const vendorPhone = ['Assigned', 'Enroute', 'Arrived', 'Verifying'].includes(o.status) ? accepted[0]?.phone ?? null : null;
   // The 10 minute wait for a vendor. Only a pickup for right now has one, and only while no admin has taken it over.
   const searching = ['Searching', 'NoVendorFound'].includes(o.status) && !o.slot_at;
-  const adminReview = searching && (!!o.needs_admin || !!o.escalated_at);
+  // A pickup outside every zone is on the admin list from the start; while a vendor holds an offer for all of it, the customer still sees the wait.
+  const offered = !o.zone_id && o.handled_by !== 'Admin' && unassigned === 0;
+  const adminReview = searching && ((!!o.needs_admin && !offered) || !!o.escalated_at);
   const left = searching && !adminReview && o.wait_ends_at ? Math.max(0, Math.ceil((new Date(o.wait_ends_at).getTime() - Date.now()) / 1000)) : null;
   const total = o.wait_ends_at ? Math.round((new Date(o.wait_ends_at).getTime() - new Date(o.created_at).getTime()) / 1000) : null;
   const photos = (await db.query(photoSql, [o.id])).rows.map((r) => r.id as string);

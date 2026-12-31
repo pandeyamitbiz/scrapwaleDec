@@ -274,7 +274,7 @@ function PincodeDialog({ p, canEdit, onClose, onDone }: { p: GeoPincode | null; 
           <div className="field grow"><label htmlFor="gplo">Centre longitude</label><input id="gplo" className="input" inputMode="decimal" value={f.lng} onChange={(e) => setF({ ...f, lng: e.target.value })} /></div>
         </div>
         <div className="field"><label htmlFor="gpn">Note (why it changed)</label><input id="gpn" className="input" maxLength={300} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></div>
-        <label className="row small"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active (an inactive pincode is not served and cannot be used for new addresses or zones)</label>
+        <label className="row small"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active (an inactive pincode cannot be added to a zone; if its city is active, orders still come in and show up for admin)</label>
         {err && <div className="banner err" role="alert">{err}</div>}
         <div className="actions">
           <button className="btn" onClick={() => (isNew ? onClose() : setEditing(false))}>Cancel</button>

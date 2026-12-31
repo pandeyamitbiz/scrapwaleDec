@@ -15,9 +15,7 @@ export interface Place {
  * Returns null when the city is switched off or cannot be worked out.
  */
 export async function resolvePlace(db: Q, pincode: string, at?: { lat: number; lng: number } | null): Promise<Place | null> {
-  // A pincode an admin switched off in the library is not served anywhere, even when a zone still holds it.
-  const libAll = (await db.query('select bool_or(active) as any_active, count(*)::int as n from geo_pincodes where pincode = $1', [pincode])).rows[0];
-  if (libAll.n > 0 && !libAll.any_active) return null;
+  // A pincode switched off in the library or in a zone is still accepted when its city is active. The order goes to an admin.
   const row = (await db.query(
     `select p.pincode, p.area, p.city, p.lat, p.lng, p.zone_id, c.active as c_active from pincodes p join cities c on c.name = p.city where p.pincode = $1`, [pincode])).rows[0];
   if (row) return row.c_active ? { pincode, city: row.city, area: row.area, known: true, lat: row.lat, lng: row.lng, zoneId: row.zone_id, source: 'zone' } : null;
@@ -28,12 +26,20 @@ export async function resolvePlace(db: Q, pincode: string, at?: { lat: number; l
     `select gp.area, gp.lat, gp.lng, d.name as district, s.name as state, c.name as city, c.active
        from geo_pincodes gp join geo_districts d on d.id = gp.district_id join geo_states s on s.id = d.state_id
        left join cities c on c.district_id = d.id
-      where gp.pincode = $1 and gp.active order by c.active desc nulls last, gp.offices desc`, [pincode])).rows;
+      where gp.pincode = $1 order by c.active desc nulls last, gp.active desc, gp.offices desc`, [pincode])).rows;
   if (lib.length) {
     const hit = lib.find((r) => r.city && r.active);
     if (hit) return { pincode, city: hit.city, area: hit.area, known: false, lat: hit.lat, lng: hit.lng, zoneId: null, source: 'library', district: hit.district, state: hit.state };
-    // The library knows this pincode and its district is not a live city of ours: that is the answer, no guessing.
-    return null;
+    if (lib.some((r) => r.city)) return null; // the district is a city of ours, and it is switched off
+    // No city is linked to this district. A city added before the library has no link: it is this one when it has the
+    // district's name or already holds pincodes of the district. Anything else is a place we do not run.
+    const own = (await db.query(
+      `select c.name as city, gp.area, gp.lat, gp.lng, d.name as district, s.name as state
+         from geo_pincodes gp join geo_districts d on d.id = gp.district_id join geo_states s on s.id = d.state_id
+         join cities c on c.district_id is null and c.active and (lower(c.name) = lower(d.name) or exists (
+           select 1 from pincodes p join geo_pincodes g on g.pincode = p.pincode where p.city = c.name and g.district_id = d.id))
+        where gp.pincode = $1 order by (lower(c.name) = lower(d.name)) desc, c.name limit 1`, [pincode])).rows[0];
+    return own ? { pincode, city: own.city, area: own.area, known: false, lat: own.lat, lng: own.lng, zoneId: null, source: 'library', district: own.district, state: own.state } : null;
   }
   if (at && Number.isFinite(at.lat) && Number.isFinite(at.lng)) {
     const near = (await db.query(
