@@ -119,7 +119,7 @@ export function orderRoutes(app: FastifyInstance) {
       [String((req.params as any).id), req.appUser!.userId])).rows[0];
     if (!a) throw new HttpError(404, 'Address not found.', 'not_found');
     const radius = await radiusKm(pool), city = await bookingCity(pool, a);
-    const near = city ? await vendorsInRange(pool, { ...a, city }, { onlineOnly: true, maxKm: radius }) : [];
+    const near = city ? await vendorsInRange(pool, a, { onlineOnly: true, maxKm: radius }) : [];
     return { served: !!city, radiusKm: radius, vendors: near.length, nearestKm: near.length ? Math.round(near[0].km * 10) / 10 : null };
   });
 

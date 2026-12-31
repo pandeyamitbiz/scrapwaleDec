@@ -76,9 +76,9 @@ describe('pincode matching', () => {
     expect((await asg(id)).length).toBe(2);
     expect((await order(id)).needs_admin).toBe(true);
   });
-  it('skips vendors who are offline, suspended, not approved, lapsed, wrong segment or in another city', async () => {
+  it('skips vendors who are offline, suspended, not approved, lapsed or of the wrong segment', async () => {
     await addVendor('OFF', { online: false }); await addVendor('SUS', { suspended: true }); await addVendor('PEND', { kyc: 'Pending' });
-    await addVendor('LAPSED', { sub: 'Expired' }); await addVendor('SEG', { segments: ['Household'] }); await addVendor('ELSEWHERE', { city: 'Gurugram' });
+    await addVendor('LAPSED', { sub: 'Expired' }); await addVendor('SEG', { segments: ['Household'] });
     const id = await place(['news'], { customerId: 'C2' }); // Industry customer
     expect(await asg(id)).toHaveLength(0);
     expect(await order(id)).toMatchObject({ status: 'NoVendorFound', needs_admin: true });
@@ -129,11 +129,16 @@ describe('radius', () => {
     await addVendor('NOPIN', { pins: [] });
     expect((await asg(await place(['news'])))[0].vendor_id).toBe('NOPIN');
   });
-  it('never crosses a city border, also not for an admin or when the pincode was ticked', async () => {
-    await addVendor('NEXTDOOR', { city: 'Gurugram', offsetLat: 0.001, pins: ['110085'] });
+  it('crosses city borders: the nearest vendor in range wins whatever the city, and an admin can pick a far one there too', async () => {
+    await addVendor('HOME', { offsetLat: 0.02 });
+    await addVendor('NEXTDOOR', { city: 'Gurugram', offsetLat: 0.001, pins: [] });
+    await addVendor('FARCITY', { city: 'Gurugram', offsetLat: 0.3, pins: [] });
     const id = await place(['news']);
-    expect(await order(id)).toMatchObject({ status: 'NoVendorFound', needs_admin: true });
-    await expect(tx((db) => adminAssign(db, id, 'NEXTDOOR', [], 'admin@t.test'))).rejects.toThrow(/no longer take/);
+    expect((await asg(id))[0].vendor_id).toBe('NEXTDOOR');
+    await tx((db) => respondOffer(db, 1, false, 'Vendor')); await tx((db) => respondOffer(db, 2, false, 'Vendor'));
+    expect((await asg(id)).map((x) => x.vendor_id)).toEqual(['NEXTDOOR', 'HOME']); // FARCITY is outside the radius
+    await tx((db) => adminAssign(db, id, 'FARCITY', [], 'admin@t.test'));
+    expect(await order(id)).toMatchObject({ status: 'Assigned', vendor_id: 'FARCITY' });
   });
   it('one offer that cannot be expired does not hold up the others', async () => {
     await addVendor('A'); await addVendor('B', { offsetLat: 0.02 });

@@ -141,7 +141,7 @@ function ServiceDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): 
   }
   return (
     <Modal title="Service area and categories" onClose={onClose}>
-      <div className="small">Orders are offered by distance: the customer must be within the match radius of the shop (Settings) and in {city}. The pincodes are for prices and records. A vendor works in one city only; to change it, edit the shop pincode.</div>
+      <div className="small">Orders are offered by distance: the customer must be within the match radius of the shop (Settings), in any city or zone. The pincodes are for prices and records, and stay in the shop's city; to change the city, edit the shop pincode.</div>
       <h2>Pincodes in {city}</h2>
       {pins.error ? <ErrorBox error={pins.error} /> : !pins.data ? <Skeleton n={3} /> : (
         <div className="stack" style={{ maxHeight: 180, overflow: 'auto', gap: 2 }}>

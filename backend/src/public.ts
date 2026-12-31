@@ -28,7 +28,7 @@ export function registerPublic(app: FastifyInstance) {
     if (!place) return { pincode: pin, status: 'not_served' };
     // Served = a vendor in range of the map pin, or of the middle of the pincode when there is no pin.
     const point = at && Number.isFinite(at.lat) && Number.isFinite(at.lng) ? at : place.lat !== null && place.lng !== null ? { lat: place.lat, lng: place.lng } : null;
-    const has = !!point && (await vendorsInRange(pool, { ...point, city: place.city }, { maxKm: await radiusKm(pool) })).length > 0;
+    const has = !!point && (await vendorsInRange(pool, point, { maxKm: await radiusKm(pool) })).length > 0;
     return { pincode: pin, area: place.source === 'guess' ? place.city : place.area, city: place.city, district: place.district, state: place.state, status: has ? 'served' : 'coming_soon' };
   });
 

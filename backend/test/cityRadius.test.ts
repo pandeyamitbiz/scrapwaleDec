@@ -37,11 +37,11 @@ async function customer(phone = '919833333333') {
 const place = (addressId: string, extra: object = {}, phone?: string) => post('orders', { segment: 'Household', addressId, items: [{ subtypeId: 'iron', kg: 5 }], ...extra }, phone);
 
 describe('vendors near an address', () => {
-  it('counts online vendors of the city inside the radius, before booking, and names none', async () => {
+  it('counts online vendors inside the radius in any city, before booking, and names none', async () => {
     const a = await customer();
     await addVendor('N1', { offsetLat: 0.02 }); await addVendor('N2', { offsetLat: 0.04, pins: [] });
-    await addVendor('FAR', { offsetLat: 0.05 }); await addVendor('OFF', { online: false }); await addVendor('GGN', { city: 'Gurugram' });
-    expect((await get(`addresses/${a}/nearby`)).json()).toEqual({ served: true, radiusKm: 5, vendors: 2, nearestKm: 2.2 });
+    await addVendor('FAR', { offsetLat: 0.05 }); await addVendor('OFF', { online: false }); await addVendor('GGN', { city: 'Gurugram', offsetLat: 0.03 });
+    expect((await get(`addresses/${a}/nearby`)).json()).toEqual({ served: true, radiusKm: 5, vendors: 3, nearestKm: 2.2 });
     await customer('919844444444');
     expect((await get(`addresses/${a}/nearby`, '919844444444')).statusCode).toBe(404);
   });

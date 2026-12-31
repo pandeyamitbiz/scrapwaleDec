@@ -49,7 +49,7 @@ export const orders: Record<string, Handler> = {
     return { url: await dataUrl(r.path, r.mime), mime: r.mime };
   }),
 
-  /** Vendors of the order's city who may take part or all of it, nearest first. Admins see offline vendors and those outside the radius too. */
+  /** Vendors who may take part or all of the order, nearest first, whatever their city. Admins see offline vendors and those outside the radius too. */
   'orders.eligibleVendors': h('orders.dispatch', async (ctx, id: string): Promise<EligibleVendor[]> => {
     const o = await getOrder(ctx.db, id, false);
     const pending = o.items.map((_, i) => i).filter((i) => !o.assignments.some((a) => ['Accepted'].includes(a.status) && a.itemIdx.includes(i)));

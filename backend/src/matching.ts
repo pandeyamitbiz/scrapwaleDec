@@ -28,26 +28,26 @@ export const radiusKm = (db: Db) => setting(db, 'match_radius_km', DEFAULT_RADIU
 
 /**
  * The one place that decides who is in range: KYC approved, not suspended, plan can receive, setup fee settled, buys from the
- * segment, shop in the same city, and no further than `maxKm` (straight line, customer pin to shop pin). Nearest first.
- * Pincodes are not part of it: a pincode decides the city and the price, the radius decides the vendor.
+ * segment, and shop no further than `maxKm` (straight line, customer pin to shop pin). Nearest first.
+ * City, zone and pincode are not part of it: they decide the price, the radius decides the vendor, also across a city border.
  */
-export async function vendorsInRange(db: Db, at: { lat: number; lng: number; city: string; segment?: string }, opts: { onlineOnly?: boolean; maxKm?: number; excludeVendors?: string[] } = {}) {
+export async function vendorsInRange(db: Db, at: { lat: number; lng: number; segment?: string }, opts: { onlineOnly?: boolean; maxKm?: number; excludeVendors?: string[] } = {}) {
   // A cheap box around the pin first (a little larger than the circle), then the exact distance.
   const dLat = opts.maxKm === undefined ? 180 : opts.maxKm / 110, dLng = opts.maxKm === undefined ? 360 : opts.maxKm / (110 * Math.cos(at.lat * Math.PI / 180));
   const { rows } = await db.query(
     `select v.id, v.shop, v.lat, v.lng, v.online, array(select category_id from vendor_categories where vendor_id = v.id) as cats
        from vendors v
-      where lower(v.city) = lower($1) and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2)
-        and ($3::text is null or $3 = any(v.segments)) and (not $4::boolean or v.online) and not (v.id = any($5))
-        and v.lat between $6 and $7 and v.lng between $8 and $9
-        and (not $10::boolean or v.setup_fee_paid_at is not null or v.setup_fee_waived_at is not null)`,
-    [at.city, CAN_RECEIVE, at.segment ?? null, !!opts.onlineOnly, opts.excludeVendors ?? [], at.lat - dLat, at.lat + dLat, at.lng - dLng, at.lng + dLng,
+      where v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($1)
+        and ($2::text is null or $2 = any(v.segments)) and (not $3::boolean or v.online) and not (v.id = any($4))
+        and v.lat between $5 and $6 and v.lng between $7 and $8
+        and (not $9::boolean or v.setup_fee_paid_at is not null or v.setup_fee_waived_at is not null)`,
+    [CAN_RECEIVE, at.segment ?? null, !!opts.onlineOnly, opts.excludeVendors ?? [], at.lat - dLat, at.lat + dLat, at.lng - dLng, at.lng + dLng,
       (await setting(db, 'vendor_setup_fee', 0)) > 0]);
   return rows.map((v) => ({ id: v.id as string, shop: v.shop as string, online: v.online as boolean, cats: v.cats as string[], km: km(at, v) }))
     .filter((v) => opts.maxKm === undefined || v.km <= opts.maxKm).sort((a, b) => a.km - b.km || a.id.localeCompare(b.id));
 }
 
-/** Vendors in range of this order who buy at least one of the wanted items. Automatic matching passes `maxKm`; an admin sees the whole city. */
+/** Vendors in range of this order who buy at least one of the wanted items. Automatic matching passes `maxKm`; an admin sees everyone, nearest first. */
 export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], opts: { onlineOnly: boolean; excludeVendors?: string[]; maxKm?: number }): Promise<Candidate[]> {
   const o = (await db.query('select * from orders where id = $1', [orderId])).rows[0];
   if (!o) return [];
@@ -106,7 +106,7 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
     return { offered: 0, unassigned: pending };
   }
   const declined = (await db.query(`select distinct vendor_id from order_assignments where order_id = $1 and status in ('Declined','Expired')`, [orderId])).rows.map((r) => r.vendor_id);
-  // Automatic matching only reaches vendors within the radius. An admin can pick anyone in the city.
+  // Automatic matching only reaches vendors within the radius. An admin can pick anyone, at any distance.
   const radius = await radiusKm(db);
   const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius });
   const shortN = await setting(db, 'shortlist_size', 3);
@@ -208,7 +208,7 @@ export async function adminAssign(db: Db, orderId: string, vendorId: string, ite
   if (idxs.some((i) => !rows.find((r) => r.idx === i))) throw bad('Pick items that are on this order.');
   if (idxs.some((i) => rows.find((r) => r.idx === i)?.status === 'Accepted')) throw bad('One of these items already has a vendor.');
   const cand = (await candidatesFor(db, orderId, idxs, { onlineOnly: false })).find((c) => c.vendorId === vendorId);
-  if (!cand) throw bad('This vendor can no longer take this order (approval, plan, segment, city or categories). Pick another vendor.');
+  if (!cand) throw bad('This vendor can no longer take this order (approval, plan, segment or categories). Pick another vendor.');
   if (idxs.some((i) => !cand.covers.includes(i))) throw bad(`${cand.shop} does not buy every item you picked. Pick only the items they cover.`);
   // Withdraw offers that touch these items.
   const touched = [...new Set(rows.filter((r) => idxs.includes(r.idx) && r.assignment_id && r.status === 'Offered').map((r) => r.assignment_id))];
