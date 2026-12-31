@@ -3,7 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../../data/repositories.dart';
+import '../errors.dart';
 import '../i18n/strings.dart';
 import '../theme/app_theme.dart';
 
@@ -22,7 +25,11 @@ class FlowScaffold extends StatelessWidget {
     this.topPad = 0,
     this.scroll = true,
     this.center = false,
+    this.onRefresh,
   });
+
+  /// Pull down from the top to reload. Null means the screen has nothing to reload.
+  final Future<void> Function()? onRefresh;
   final Widget body;
   final Widget? footer;
   final Widget? leading;
@@ -34,6 +41,22 @@ class FlowScaffold extends StatelessWidget {
   /// Puts the body in the middle of the free space instead of at the top.
   final bool center;
 
+  Widget _pull(BuildContext context, Widget child) {
+    final r = onRefresh;
+    if (r == null) return child;
+    return RefreshIndicator(
+      color: context.c.primary,
+      onRefresh: () async {
+        try {
+          await r();
+        } catch (_) {
+          // The screen keeps what it had.
+        }
+      },
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -41,6 +64,8 @@ class FlowScaffold extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(Sp.s4, topPad + Sp.s2, Sp.s4, Sp.s4),
       child: body,
     );
+    // With the keyboard up the pinned footer would take the room the field being typed in needs, so it steps aside until the keyboard closes.
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       backgroundColor: c.bg,
       body: SafeArea(
@@ -81,7 +106,8 @@ class FlowScaffold extends StatelessWidget {
             Expanded(
               child: scroll
                   ? LayoutBuilder(
-                      builder: (context, box) => SingleChildScrollView(
+                      builder: (context, box) => _pull(context, SingleChildScrollView(
+                        physics: onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         child: center
@@ -90,11 +116,11 @@ class FlowScaffold extends StatelessWidget {
                                 child: Center(child: content),
                               )
                             : content,
-                      ),
+                      )),
                     )
                   : content,
             ),
-            if (footer != null)
+            if (footer != null && !typing)
               Padding(
                 padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s3, Sp.s4, Sp.s4),
                 child: footer,
@@ -104,6 +130,97 @@ class FlowScaffold extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The pickup's order ID, so the customer can quote it to support. Tap to copy.
+class OrderIdTag extends ConsumerWidget {
+  const OrderIdTag(this.id, {super.key, this.compact = false});
+  final String id;
+
+  /// Just the ID, without the "Order ID" label.
+  final bool compact;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: '${ref.t('oidL')} $id',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Rd.sm),
+        onTap: () async {
+          await Clipboard.setData(ClipboardData(text: id));
+          if (context.mounted) showToast(context, ref.t('oidCopied'));
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Sp.s2, vertical: Sp.s1),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                compact ? id : '${ref.t('oidL')}: $id',
+                style: context.tt.labelMedium!.copyWith(color: c.textMuted, letterSpacing: .3),
+              ),
+              const SizedBox(width: Sp.s1),
+              Icon(LucideIcons.copy, size: 14, color: c.textMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Download invoice" for a completed pickup: fetches the PDF and opens the phone's share sheet, where it can be saved or sent.
+class InvoiceButton extends ConsumerStatefulWidget {
+  const InvoiceButton(this.orderId, {super.key});
+  final String orderId;
+  @override
+  ConsumerState<InvoiceButton> createState() => _InvoiceButtonState();
+}
+
+class _InvoiceButtonState extends ConsumerState<InvoiceButton> {
+  bool _busy = false;
+
+  Future<void> _get() async {
+    setState(() => _busy = true);
+    try {
+      final bytes = await ref.read(customerApiProvider).invoice(widget.orderId);
+      final name = 'Scrapwale-invoice-${widget.orderId}.pdf';
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile.fromData(bytes, mimeType: 'application/pdf', name: name)],
+        fileNameOverrides: [name],
+        subject: name,
+      ));
+    } catch (e) {
+      if (mounted) showToast(context, errorText(ref, e, fallbackKey: 'invFail'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      OutlinedButton.icon(
+        onPressed: _busy ? null : _get,
+        icon: _busy
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(LucideIcons.fileDown, size: 18),
+        label: Text(ref.t(_busy ? 'invMaking' : 'invDl')),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(Sp.s12),
+          foregroundColor: context.c.primary,
+          side: BorderSide(color: context.c.primary),
+          shape: RoundedRectangleBorder(borderRadius: Rd.mdR),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: Sp.s2),
+        child: Text(ref.t('invHint'), style: context.tt.bodySmall!.copyWith(color: context.c.textMuted)),
+      ),
+    ],
+  );
 }
 
 /// `.icon-btn`: 48 x 48, radius md.
@@ -809,7 +926,11 @@ class LabeledField extends StatelessWidget {
     this.minLines,
     this.maxLines = 1,
     this.prefixIcon,
+    this.action,
   });
+
+  /// The keyboard's bottom-right key: `next` jumps to the following field.
+  final TextInputAction? action;
   final int? minLines, maxLines;
   final String label;
   final TextEditingController controller;
@@ -836,6 +957,7 @@ class LabeledField extends StatelessWidget {
         TextField(
           controller: controller,
           keyboardType: keyboard,
+          textInputAction: action,
           maxLength: maxLength,
           minLines: minLines,
           maxLines: maxLines,
@@ -845,6 +967,9 @@ class LabeledField extends StatelessWidget {
               : TextCapitalization.words,
           inputFormatters: formatters,
           style: context.tt.bodyLarge,
+          cursorColor: c.primary,
+          // Keep the line being typed well clear of the keyboard and the buttons.
+          scrollPadding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s4, Sp.s4, 160),
           decoration: InputDecoration(
             counterText: '',
             hintText: hint,

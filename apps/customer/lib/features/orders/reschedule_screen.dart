@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
@@ -20,6 +21,7 @@ class RescheduleScreen extends ConsumerStatefulWidget {
 class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
     with LoadStateMixin {
   bool _saving = false, _fail = false;
+  String _failWhy = '';
   int _day = -1, _slot = -1;
   String _err = '';
 
@@ -52,11 +54,12 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
       await ref
           .read(ordersProvider.notifier)
           .reschedule(widget.orderId, txt, slotStart(_day, _slot));
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           _saving = false;
           _fail = true;
+          _failWhy = errorText(ref, e, fallbackKey: 'rsFailB');
         });
       }
       return;
@@ -206,7 +209,7 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen>
                 ? MessageBanner(
                     kind: MsgKind.error,
                     title: ref.t('rsFailT'),
-                    body: ref.t('rsFailB'),
+                    body: _failWhy.isEmpty ? ref.t('rsFailB') : _failWhy,
                   )
                 : MessageBanner(
                     kind: MsgKind.info,

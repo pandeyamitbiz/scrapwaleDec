@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
@@ -101,7 +102,8 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with LoadStateMixin {
                   ),
                 )
               : rows.isEmpty
-              ? ListView(
+              ? RefreshList(
+                  onRefresh: ref.read(ordersProvider.notifier).refresh,
                   padding: const EdgeInsets.fromLTRB(
                     Sp.s4,
                     Sp.s3,
@@ -122,7 +124,8 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with LoadStateMixin {
                     ),
                   ],
                 )
-              : ListView(
+              : RefreshList(
+                  onRefresh: ref.read(ordersProvider.notifier).refresh,
                   padding: const EdgeInsets.fromLTRB(Sp.s4, 0, Sp.s4, Sp.s4),
                   children: [
                     for (final o in rows)
@@ -150,7 +153,12 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with LoadStateMixin {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: Sp.s3),
+                              const SizedBox(height: Sp.s2),
+                              Text(
+                                '${ref.t('oidL')}: ${o.id}',
+                                style: context.tt.bodySmall!.copyWith(color: c.textMuted, letterSpacing: .3),
+                              ),
+                              const SizedBox(height: Sp.s1),
                               Text(
                                 itemsLabel(ref, o),
                                 style: context.tt.labelLarge,
@@ -258,6 +266,7 @@ class OrderDetailScreen extends ConsumerWidget {
                 rupees(l.total),
                 kColor: c.text,
               ),
+            ChargeRows(o.charges),
             Container(
               margin: const EdgeInsets.only(top: Sp.s3),
               padding: const EdgeInsets.only(top: Sp.s3),
@@ -273,6 +282,8 @@ class OrderDetailScreen extends ConsumerWidget {
               ),
             ),
           ]),
+          const SizedBox(height: Sp.s3),
+          InvoiceButton(o.id),
           const SizedBox(height: Sp.s3),
           MessageBanner(kind: MsgKind.info, body: ref.t('dPaid')),
           if (o.rating != null)
@@ -398,7 +409,9 @@ class OrderDetailScreen extends ConsumerWidget {
     }
 
     return FlowScaffold(
+      onRefresh: ref.read(ordersProvider.notifier).refresh,
       leading: bar,
+      trailing: OrderIdTag(o.id),
       footer: foot,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -503,9 +516,9 @@ void showCancelSheet(
                       await ref
                           .read(ordersProvider.notifier)
                           .cancel(o.id, reason: reason, note: note.text);
-                    } catch (_) {
+                    } catch (e) {
                       if (ctx.mounted) Navigator.of(ctx).pop();
-                      if (context.mounted) showToast(context, ref.t('errT'));
+                      if (context.mounted) showToast(context, errorText(ref, e));
                       return;
                     }
                     if (ctx.mounted) Navigator.of(ctx).pop();

@@ -65,6 +65,8 @@ class CustomerApi {
   Future<Json> get(String path) => _guard(() => _session.call('GET', '/v1/customer/$path'));
   Future<Json> post(String path, [Object? body]) =>
       _guard(() => _session.call('POST', '/v1/customer/$path', body ?? const <String, Object>{}));
+  /// The invoice PDF of a completed pickup.
+  Future<Uint8List> invoice(String orderId) => _guard(() async => Uint8List.fromList(await _session.download('/v1/customer/orders/$orderId/invoice')));
   Future<void> upload(String kind, String filePath) => _guard(() async {
     final bytes = await File(filePath).readAsBytes();
     if (bytes.length > 300 * 1024) throw const ApiException(413, 'too_large', 'That picture is too large. Please take it again.');
@@ -166,6 +168,11 @@ class CustomerController extends Notifier<CustomerState> {
   /// Fetches the profile, saved addresses and pickups. Throws when the server cannot be reached.
   Future<void> load() async {
     final me = await _api.get('me');
+    // After the app is reopened the number typed at sign-in is gone from memory; the phone keeps it with the tokens.
+    if (ref.read(phoneProvider).isEmpty) {
+      final kept = (await ref.read(apiSessionProvider).phone() ?? '').replaceAll(RegExp(r'\D'), '');
+      if (kept.length >= 10) ref.read(phoneProvider.notifier).set(kept.substring(kept.length - 10));
+    }
     final saved = (await SharedPreferences.getInstance()).getString(_kActive);
     state = _apply(me, prefer: Profile.values.where((e) => e.name == saved).firstOrNull);
     await Future.wait([

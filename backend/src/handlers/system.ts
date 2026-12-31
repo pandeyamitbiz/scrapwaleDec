@@ -43,7 +43,7 @@ export const system: Record<string, Handler> = {
          left join orders o on (o.created_at at time zone 'Asia/Kolkata')::date = d::date group by d order by d`)).rows;
     const recent = (await ctx.db.query('select id from orders order by created_at desc, id desc limit 6')).rows.map((r) => r.id);
     return {
-      today, kycPending: await q(`select count(*) n from vendors where kyc = 'Pending'`), disputes: await q(`select count(*) n from orders where status = 'Disputed'`),
+      today, kycPending: await q(`select count(*) n from vendors where kyc = 'Pending'`), bizKycPending: await q(`select count(*) n from customers where segment = 'Industry' and kyc = 'Pending'`), disputes: await q(`select count(*) n from orders where status = 'Disputed'`),
       needsAdmin: await q(`select count(*) n from orders where needs_admin and status in ('Searching','NoVendorFound','Scheduled')`),
       ratingReports: await q(`select count(*) n from ratings where report_by is not null and status = 'Visible'`),
       onlineVendors: await q(`select count(*) n from vendors where online`), expiringSubs: await q(`select count(*) n from vendors where sub in ('Grace','Expired')`),

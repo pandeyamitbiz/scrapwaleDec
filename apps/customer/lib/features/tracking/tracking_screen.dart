@@ -577,7 +577,9 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
     final pin = ref.watch(customerProvider).pin;
     final showPin = pin != null && const [OrderStatus.assigned, OrderStatus.enroute, OrderStatus.arrived, OrderStatus.verifying].contains(st);
     return FlowScaffold(
+      onRefresh: ref.read(ordersProvider.notifier).refresh,
       leading: bar,
+      trailing: OrderIdTag(o.id),
       footer: foot,
       body: showPin ? Column(children: [PinCard(pin: pin), hero]) : hero,
     );

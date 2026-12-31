@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../errors.dart';
 import '../i18n/strings.dart';
 import '../theme/app_theme.dart';
 import 'widgets.dart';
@@ -96,5 +97,25 @@ class ErrorState extends ConsumerWidget {
         PrimaryButton(label: ref.t('ehRetry'), onPressed: onRetry),
       ],
     ),
+  );
+}
+
+/// A list that can be pulled down from the top to refresh. Always scrollable, so it also works when the list is short or empty.
+class RefreshList extends ConsumerWidget {
+  const RefreshList({super.key, required this.onRefresh, required this.children, this.padding});
+  final Future<void> Function() onRefresh;
+  final List<Widget> children;
+  final EdgeInsetsGeometry? padding;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => RefreshIndicator(
+    color: context.c.primary,
+    onRefresh: () async {
+      try {
+        await onRefresh();
+      } catch (e) {
+        if (context.mounted) showToast(context, errorText(ref, e));
+      }
+    },
+    child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: padding, children: children),
   );
 }

@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/geo/geo_service.dart';
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
@@ -47,6 +48,9 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   bool _programmatic = false;
   LatLng _center = _fallbackCenter;
   bool _mapReady = false;
+
+  /// Where the screen itself put the pin on opening (last known position), as opposed to the customer.
+  LatLng? _auto;
   // True once the pin was put somewhere on purpose: dragged, searched or taken from GPS. The first guess at New Delhi is not a choice.
   bool _placed = false;
 
@@ -70,12 +74,20 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   final _floor = TextEditingController();
   final _landmark = TextEditingController();
   final _pin = TextEditingController();
-  final _manual = TextEditingController();
+  final _area = TextEditingController();
+
+  /// What the map last put in these fields. Text that still matches may be replaced when the pin moves; text the customer typed stays.
+  String _houseAuto = '', _areaAuto = '';
+  LatLng? _areaAt;
+
+  /// The spot `_place` was read for, the spot being read now, and a move asked for before the map was ready.
+  LatLng? _resolvedAt, _resolvingAt, _pendingMove;
+  gm.LatLng? _cam;
 
   /// Where the pin was when the pincode in the form was filled in.
   LatLng? _pinAt;
   int _lab = 0;
-  bool _houseErr = false, _pinErr = false, _manualErr = false, _saving = false;
+  bool _houseErr = false, _pinErr = false, _areaErr = false, _saving = false;
   String _failMsg = '';
   String? _pinStatus; // for a typed pincode when the map could not name the place: served | coming_soon | not_served
   String _pinPlace = ''; // area, district and state of a typed pincode, from the India Post library on the server
@@ -84,19 +96,26 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   void initState() {
     super.initState();
     final e = widget.edit;
-    if (e != null && e.lat != null && e.lng != null) {
-      _center = LatLng(e.lat!, e.lng!);
-      _placed = true;
+    if (e != null) {
       _house.text = e.house;
       _floor.text = e.floor;
       _landmark.text = e.landmark;
       _pin.text = e.pincode;
-      _pinAt = _center;
+      _area.text = areaFromLine(e.line, house: e.house, floor: e.floor, landmark: e.landmark);
       _lab = const ['rpLHome', 'rpLWork', 'rpLOther'].indexWhere((k) => ref.t(k) == e.label).clamp(0, 2);
+    }
+    if (e != null && e.lat != null && e.lng != null) {
+      _center = LatLng(e.lat!, e.lng!);
+      _placed = true;
+      _pinAt = _areaAt = _center;
       WidgetsBinding.instance.addPostFrameCallback((_) => _resolve(_center));
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) => _locate(silent: true));
     }
+    // The screen swaps between "map and search" and "details form" while the keyboard is up, so it has to know where the cursor is.
+    _qFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -109,7 +128,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     _floor.dispose();
     _landmark.dispose();
     _pin.dispose();
-    _manual.dispose();
+    _area.dispose();
     _map.dispose();
     _gmap?.dispose();
     super.dispose();
@@ -129,8 +148,18 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     });
   }
 
+  bool _near(LatLng? a, LatLng b, double metres) => a != null && const Distance().as(LengthUnit.Meter, a, b) < metres;
+
   Future<void> _resolve(LatLng p) async {
+    // Already being read, or the pin came back to (almost) the same spot: no second lookup.
+    if (_near(_resolvingAt, p, 8)) return;
     final seq = ++_seq;
+    if (_place != null && !_net && _near(_resolvedAt, p, 8)) {
+      _resolvingAt = null;
+      setState(() => _resolving = false);
+      return;
+    }
+    _resolvingAt = p;
     setState(() {
       _resolving = true;
       _net = false;
@@ -141,6 +170,8 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       final res = r['result'] as Map<String, dynamic>?;
       setState(() {
         _place = res == null ? null : PlaceHit.fromJson(res);
+        _resolvedAt = p;
+        _resolvingAt = null;
         _resolving = false;
         _dropOldPin(p);
         final pl = _place;
@@ -148,14 +179,26 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
           if (pl.pincode.isNotEmpty) {
             _pin.text = pl.pincode;
             _pinAt = p;
+            _pinErr = false;
+            _pinStatus = null;
+            _pinPlace = '';
           }
-          if (_house.text.isEmpty && pl.house.isNotEmpty) _house.text = pl.house;
+          if (_house.text.isEmpty || _house.text == _houseAuto) {
+            _house.text = _houseAuto = pl.house;
+            if (pl.house.isNotEmpty) _houseErr = false;
+          }
+          if (_area.text.isEmpty || _area.text == _areaAuto || (_areaAt != null && !_near(_areaAt, p, 200))) {
+            _area.text = _areaAuto = pl.area;
+            _areaAt = p;
+            if (pl.area.isNotEmpty) _areaErr = false;
+          }
         }
       });
     } on ApiException catch (e) {
       if (!mounted || seq != _seq) return;
       setState(() {
         _place = null;
+        _resolvingAt = null;
         _resolving = false;
         _dropOldPin(p);
         _mapsOff = e.code == 'maps_off';
@@ -168,6 +211,9 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   void _dropOldPin(LatLng p) {
     if (_pinAt == null || const Distance().as(LengthUnit.Meter, _pinAt!, p) < 200) return;
     _pin.clear();
+    // What the map wrote for the old spot goes too.
+    if (_area.text == _areaAuto) _area.clear();
+    if (_house.text == _houseAuto) _house.clear();
     _pinAt = null;
     _pinStatus = null;
     _pinPlace = '';
@@ -176,11 +222,26 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   void _moveTo(LatLng p, {double zoom = 17}) {
     _center = p;
     _placed = true;
-    if (_google) {
+    if (!_mapReady) {
+      _pendingMove = p;
+    } else if (_google) {
       _programmatic = true;
       _gmap?.animateCamera(gm.CameraUpdate.newLatLngZoom(gm.LatLng(p.latitude, p.longitude), zoom));
-    } else if (_mapReady) {
+    } else {
       _map.move(p, zoom);
+    }
+    // Read the address straight away instead of after the map has finished gliding there.
+    _resolve(p);
+  }
+
+  void _onMapReady() {
+    _mapReady = true;
+    final p = _pendingMove;
+    _pendingMove = null;
+    if (p != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _moveTo(p);
+      });
     }
   }
 
@@ -192,11 +253,17 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     if (!_moving) setState(() => _moving = true);
   }
 
-  void _gMove(gm.CameraPosition c) => _center = LatLng(c.target.latitude, c.target.longitude);
+  void _gMove(gm.CameraPosition c) {
+    _cam = c.target;
+    // While the map glides to a chosen spot the pin's place is that spot, not the points on the way.
+    if (!_programmatic) _center = LatLng(c.target.latitude, c.target.longitude);
+  }
 
   void _gIdle() {
     if (_programmatic) {
       _programmatic = false;
+      final at = _cam;
+      if (at != null && !_near(_center, LatLng(at.latitude, at.longitude), 8)) _center = LatLng(at.latitude, at.longitude);
       _resolve(_center);
       return;
     }
@@ -219,7 +286,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     zoomGesturesEnabled: interactive,
     onMapCreated: (c) {
       _gmap = c;
-      _mapReady = true;
+      _onMapReady();
     },
     onCameraMoveStarted: _gStart,
     onCameraMove: _gMove,
@@ -231,6 +298,15 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       _locating = true;
       _gpsMsg = '';
     });
+    if (silent) {
+      // Start from where the phone was last seen, then correct it when GPS answers.
+      final last = await lastPosition();
+      if (!mounted) return;
+      if (last != null && !_placed) {
+        _moveTo(last);
+        _auto = last;
+      }
+    }
     final (res, p) = await currentPosition();
     if (!mounted) return;
     setState(() {
@@ -243,11 +319,13 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
         };
       }
     });
-    if (p != null) {
+    // On opening, a late GPS answer must not pull the map away from a spot the customer has chosen meanwhile.
+    final chosen = _placed && (_auto == null || !_near(_auto, _center, 8));
+    if (p != null && !(silent && chosen)) {
       _moveTo(p);
-    } else if (silent) {
-      // No position: start where the map is and read that spot.
-      _resolve(_center);
+    } else if (silent && !_placed) {
+      // No position: ask for a spot. The map's starting point is not the customer's address, so nothing is filled in from it.
+      setState(() => _resolving = false);
     }
   }
 
@@ -285,7 +363,8 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   }
 
   // ---- details --------------------------------------------------------
-  bool get _servedKnown => _place != null && _place!.pincode.isNotEmpty;
+  /// The map's answer counts only while the form still has the map's pincode.
+  bool get _servedKnown => _place != null && _place!.pincode.isNotEmpty && _place!.pincode == _pin.text.trim();
   bool? get _served => _servedKnown ? _place!.served : (_pinStatus == null ? null : _pinStatus != 'not_served');
 
   Future<void> _checkPin(String v) async {
@@ -311,17 +390,13 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   }
 
   String _line() {
-    final p = _place;
     final fl = _floor.text.trim(), lm = _landmark.text.trim();
     final parts = <String>[
       _house.text.trim(),
       if (fl.isNotEmpty) 'Floor $fl',
       if (lm.isNotEmpty) 'Near $lm',
-      if (p != null && p.street.isNotEmpty) p.street,
-      if (p != null && p.locality.isNotEmpty) p.locality,
-      if (p == null && _manual.text.trim().isNotEmpty) _manual.text.trim(),
+      _area.text.trim(),
     ];
-    if (p != null && p.street.isEmpty && p.locality.isEmpty) parts.add(p.label.split(',').take(2).join(',').trim());
     final s = parts.where((e) => e.isNotEmpty).join(', ');
     return s.length > 200 ? s.substring(0, 200) : s;
   }
@@ -330,13 +405,13 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     final pin = _pin.text.trim();
     final badPin = !RegExp(r'^[1-9][0-9]{5}$').hasMatch(pin);
     final badHouse = _house.text.trim().isEmpty;
-    final badManual = _place == null && _manual.text.trim().length < 3;
-    if (!_placed && _place == null) return;
-    if (badPin || badHouse || badManual) {
+    final badArea = _area.text.trim().length < 3;
+    if (!_placed) return;
+    if (badPin || badHouse || badArea) {
       setState(() {
         _pinErr = badPin;
         _houseErr = badHouse;
-        _manualErr = badManual;
+        _areaErr = badArea;
       });
       HapticFeedback.mediumImpact();
       return;
@@ -388,9 +463,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                 ? ref.t('adNet')
                 : e.code == 'pin_required'
                     ? ref.t('adPinReq')
-                    : (e.status == 400 || e.status == 422) && e.message.isNotEmpty
-                        ? e.message
-                        : ref.t('errT');
+                    : errorText(ref, e);
       });
     }
   }
@@ -420,7 +493,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   /// The pin: tip on the exact centre of the map, lifted while the map moves.
   Widget _pinOverlay(double mapH) {
     final c = context.c;
-    const h = 64.0;
+    const h = 72.0;
     return IgnorePointer(
       child: Stack(
         children: [
@@ -473,9 +546,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       interactionOptions: InteractionOptions(
         flags: interactive ? InteractiveFlag.all & ~InteractiveFlag.rotate : InteractiveFlag.none,
       ),
-      onMapReady: () {
-        _mapReady = true;
-      },
+      onMapReady: _onMapReady,
       onPositionChanged: _onMove,
     ),
     children: [
@@ -588,10 +659,10 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
     final c = context.c;
     final p = _place;
     final busy = _moving || _resolving;
-    final notServed = !busy && p != null && p.pincode.isNotEmpty && !p.served;
+    final notServed = !busy && _servedKnown && !p!.served;
     // The pickup spot must come from the map: a place Google named, or a pin the customer moved.
-    final canGo = !busy && !notServed && _served != false && (p != null || _placed);
-    final needPin = p == null || p.pincode.isEmpty;
+    final canGo = !busy && !notServed && _served != false && _placed;
+    final contact = ref.watch(customerProvider).name.trim(), phone = ref.watch(phoneProvider);
     const labs = ['rpLHome', 'rpLWork', 'rpLOther'];
     return Container(
       padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s4, Sp.s4, Sp.s4),
@@ -602,7 +673,10 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       ),
       child: SafeArea(
         top: false,
-        child: SingleChildScrollView(
+        child: Column(
+         mainAxisSize: MainAxisSize.min,
+         children: [
+          Flexible(child: SingleChildScrollView(
          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
          child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -659,7 +733,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
               const SizedBox(height: Sp.s3),
               if (notServed)
                 MessageBanner(kind: MsgKind.warning, icon: LucideIcons.mapPin, title: ref.t('adNoSvcT'), body: ref.t('adNoSvcB'))
-              else if (p.served)
+              else if (p.served && _servedKnown)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: Sp.s3, vertical: Sp.s1 + 2),
                   decoration: BoxDecoration(color: c.successSubtle, borderRadius: BorderRadius.circular(Rd.sm)),
@@ -668,73 +742,103 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                     children: [
                       Icon(LucideIcons.circleCheck, size: 16, color: c.success),
                       const SizedBox(width: Sp.s2),
-                      Text(
-                        p.servedArea.isEmpty ? ref.t('adServed') : '${ref.t('adServed')} · ${p.servedArea}',
-                        style: context.tt.labelMedium!.copyWith(color: c.success),
+                      Flexible(
+                        child: Text(
+                          p.servedArea.isEmpty ? ref.t('adServed') : '${ref.t('adServed')} · ${p.servedArea}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.tt.labelMedium!.copyWith(color: c.success),
+                        ),
                       ),
                     ],
                   ),
                 ),
             ],
+            if (!busy && _placed)
+              Padding(
+                padding: const EdgeInsets.only(top: Sp.s2),
+                child: Text(
+                  [if (p != null && p.city.isNotEmpty) p.city, '${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)}'].join(' · '),
+                  style: context.tt.bodySmall!.copyWith(color: c.textMuted),
+                ),
+              ),
             if (_gpsMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: Sp.s2), child: FieldMsg(_gpsMsg)),
             const SizedBox(height: Sp.s3),
             LabeledField(
               label: ref.t('adHouse'),
               controller: _house,
               hint: ref.t('rpFlatPh'),
+              action: TextInputAction.next,
               error: _houseErr ? ref.t('adHouseErr') : null,
               onChanged: (_) {
                 if (_houseErr) setState(() => _houseErr = false);
               },
             ),
             const SizedBox(height: Sp.s3),
+            LabeledField(
+              label: ref.t('adArea'),
+              controller: _area,
+              action: TextInputAction.next,
+              error: _areaErr ? ref.t('adAreaErr') : null,
+              onChanged: (_) {
+                _areaAt = _center;
+                if (_areaErr) setState(() => _areaErr = false);
+              },
+            ),
+            const SizedBox(height: Sp.s3),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: LabeledField(label: ref.t('adFloor'), controller: _floor)),
-                const SizedBox(width: Sp.s3),
-                Expanded(flex: 2, child: LabeledField(label: ref.t('adLandmark'), controller: _landmark)),
-              ],
-            ),
-            if (!busy && p == null && _placed) ...[
-              const SizedBox(height: Sp.s3),
-              LabeledField(
-                label: ref.t('adAddrL'),
-                controller: _manual,
-                error: _manualErr ? ref.t('rpFlatErr') : null,
-                onChanged: (_) {
-                  if (_manualErr) setState(() => _manualErr = false);
-                },
-              ),
-            ],
-            if (!busy && needPin && _placed) ...[
-              const SizedBox(height: Sp.s3),
-              LabeledField(
-                label: ref.t('rpPin'),
-                controller: _pin,
-                hint: ref.t('rpPinPh'),
-                keyboard: TextInputType.number,
-                formatters: [FilteringTextInputFormatter.digitsOnly],
-                maxLength: 6,
-                error: _pinErr ? ref.t('rpPinErr') : null,
-                onChanged: _checkPin,
-              ),
-              if (_pinPlace.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: Sp.s2),
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.circleCheck, size: 16, color: c.success),
-                      const SizedBox(width: Sp.s2),
-                      Expanded(child: Text(_pinPlace, style: context.tt.labelMedium!.copyWith(color: c.success))),
-                    ],
+                Expanded(
+                  flex: 2,
+                  child: LabeledField(
+                    label: ref.t('rpPin'),
+                    controller: _pin,
+                    hint: ref.t('rpPinPh'),
+                    keyboard: TextInputType.number,
+                    action: TextInputAction.next,
+                    formatters: [FilteringTextInputFormatter.digitsOnly],
+                    maxLength: 6,
+                    error: _pinErr ? ref.t('rpPinErr') : null,
+                    onChanged: _checkPin,
                   ),
                 ),
-              if (_pinStatus == 'not_served')
-                Padding(
-                  padding: const EdgeInsets.only(top: Sp.s3),
-                  child: MessageBanner(kind: MsgKind.warning, icon: LucideIcons.mapPin, title: ref.t('rpFarT'), body: ref.t('rpPinNo')),
+                const SizedBox(width: Sp.s3),
+                Expanded(flex: 2, child: LabeledField(label: ref.t('adFloor'), controller: _floor, action: TextInputAction.next)),
+              ],
+            ),
+            if (_pinPlace.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: Sp.s2),
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.circleCheck, size: 16, color: c.success),
+                    const SizedBox(width: Sp.s2),
+                    Expanded(child: Text(_pinPlace, style: context.tt.labelMedium!.copyWith(color: c.success))),
+                  ],
                 ),
+              ),
+            if (_pinStatus == 'not_served')
+              Padding(
+                padding: const EdgeInsets.only(top: Sp.s3),
+                child: MessageBanner(kind: MsgKind.warning, icon: LucideIcons.mapPin, title: ref.t('rpFarT'), body: ref.t('rpPinNo')),
+              ),
+            const SizedBox(height: Sp.s3),
+            LabeledField(label: ref.t('adLandmark'), controller: _landmark, action: TextInputAction.done),
+            if (contact.isNotEmpty || phone.isNotEmpty) ...[
+              const SizedBox(height: Sp.s3),
+              Row(
+                children: [
+                  Icon(LucideIcons.user, size: 18, color: c.textMuted),
+                  const SizedBox(width: Sp.s2),
+                  Expanded(
+                    child: Text(
+                      '${ref.t('adContact')}: ${[if (contact.isNotEmpty) contact, if (phone.isNotEmpty) '+91 $phone'].join(' · ')}',
+                      style: context.tt.bodySmall!.copyWith(color: c.textMuted),
+                    ),
+                  ),
+                ],
+              ),
             ],
             const SizedBox(height: Sp.s3),
             Wrap(
@@ -745,11 +849,14 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
                   ChoiceChipX(label: ref.t(labs[i]), selected: _lab == i, onTap: () => setState(() => _lab = i)),
               ],
             ),
-            if (_failMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: Sp.s3), child: FieldMsg(_failMsg)),
-            const SizedBox(height: Sp.s4),
-            PrimaryButton(label: ref.t(widget.edit != null ? 'adSaveEdit' : 'rpSaveUse'), loading: _saving, onPressed: canGo ? _save : null),
           ],
          ),
+        )),
+          // Outside the scrolling part, so it is always in reach.
+          if (_failMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: Sp.s3), child: FieldMsg(_failMsg)),
+          const SizedBox(height: Sp.s3),
+          PrimaryButton(label: ref.t(widget.edit != null ? 'adSaveEdit' : 'rpSaveUse'), loading: _saving, onPressed: canGo ? _save : null),
+         ],
         ),
       ),
     );
@@ -759,58 +866,73 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   Widget build(BuildContext context) {
     ref.watch(langProvider);
     final c = context.c;
-    final maxSheet = MediaQuery.sizeOf(context).height * .7;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // While typing in the search box the map and the results get the whole space; while typing in the form the form does.
+    // Without this both fought for the little room above the keyboard and the text being typed ended up hidden.
+    final searching = keyboard && _qFocus.hasFocus;
+    final typingForm = keyboard && !_qFocus.hasFocus;
     return Scaffold(
       backgroundColor: c.bg,
-      body: Column(
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(child: _mapView(true)),
-                Positioned.fill(child: _pinOverlay(0)),
-                SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(Sp.s3, Sp.s2, Sp.s3, 0),
-                    child: _searchBar(),
-                  ),
+      body: LayoutBuilder(
+        builder: (context, box) {
+          final maxSheet = typingForm ? box.maxHeight : box.maxHeight * .6;
+          return Column(
+            children: [
+              Expanded(
+                child: Visibility(
+                  visible: !typingForm,
+                  maintainState: true,
+                  child: _mapArea(c),
                 ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: Sp.s3,
-                  child: Center(
-                    child: Material(
-                      color: c.surface,
-                      elevation: 4,
-                      shadowColor: Colors.black38,
-                      borderRadius: BorderRadius.circular(999),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: _locating ? null : _locate,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s3),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _locating
-                                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
-                                  : Icon(LucideIcons.locateFixed, size: 18, color: c.primary),
-                              const SizedBox(width: Sp.s2),
-                              Text(ref.t('adLocate'), style: context.tt.labelMedium!.copyWith(color: c.primary)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          ConstrainedBox(constraints: BoxConstraints(maxHeight: maxSheet), child: _sheet()),
-        ],
+              ),
+              if (!searching) ConstrainedBox(constraints: BoxConstraints(maxHeight: maxSheet), child: _sheet()),
+            ],
+          );
+        },
       ),
     );
   }
+
+  Widget _mapArea(AppColors c) => Stack(
+        children: [
+          Positioned.fill(child: _mapView(true)),
+          Positioned.fill(child: _pinOverlay(0)),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.s3, Sp.s2, Sp.s3, 0),
+              child: _searchBar(),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: Sp.s3,
+            child: Center(
+              child: Material(
+                color: c.surface,
+                elevation: 4,
+                shadowColor: Colors.black38,
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _locating ? null : _locate,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Sp.s4, vertical: Sp.s3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _locating
+                            ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
+                            : Icon(LucideIcons.locateFixed, size: 18, color: c.primary),
+                        const SizedBox(width: Sp.s2),
+                        Text(ref.t('adLocate'), style: context.tt.labelMedium!.copyWith(color: c.primary)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
 }

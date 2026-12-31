@@ -13,6 +13,7 @@ import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../account/account_screen.dart';
+import '../permissions/permissions_screen.dart';
 import '../orders/orders_screen.dart';
 import '../rates/rates_screen.dart';
 import 'common.dart';
@@ -156,7 +157,17 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
   @override
   void initState() {
     super.initState();
-    startLoad('home', load: ref.read(customerProvider.notifier).load);
+    startLoad('home', load: ref.read(customerProvider.notifier).load, onLoaded: _offerPermissions);
+  }
+
+  bool _offered = false;
+
+  /// The first time the customer reaches Home, ask once for location, notifications and camera.
+  Future<void> _offerPermissions() async {
+    if (_offered) return;
+    _offered = true;
+    if (await permissionsSeen() || !mounted) return;
+    context.push('/permissions');
   }
 
   Widget _kycMsg(CustomerState cs) {
@@ -272,7 +283,8 @@ class _HomeTabState extends ConsumerState<HomeTab> with LoadStateMixin {
       children: [
         head,
         Expanded(
-          child: ListView(
+          child: RefreshList(
+            onRefresh: ref.read(customerProvider.notifier).load,
             padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s4),
             children: [
               HeroBox(

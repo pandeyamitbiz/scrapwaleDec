@@ -18,6 +18,7 @@ import '../features/home/home_screen.dart';
 import '../features/kyc/kyc_screens.dart';
 import '../features/onboarding/onboarding_screens.dart';
 import '../features/pickup/add_address_screen.dart';
+import '../features/permissions/permissions_screen.dart';
 import '../features/pickup/pickup_screen.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/tracking/summary_screens.dart';
@@ -80,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/addresses', (_) => const AddressesScreen()),
       r('/notifications', (_) => const NotificationsScreen()),
       r('/inbox', (_) => const InboxScreen()),
+      r('/permissions', (_) => const PermissionsScreen()),
       r('/help', (_) => const HelpScreen()),
       r('/delete-account', (_) => const DeleteAccountScreen()),
       r('/privacy', (_) => const LegalScreen(privacy: true)),
@@ -120,6 +122,12 @@ class CustomerApp extends ConsumerWidget {
       theme: buildTheme(dark: false, hindi: hindi),
       darkTheme: buildTheme(dark: true, hindi: hindi),
       themeMode: ThemeMode.system,
+      // A tap anywhere outside a field closes the keyboard, so the buttons under it can be reached again.
+      builder: (context, child) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: child,
+      ),
     );
   }
 }

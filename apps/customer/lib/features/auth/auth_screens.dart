@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/errors.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
@@ -285,7 +286,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     } catch (e) {
       if (mounted) {
         _otp.currentState?.clear();
-        showToast(context, ref.t(e is ApiException && e.code == 'number_in_use' ? 'noVend' : 'errT'));
+        showToast(context, e is ApiException && e.code == 'number_in_use' ? ref.t('noVend') : errorText(ref, e));
       }
     } finally {
       if (mounted) setState(() => _verifying = false);
