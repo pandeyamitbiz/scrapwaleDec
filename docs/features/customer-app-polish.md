@@ -9,3 +9,4 @@
 - **Pull to refresh** on Home, Rates, Orders, Account, order detail, tracking, summary, addresses, ratings.
 - **Permissions**: one screen (location, notifications, camera) shown once after first Home, and under Account > Permissions. Uses `permission_handler`.
 - No migration in this change. Needs a new customer app build and a backend + CRM deploy.
+- **Add address autofill**: the pin fills house, street and area, pincode, city and coordinates; text the customer typed is kept unless the pin moves over 200 m (street, pincode). Name and number come from the profile and are read-only. The page opens at the last known position and corrects itself when GPS answers, does not look the same spot up twice, and fills nothing when there is no position (it used to read New Delhi). Autofill needs the Google Maps key set in the CRM.

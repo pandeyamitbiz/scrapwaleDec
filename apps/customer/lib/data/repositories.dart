@@ -168,6 +168,11 @@ class CustomerController extends Notifier<CustomerState> {
   /// Fetches the profile, saved addresses and pickups. Throws when the server cannot be reached.
   Future<void> load() async {
     final me = await _api.get('me');
+    // After the app is reopened the number typed at sign-in is gone from memory; the phone keeps it with the tokens.
+    if (ref.read(phoneProvider).isEmpty) {
+      final kept = (await ref.read(apiSessionProvider).phone() ?? '').replaceAll(RegExp(r'\D'), '');
+      if (kept.length >= 10) ref.read(phoneProvider.notifier).set(kept.substring(kept.length - 10));
+    }
     final saved = (await SharedPreferences.getInstance()).getString(_kActive);
     state = _apply(me, prefer: Profile.values.where((e) => e.name == saved).firstOrNull);
     await Future.wait([

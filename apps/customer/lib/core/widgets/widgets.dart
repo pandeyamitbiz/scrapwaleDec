@@ -926,7 +926,11 @@ class LabeledField extends StatelessWidget {
     this.minLines,
     this.maxLines = 1,
     this.prefixIcon,
+    this.action,
   });
+
+  /// The keyboard's bottom-right key: `next` jumps to the following field.
+  final TextInputAction? action;
   final int? minLines, maxLines;
   final String label;
   final TextEditingController controller;
@@ -953,6 +957,7 @@ class LabeledField extends StatelessWidget {
         TextField(
           controller: controller,
           keyboardType: keyboard,
+          textInputAction: action,
           maxLength: maxLength,
           minLines: minLines,
           maxLines: maxLines,
