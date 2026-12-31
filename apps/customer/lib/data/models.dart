@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'charges.dart';
+
 enum Profile { household, industry }
 
 enum KycStatus { none, pending, rejected, approved }
@@ -159,6 +161,8 @@ class Order {
     this.adminReview = false,
     this.fetchedAt,
     this.photos = const [],
+    this.charges = const Charges(),
+    this.estNet,
   });
   final String id;
   final Profile profile;
@@ -185,6 +189,12 @@ class Order {
   /// Our team has to confirm the rates before a vendor is chosen.
   final bool needsRates;
   final double? totalPaid;
+
+  /// The pickup charge on this order (from the estimate until it is weighed). Zero when there is none.
+  final Charges charges;
+
+  /// The estimate after charges, from the server.
+  final double? estNet;
 
   /// Shown only while the vendor is assigned and on the job.
   final String? vendorPhone;
@@ -220,8 +230,15 @@ class Order {
   ];
 
   double get estimate => lines.fold(0, (a, e) => a + e.estimate);
-  double get finalTotal => totalPaid ?? weighed.fold(0, (a, e) => a + e.total);
-  double get estTotal => estimate;
+  double get finalTotal => totalPaid ?? runningTotal;
+
+  /// What the weighed items come to, after charges.
+  double get runningTotal {
+    final v = weighed.fold<double>(0, (a, e) => a + e.total) - charges.total;
+    return v < 0 ? 0 : v;
+  }
+
+  double get estTotal => estNet ?? estimate;
   double get paidTotal => finalTotal;
   bool get isActive =>
       status != OrderStatus.completed && status != OrderStatus.cancelled;
@@ -278,6 +295,8 @@ class Order {
       adminReview: j['adminReview'] == true,
       fetchedAt: DateTime.now(),
       photos: [for (final p in (j['photos'] as List? ?? const [])) p.toString()],
+      charges: Charges.fromJson(j['charges'] as Map<String, dynamic>?),
+      estNet: j['estimatePaise'] == null ? null : rupeesOf(j['estimatePaise']).toDouble(),
       totalPaid: j['totalPaise'] == null
           ? null
           : rupeesOf(j['totalPaise']).toDouble(),

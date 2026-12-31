@@ -435,6 +435,7 @@ class _OfferCard extends ConsumerWidget {
             ]),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text(offer.sample ? ref.t('oEst') : ref.ta('estAmt', {'a': rupees(offer.estimate)}), style: context.tt.displayMedium),
+              if (offer.charges.total > 0) Text(ref.t('chOffer', {'a': rupees(offer.charges.total)}), style: context.tt.bodySmall),
               Text(ref.t('oNote'), style: context.tt.bodySmall),
             ]),
           ]),

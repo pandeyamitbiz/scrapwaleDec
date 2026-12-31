@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { signAccess } from '../src/appAuth.js';
 import { pool, tx } from '../src/db.js';
+import { chargeFor } from '../src/charges.js';
 import { createOrder } from '../src/matching.js';
 import { addVendor, reset } from './fixture.js';
 
@@ -153,5 +154,61 @@ describe('a pickup', () => {
     await post(`offers/${second}/accept`, {}, OTHER);
     expect((await post(`pickups/${second}/release`, {}, OTHER)).statusCode).toBe(200);
     expect((await get('pickups', OTHER)).json().pickups).toEqual([]);
+  });
+});
+
+describe('pickup charge below the minimum order value', () => {
+  const rule = (o: Record<string, string>) => Promise.all(Object.entries(o).map(([k, v]) => pool.query('insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value', [k, v])));
+  const RULE = { min_order_value: '70', pickup_charge: '30', other_charge: '10', other_charge_label: 'Loading' };
+  /** Takes the open offer to the weighing step and returns the pickup after it. */
+  async function weigh(id: string, lines: object[], phone = PHONE) {
+    await post(`offers/${id}/accept`, {}, phone); await post(`pickups/${id}/start`, {}, phone); await post(`pickups/${id}/arrive`, here(), phone);
+    await upload(shot(id), JPG, phone); await upload(shot(id), JPG, phone);
+    const r = await post(`pickups/${id}/verify`, { lines }, phone); expect(r.statusCode, r.body).toBe(200);
+    return r.json();
+  }
+  const pay = async (id: string, phone = PHONE) => {
+    const pin = (await pool.query(`select pin from customers where id = 'C1'`)).rows[0].pin;
+    const r = await post(`pickups/${id}/paid`, { ...here(), pin }, phone); expect(r.statusCode, r.body).toBe(200);
+    return r.json();
+  };
+  const row = async (id: string) => (await pool.query('select total_paise, pickup_charge_paise as pickup, other_charge_paise as other from orders where id = $1', [id])).rows[0];
+
+  it('works out the charge: only below the minimum, capped, shared', () => {
+    const r = { minPaise: 20000, pickupPaise: 3000, otherPaise: 1000, otherLabel: '' };
+    expect(chargeFor(r, 19999)).toEqual({ pickup: 3000, other: 1000 });
+    expect(chargeFor(r, 20000)).toEqual({ pickup: 0, other: 0 });
+    expect(chargeFor(r, 3500)).toEqual({ pickup: 3000, other: 500 });
+    expect(chargeFor(r, 10000, 5000)).toEqual({ pickup: 1500, other: 500 });
+    expect(chargeFor({ ...r, minPaise: 0 }, 100)).toEqual({ pickup: 0, other: 0 });
+  });
+  it('takes it off what the vendor pays, and keeps the rule the order was booked with', async () => {
+    await vendor('A', PHONE); await rule(RULE);
+    const id = await order(); // 5 kg at Rs 10 = Rs 50
+    await rule({ pickup_charge: '45' });
+    const offer = (await get('offers')).json().offers[0];
+    expect(offer).toMatchObject({ estimatePaise: 1000, charges: { valuePaise: 5000, pickupPaise: 3000, otherPaise: 1000, otherLabel: 'Loading' } });
+    const p = await weigh(offer.id, [{ idx: 0, subtypeId: 'iron', kg: 6 }]);
+    expect(p).toMatchObject({ totalPaise: 2000, charges: { valuePaise: 6000, pickupPaise: 3000, otherPaise: 1000 } });
+    expect(await pay(offer.id)).toMatchObject({ stage: 'done', totalPaise: 2000 });
+    expect(await row(id)).toEqual({ total_paise: 2000, pickup: 3000, other: 1000 });
+    expect((await get('me')).json().today.paidPaise).toBe(2000);
+  });
+  it('drops the charge when the scrap weighs in above the minimum', async () => {
+    await vendor('A', PHONE); await rule(RULE);
+    const id = await order(), offer = await offerId();
+    expect((await weigh(offer, [{ idx: 0, subtypeId: 'iron', kg: 7 }])).totalPaise).toBe(7000);
+    await pay(offer);
+    expect(await row(id)).toEqual({ total_paise: 7000, pickup: 0, other: 0 });
+  });
+  it('is charged once on a split pickup, shared by value', async () => {
+    await vendor('A', PHONE, { cats: ['metal'] }); await vendor('B', OTHER, { cats: ['paper'] }); await rule(RULE);
+    const id = await tx((db) => createOrder(db, { customerId: 'C1', pincode: '110085', lat: 28.5, lng: 77.0, items: [{ subtypeId: 'iron', estKg: 3 }, { subtypeId: 'news', estKg: 1 }] }));
+    const a = await offerId(), b = await offerId(OTHER);
+    expect(b).toBeTruthy();
+    expect(await weigh(a, [{ idx: 0, subtypeId: 'iron', kg: 3 }])).toMatchObject({ totalPaise: 3000 - 2250 - 750 });
+    expect(await weigh(b, [{ idx: 1, subtypeId: 'news', kg: 1 }], OTHER)).toMatchObject({ totalPaise: 0 });
+    await pay(a); await pay(b, OTHER);
+    expect(await row(id)).toEqual({ total_paise: 0, pickup: 3000, other: 1000 });
   });
 });

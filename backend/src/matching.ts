@@ -1,3 +1,4 @@
+import { currentRule } from './charges.js';
 import type { Db } from './db.js';
 import { HttpError, bad } from './db.js';
 import { km } from './geo.js';
@@ -274,12 +275,15 @@ export async function createOrder(db: PoolClient, input: {
   // Outside every zone the city estimate is the rate, so the order can still go to vendors automatically.
   const priced = lines.every((l) => (served ? l.rate : l.est) > 0);
   const est = lines.reduce((a, l) => a + Math.round(l.kg * l.est), 0);
+  const rule = await currentRule(db);
   await db.query(
-    `insert into orders (id, customer_id, customer, phone, segment, city, area, status, slot, estimate_paise, lat, lng, pincode, zone_id, zone_name, zone_why, handled_by, needs_admin)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+    `insert into orders (id, customer_id, customer, phone, segment, city, area, status, slot, estimate_paise, lat, lng, pincode, zone_id, zone_name, zone_why, handled_by, needs_admin,
+       min_order_paise, rule_pickup_paise, rule_other_paise, other_charge_label)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
     [id, cust.id, cust.name, cust.phone, cust.segment, pin?.city ?? input.city ?? cust.city, input.area ?? pin?.area ?? 'Outside all zones',
       input.slot && input.slot !== 'ASAP' ? 'Scheduled' : 'Searching', input.slot ?? 'ASAP', est, input.lat, input.lng, served ? pin.pincode : (input.pincode ?? null),
-      served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced || !served]);
+      served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced || !served,
+      rule.minPaise, rule.pickupPaise, rule.otherPaise, rule.otherLabel]);
   let idx = 0;
   for (const l of lines) await db.query(
     'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise, unit) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, served ? l.rate : l.est, l.s.unit ?? 'kg']);

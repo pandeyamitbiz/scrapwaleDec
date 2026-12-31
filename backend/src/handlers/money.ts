@@ -2,6 +2,7 @@ import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, rupees, type Handler } from '../rpc.js';
 import { loadVendors, iso } from '../views.js';
 import type { Db } from '../db.js';
+import { logVendorTx } from '../ledger.js';
 import type { Coupon, FeePlan, Payment, PlanUsage } from '../../../admin-crm/src/data/types.js';
 
 const planFrom = (r: any): FeePlan => ({ id: r.id, name: r.name, kind: r.kind, period: r.period, pricePaise: r.price_paise, requirement: r.requirement, active: r.active });
@@ -31,7 +32,9 @@ export async function redeemCoupon(db: Db, code: string, vendorId: string, actor
   const from = v.plan_ends && new Date(v.plan_ends) > new Date() ? new Date(v.plan_ends) : new Date();
   const after = new Date(from.getTime() + c.free_days * 86400000);
   const sub = v.sub === 'Trial' ? 'Trial' : 'Active';
-  await db.query('update vendors set plan_ends = $2, sub = $3 where id = $1', [vendorId, after, sub]);
+  // A plan that was still running keeps its start date; a lapsed one starts again now.
+  await db.query(`update vendors set plan_ends = $2, sub = $3, plan_started_at = case when $3 = 'Trial' then plan_started_at when sub = 'Active' and plan_ends > now() then coalesce(plan_started_at, now()) else now() end where id = $1`, [vendorId, after, sub]);
+  await logVendorTx(db, { vendorId, kind: 'coupon', actor, plan: sub === 'Trial' ? 'Trial' : v.plan_name, startsAt: from, endsAt: after, note: `${c.code}, ${c.free_days} free days` });
   await db.query('insert into coupon_redemptions (coupon_id, vendor_id, by, ends_before, ends_after) values ($1,$2,$3,$4,$5)', [c.id, vendorId, actor, v.plan_ends, after]);
   await audit(db, actor, 'Coupon redeemed', `${c.code} for ${vendorId}: +${c.free_days} days, now ends ${after.toISOString().slice(0, 10)}`);
   return { endsAt: after.toISOString(), freeDays: c.free_days };
@@ -63,7 +66,7 @@ export const money: Record<string, Handler> = {
     return out;
   }),
   'plans.subscribers': h('plans.edit', (ctx, p) => paged(ctx, {
-    select: 'v.id', from: 'vendors v', search: ['v.id', 'v.shop', 'v.owner', 'v.phone'], filters: { sub: 'v.sub', planName: 'v.plan_name' },
+    select: 'v.id', from: 'vendors v', search: ['v.id', 'v.shop', 'v.owner', 'v.phone'], phones: ['v.phone'], filters: { sub: 'v.sub', planName: 'v.plan_name' },
     sorts: { shop: 'v.shop', planEnds: 'v.plan_ends', sub: 'v.sub' }, defaultSort: 'v.plan_ends asc nulls last, v.id',
     map: async (rows) => { const vs = await loadVendors(ctx.db, 'v.id = any($1)', [rows.map((r) => r.id)]); return rows.map((r) => vs.find((v) => v.id === r.id)!); },
   }, p)),
@@ -76,16 +79,19 @@ export const money: Record<string, Handler> = {
     need(plan.name !== v.plan_name, `This vendor is already on ${plan.name}.`);
     need(reason?.trim(), 'Give a reason. It is kept in the audit log.');
     await ctx.db.query('update vendors set plan_name = $2 where id = $1', [vendorId, plan.name]);
+    await logVendorTx(ctx.db, { vendorId, kind: 'plan_changed', actor: ctx.actor, plan: plan.name, endsAt: v.plan_ends, note: `${v.plan_name} to ${plan.name}: ${reason.trim()}` });
     await audit(ctx.db, ctx.actor, 'Vendor plan changed', `${vendorId}: ${v.plan_name} to ${plan.name} (${v.sub}), ${reason.trim()}`);
   }),
   'plans.extendTrial': h('plans.edit', async (ctx, vendorId: string, days: number, reason: string) => {
     const v = (await ctx.db.query('select * from vendors where id = $1', [vendorId])).rows[0]; if (!v) throw notFound(vendorId);
     need(v.sub === 'Trial', `Only a vendor in Trial can get more trial days. This one is ${v.sub}.`);
+    need(v.kyc === 'Approved' || v.trial_started_at, 'The trial starts when KYC is approved, so there is nothing to extend yet.');
     need(Number.isInteger(days) && days >= 1 && days <= 90, 'Extend by a whole number of days, 1 to 90.');
     need(reason?.trim(), 'Give a reason. It is kept in the audit log.');
     const from = v.plan_ends ? new Date(v.plan_ends) : new Date();
     const to = new Date(from.getTime() + days * 86400000);
     await ctx.db.query('update vendors set plan_ends = $2 where id = $1', [vendorId, to]);
+    await logVendorTx(ctx.db, { vendorId, kind: 'trial_extended', actor: ctx.actor, plan: 'Trial', startsAt: from, endsAt: to, note: `+${days} days: ${reason.trim()}` });
     await audit(ctx.db, ctx.actor, 'Trial extended', `${vendorId}: +${days} days, now ends ${to.toISOString().slice(0, 10)}, ${reason.trim()}`);
   }),
 
@@ -109,6 +115,7 @@ export const money: Record<string, Handler> = {
     need(r.status === 'Captured', 'Only captured payments can be refunded.');
     need(reason?.trim(), 'A refund needs a reason.');
     await ctx.db.query(`update payments set status = 'Refunded' where id = $1`, [id]);
+    if (r.vendor_id) await logVendorTx(ctx.db, { vendorId: r.vendor_id, kind: 'refund', actor: ctx.actor, plan: r.plan, amountPaise: r.amount_paise, gstPaise: r.gst_paise, paymentId: id, invoice: r.invoice, method: r.method, note: reason.trim() });
     await audit(ctx.db, ctx.actor, 'Refund', `${id}, ${reason}`);
   }),
 

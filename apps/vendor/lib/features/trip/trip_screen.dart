@@ -11,6 +11,7 @@ import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/auth_api.dart';
+import '../../data/charges.dart';
 import '../../data/geo_service.dart';
 import '../../data/location_proof.dart';
 import '../../data/vendor_data.dart';
@@ -88,7 +89,12 @@ class TripState {
   List<WeighedLine> get shown => (pickup?.weighed.isNotEmpty ?? false) ? pickup!.weighed : weighed;
 
   num get total => weighed.fold<num>(0, (a, l) => a + l.total);
-  num get shownTotal => shown.fold<num>(0, (a, l) => a + l.total);
+
+  /// Pickup charge the vendor keeps: worked out while typing, the server's own figure once sent.
+  Charges get charges => (pickup?.weighed.isNotEmpty ?? false) ? pickup!.charges : pickup?.chargeRule.on(total, otherLabel: pickup!.charges.otherLabel) ?? const Charges();
+
+  /// What the vendor hands to the customer.
+  num get shownTotal => shown.fold<num>(0, (a, l) => a + l.total) - charges.total;
 }
 
 class TripController extends Notifier<TripState> {
@@ -645,6 +651,26 @@ class _LiveDotState extends State<_LiveDot> with SingleTickerProviderStateMixin 
   }
 }
 
+/// The pickup charge the vendor keeps, one line per charge. Nothing when there is none.
+class _ChargeLines extends ConsumerWidget {
+  const _ChargeLines(this.charges);
+  final Charges charges;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    Widget line(String label, num v) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: Sp.s1),
+          child: Row(children: [
+            Expanded(child: Text(label, style: context.tt.bodyMedium)),
+            Text('− ${rupees(v)}', style: context.tt.bodyMedium),
+          ]),
+        );
+    return Column(children: [
+      if (charges.pickup > 0) line(ref.t('chPickup'), charges.pickup),
+      if (charges.other > 0) line(charges.otherLabel.isEmpty ? ref.t('chOther') : ref.t('chNamed', {'l': charges.otherLabel}), charges.other),
+    ]);
+  }
+}
+
 /// Verified lines and the amount the vendor owes the customer.
 class _TotalsCard extends ConsumerWidget {
   const _TotalsCard();
@@ -664,6 +690,7 @@ class _TotalsCard extends ConsumerWidget {
               Text(rupees(l.total), style: context.tt.bodyMedium),
             ]),
           ),
+        _ChargeLines(s.charges),
         Divider(color: context.c.border),
         Row(children: [
           Expanded(child: Text(ref.t(done ? 'trFinal' : 'trRun'), style: context.tt.labelLarge)),
@@ -692,7 +719,7 @@ class _VerifyView extends ConsumerWidget {
       final ok = await confirmSheet(
         context,
         title: ref.t('trConfT'),
-        body: ref.t('trConfB', {'t': rupees(ref.read(tripProvider).total)}),
+        body: ref.t('trConfB', {'t': rupees(ref.read(tripProvider).shownTotal)}),
         keepLabel: ref.t('trConfN'),
         actLabel: ref.t('trConfY'),
       );
@@ -721,9 +748,18 @@ class _VerifyView extends ConsumerWidget {
           const _PhotosCard(),
           const SizedBox(height: Sp.s4),
           AppCard(
-            child: Row(children: [
-              Expanded(child: Text(ref.t('trTotal'), style: context.tt.labelLarge)),
-              Text(rupees(s.total), style: context.tt.titleMedium),
+            child: Column(children: [
+              Row(children: [
+                Expanded(child: Text(ref.t('trTotal'), style: context.tt.labelLarge)),
+                Text(rupees(s.total), style: context.tt.titleMedium),
+              ]),
+              if (s.charges.total > 0) ...[
+                _ChargeLines(s.charges),
+                Row(children: [
+                  Expanded(child: Text(ref.t('trRun'), style: context.tt.labelLarge)),
+                  Text(rupees(s.shownTotal), style: context.tt.titleMedium),
+                ]),
+              ],
             ]),
           ),
         ]),

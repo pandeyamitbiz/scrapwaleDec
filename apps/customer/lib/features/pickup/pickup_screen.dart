@@ -10,8 +10,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
+import '../../core/widgets/charge_rows.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/auth_api.dart';
+import '../../data/charges.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
@@ -147,7 +149,8 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   List<ScrapType> get _picked =>
       _types.where((s) => _qty.containsKey(s.id)).toList();
   int get _sub => _picked.fold(0, (a, s) => a + _amt(s));
-  int get _tot => _sub;
+  Charges get _charges => ref.read(catalogProvider).charges.on(_sub.toDouble());
+  double get _tot => _sub - _charges.total;
 
   double _stepSize(ScrapType s) => s.piece ? 1 : (_ind ? 10 : 1);
 
@@ -769,7 +772,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           child: Column(
             children: [
               SumRow(ref.t('rpSub'), rupees(_sub)),
-              SumRow(ref.t('rpFee'), ref.t('rpFree')),
+              ChargeRows(_charges),
               Container(
                 margin: const EdgeInsets.only(top: Sp.s2),
                 padding: const EdgeInsets.only(top: Sp.s3),
@@ -788,6 +791,14 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           ),
         ),
         const SizedBox(height: Sp.s3),
+        if (_charges.total > 0) ...[
+          MessageBanner(
+            kind: MsgKind.warning,
+            title: ref.t('feeMinT', {'m': rupees(_charges.min)}),
+            body: ref.t('feeMinB', {'x': rupees(_charges.min - _sub)}),
+          ),
+          const SizedBox(height: Sp.s3),
+        ],
         if (_fail)
           MessageBanner(
             kind: MsgKind.error,

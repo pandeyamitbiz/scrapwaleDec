@@ -41,6 +41,7 @@ export function profileRoutes(app: FastifyInstance) {
   app.post('/v1/customer/profile', async (req) => tx(async (db) => {
     const b = body(req), segment = segmentOf(b.segment), u = req.appUser!;
     const mine = await profilesOf(db, u.userId);
+    if (mine.some((r) => r.status !== 'Active')) throw new HttpError(403, 'Your account is blocked. Please contact support.', 'blocked');
     const name = text(b.name, 60);
     if (segment === 'Household' && name.length < 2) throw bad('Enter your name.');
     const existing = mine.find((r) => r.segment === segment);

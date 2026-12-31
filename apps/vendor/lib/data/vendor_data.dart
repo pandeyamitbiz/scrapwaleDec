@@ -8,6 +8,7 @@ import 'catalog.dart';
 import 'location_proof.dart';
 import 'models.dart';
 import 'repositories.dart';
+import 'charges.dart';
 
 export 'catalog.dart';
 export 'home_data.dart';
@@ -191,7 +192,11 @@ class Pickup {
     this.lat,
     this.lng,
     this.rates = const {},
+    this.charges = const Charges(),
+    this.chargeRule = const ChargeRule(),
   });
+  final Charges charges; // what the vendor keeps, as the server has it
+  final ChargeRule chargeRule; // to work it out while weights are being typed
   final Map<String, num> rates; // rupees per scrap type in this order's area, from the server
   final String id, name, area, addr, items, price, when;
   final String phone; // empty once the job is closed
@@ -218,6 +223,8 @@ class Pickup {
         lat: lat,
         lng: lng,
         rates: rates,
+        charges: charges,
+        chargeRule: chargeRule,
       );
 }
 

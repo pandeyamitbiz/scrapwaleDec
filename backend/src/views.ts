@@ -1,3 +1,4 @@
+import { chargeFor, chargeView, orderRule } from './charges.js';
 import type { Db } from './db.js';
 import { setupFeeRupees } from './vendor/setupFee.js';
 import type { Order, OrderAssignment, OrderItem, OrderEvent, Vendor, KycDoc, Rating, Pincode } from '../../admin-crm/src/data/types.js';
@@ -19,7 +20,7 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
     vendorType: r.vendor_type ?? undefined, biz: r.biz_name ?? undefined, upiId: r.upi_id ?? undefined, address: r.address ?? undefined, pincode: r.pincode ?? undefined,
     kyc: r.kyc, kycReason: r.kyc_reason ?? undefined,
     suspended: r.suspended_at ? { reason: r.suspended_reason, by: r.suspended_by, at: iso(r.suspended_at)! } : undefined,
-    online: r.online, sub: r.sub, planName: r.plan_name, planEnds: iso(r.plan_ends), rating: Number(r.rating), completed: r.completed,
+    online: r.online, sub: r.sub, planName: r.plan_name, planEnds: iso(r.plan_ends), trialStartedAt: iso(r.trial_started_at), planStartedAt: iso(r.plan_started_at), rating: Number(r.rating), completed: r.completed,
     cancelRate: r.cancel_rate, categories: cats.rows.filter((c) => c.vendor_id === r.id).map((c) => c.name),
     segments: r.segments, locApprox: r.loc_approx, servicePincodes: pins.rows.filter((p) => p.vendor_id === r.id).map((p) => p.pincode),
     joinedAt: iso(r.joined_at)!, lat: r.lat, lng: r.lng,
@@ -27,10 +28,17 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
     kycComplete: r.kyc === 'Pending' || r.kyc === 'Approved', onboardingSkipped: !!r.onboarding_skipped,
     pending: (fee > 0 && !r.setup_fee_paid_at && !r.setup_fee_waived_at) || !(r.kyc === 'Pending' || r.kyc === 'Approved'),
     kycDocs: docs.rows.filter((d) => d.vendor_id === r.id).map((d): KycDoc => ({
-      id: d.id, kind: d.kind, fileName: d.file_name, mime: d.mime, sizeKb: d.size_kb, uploadedAt: iso(d.uploaded_at)!,
+      id: d.id, kind: d.kind, fileName: d.file_name, mime: d.mime, sizeKb: d.size_kb, uploadedAt: iso(d.uploaded_at)!, uploadedBy: d.uploaded_by ?? undefined,
       review: d.review_ok === null ? undefined : { ok: d.review_ok, note: d.review_note ?? undefined, by: d.review_by, at: iso(d.review_at)! },
     })),
   }));
+}
+
+/** What the vendor keeps from the order's value: the real amounts once weighed, else worked out from the estimate. */
+function orderCharges(r: any) {
+  const rule = orderRule(r), weighed = ['Verifying', 'Disputed', 'Completed'].includes(r.status);
+  const c = weighed ? { pickup: r.pickup_charge_paise as number, other: r.other_charge_paise as number } : chargeFor(rule, r.estimate_paise);
+  return chargeView(rule, weighed && r.total_paise !== null ? r.total_paise + c.pickup + c.other : r.estimate_paise, c);
 }
 
 export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Promise<Order[]> {
@@ -57,7 +65,7 @@ export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Pr
     return {
       id, customer: r.customer, customerId: r.customer_id, phone: r.phone, segment: r.segment, city: r.city, area: r.area, status: r.status,
       vendorId: r.vendor_id ?? undefined, vendor: r.vendor ?? undefined, createdAt: iso(r.created_at)!, slot: r.slot,
-      estimatePaise: r.estimate_paise, totalPaise: r.total_paise ?? undefined, items: its, events, assignments,
+      estimatePaise: r.estimate_paise, totalPaise: r.total_paise ?? undefined, charges: orderCharges(r) ?? undefined, items: its, events, assignments,
       disputeReason: r.dispute_reason ?? undefined, lat: r.lat, lng: r.lng, pincode: r.pincode ?? undefined, zoneId: r.zone_id ?? undefined,
       zoneName: r.zone_name ?? undefined, zoneWhy: r.zone_why, handledBy: r.handled_by, needsAdmin: r.needs_admin,
       priceQuotedAt: iso(r.price_quoted_at)!, hubNote: r.hub_note ?? undefined, resolution: r.resolution ?? undefined,

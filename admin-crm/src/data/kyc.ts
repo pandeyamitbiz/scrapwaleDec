@@ -6,6 +6,8 @@ const DOC_LABELS: Record<string, string> = {
   business_proof: 'Business proof', gst_cert: 'GST certificate', scale_photo: 'Scale photo',
 };
 export const docLabel = (kind: string) => DOC_LABELS[kind] ?? kind;
+/** Every kind of KYC file, in the order staff ask for them. */
+export const DOC_KINDS = Object.keys(DOC_LABELS);
 export const docLabels = (kinds: string[]) => kinds.map(docLabel).join(', ');
 
 export interface KycView {
@@ -40,11 +42,11 @@ export function kycView(v: Pick<Vendor, 'kyc' | 'kycReason' | 'kycDocs' | 'kycGa
     case 'Incomplete': {
       const why = 'The vendor has not sent KYC, so there is nothing to approve or reject yet.';
       return { tone: 'err', title: 'KYC not sent by the vendor', approveBlock: why, rejectBlock: why, canTake: g.ready, canRemind: true,
-        lines: [why, ...gaps, g.ready ? 'Every file has arrived. Take them for review to get the approve and reject options.' : 'Approve and Reject open once the vendor sends everything from the vendor app.'] };
+        lines: [why, ...gaps, g.ready ? 'Every file has arrived. Take them for review to get the approve and reject options.' : 'Approve and Reject open once the vendor sends everything from the vendor app, or you upload the missing files below.'] };
     }
     case 'Rejected':
       return { tone: 'err', title: 'KYC rejected, waiting for the vendor to fix it', approveBlock: g.missing.length ? `Missing files: ${docLabels(g.missing)}.` : notReviewed, rejectBlock: 'This vendor is already rejected.',
-        canTake: g.ready && g.unsent.length > 0, canRemind: true, lines: [`Reason the vendor sees: ${v.kycReason || 'none was written.'}`, ...gaps] };
+        canTake: g.ready && (g.unsent.length > 0 || v.kycDocs.some((d) => d.uploadedBy && !d.review)), canRemind: true, lines: [`Reason the vendor sees: ${v.kycReason || 'none was written.'}`, ...gaps] };
     case 'Pending':
       return { tone: 'warn', title: 'KYC waiting for your decision', approveBlock: notReviewed, rejectBlock: '', canTake: false, canRemind: false,
         lines: [notReviewed || 'Every file is marked OK. You can approve this vendor.', ...(g.missing.length ? [`Missing files: ${docLabels(g.missing)}. Reject KYC to ask for them.`] : [])] };

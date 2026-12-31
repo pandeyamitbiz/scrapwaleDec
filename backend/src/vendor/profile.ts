@@ -373,6 +373,7 @@ export function profileRoutes(app: FastifyInstance) {
     const pays = (await pool.query('select id, plan, amount_paise, gst_paise, status, invoice, at from payments where vendor_id = $1 order by at desc limit 50', [v.id])).rows;
     return {
       state: v.sub, planName: v.plan_name, endsAt: v.plan_ends ? new Date(v.plan_ends).toISOString() : null,
+      startedAt: (v.plan_started_at ?? v.trial_started_at) ? new Date(v.plan_started_at ?? v.trial_started_at).toISOString() : null,
       trialDays: await setting(pool, 'trial_days', 30), paymentsAvailable: !!activeKeys(), testMode: activeKeys()?.mode === 'test',
       payments: pays.map((p) => ({ id: p.id, plan: p.plan, amountPaise: p.amount_paise, status: p.status, invoice: p.invoice, at: new Date(p.at).toISOString() })),
     };
