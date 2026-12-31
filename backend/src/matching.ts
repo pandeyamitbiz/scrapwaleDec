@@ -1,3 +1,4 @@
+import { currentRule } from './charges.js';
 import type { Db } from './db.js';
 import { HttpError, bad } from './db.js';
 import { km } from './geo.js';
@@ -22,32 +23,41 @@ export async function addEvent(db: Db, orderId: string, type: string, actor: str
 
 export interface Candidate { vendorId: string; shop: string; km: number; online: boolean; covers: number[]; }
 
+/** How far a vendor's shop may be from the customer to be offered a pickup (CRM Settings > Match radius). */
+export const DEFAULT_RADIUS_KM = 5;
+export const radiusKm = (db: Db) => setting(db, 'match_radius_km', DEFAULT_RADIUS_KM);
+
 /**
- * Vendors who may take (part of) this order: KYC approved, not suspended, plan can receive, accepts the segment,
- * serves the order pincode, and covers at least one of the wanted items. Nearest shop first.
- * `onlineOnly` is true for automatic matching; admins see offline vendors too.
+ * The one place that decides who is in range: KYC approved, not suspended, plan can receive, setup fee settled, buys from the
+ * segment, and shop no further than `maxKm` (straight line, customer pin to shop pin). Nearest first.
+ * City, zone and pincode are not part of it: they decide the price, the radius decides the vendor, also across a city border.
  */
-export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], opts: { onlineOnly: boolean; excludeVendors?: string[]; adminOutsideZones?: boolean; maxKm?: number }): Promise<Candidate[]> {
+export async function vendorsInRange(db: Db, at: { lat: number; lng: number; segment?: string }, opts: { onlineOnly?: boolean; maxKm?: number; excludeVendors?: string[] } = {}) {
+  // A cheap box around the pin first (a little larger than the circle), then the exact distance.
+  const dLat = opts.maxKm === undefined ? 180 : opts.maxKm / 110, dLng = opts.maxKm === undefined ? 360 : opts.maxKm / (110 * Math.cos(at.lat * Math.PI / 180));
+  const { rows } = await db.query(
+    `select v.id, v.shop, v.lat, v.lng, v.online, array(select category_id from vendor_categories where vendor_id = v.id) as cats
+       from vendors v
+      where v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($1)
+        and ($2::text is null or $2 = any(v.segments)) and (not $3::boolean or v.online) and not (v.id = any($4))
+        and v.lat between $5 and $6 and v.lng between $7 and $8
+        and (not $9::boolean or v.setup_fee_paid_at is not null or v.setup_fee_waived_at is not null)`,
+    [CAN_RECEIVE, at.segment ?? null, !!opts.onlineOnly, opts.excludeVendors ?? [], at.lat - dLat, at.lat + dLat, at.lng - dLng, at.lng + dLng,
+      (await setting(db, 'vendor_setup_fee', 0)) > 0]);
+  return rows.map((v) => ({ id: v.id as string, shop: v.shop as string, online: v.online as boolean, cats: v.cats as string[], km: km(at, v) }))
+    .filter((v) => opts.maxKm === undefined || v.km <= opts.maxKm).sort((a, b) => a.km - b.km || a.id.localeCompare(b.id));
+}
+
+/** Vendors in range of this order who buy at least one of the wanted items. Automatic matching passes `maxKm`; an admin sees everyone, nearest first. */
+export async function candidatesFor(db: Db, orderId: string, wantIdx: number[], opts: { onlineOnly: boolean; excludeVendors?: string[]; maxKm?: number }): Promise<Candidate[]> {
   const o = (await db.query('select * from orders where id = $1', [orderId])).rows[0];
   if (!o) return [];
-  // A pickup outside every zone has no pincode to match on. An admin may still hand it to any vendor in the same city.
-  const outside = !o.zone_id;
-  if (outside && !opts.adminOutsideZones) return [];
   const items = (await db.query(
     `select oi.idx, s.category_id from order_items oi left join subtypes s on s.id = oi.subtype_id where oi.order_id = $1`, [orderId])).rows;
-  const { rows } = await db.query(
-    `select v.id, v.shop, v.lat, v.lng, v.online,
-            array(select category_id from vendor_categories where vendor_id = v.id) as cats
-       from vendors v
-      where ($1::text is null and v.city = $6 or exists (select 1 from vendor_service_pincodes sp where sp.vendor_id = v.id and sp.pincode = $1))
-        and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2) and $3 = any(v.segments)
-        and ($4 = false or v.online) and not (v.id = any($5))
-        and (not $7::boolean or v.setup_fee_paid_at is not null or v.setup_fee_waived_at is not null)`,
-    [outside ? null : o.pincode, CAN_RECEIVE, o.segment, opts.onlineOnly, opts.excludeVendors ?? [], o.city, (await setting(db, 'vendor_setup_fee', 0)) > 0]);
-  return rows.map((v): Candidate => ({
-    vendorId: v.id, shop: v.shop, online: v.online, km: Math.round(km(v, o) * 100) / 100,
+  return (await vendorsInRange(db, o, opts)).map((v): Candidate => ({
+    vendorId: v.id, shop: v.shop, online: v.online, km: Math.round(v.km * 100) / 100,
     covers: wantIdx.filter((i) => { const it = items.find((x) => x.idx === i); return it?.category_id && v.cats.includes(it.category_id); }),
-  })).filter((c) => c.covers.length > 0 && (opts.maxKm === undefined || c.km <= opts.maxKm)).sort((a, b) => a.km - b.km || a.vendorId.localeCompare(b.vendorId));
+  })).filter((c) => c.covers.length > 0);
 }
 
 /** Keeps order.status, vendor, needs_admin and the item/assignment links in step with the assignments. */
@@ -90,18 +100,16 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
     `select idx from order_items where order_id = $1 and assignment_id is null order by idx`, [orderId])).rows.map((r) => r.idx);
   if (!pending.length) { await refreshOrder(db, orderId); return { offered: 0, unassigned: [] as number[] }; }
 
-  // An order in an active city is always accepted. With no active zone for its pincode it still goes to the nearest
-  // online vendors of the city (see candidatesFor); only when none can take it does it wait for an admin.
-  const zoneless = !o.zone_id;
+  // An order in an active city is always accepted, with or without a zone. Only when no vendor in range can take it does it wait for an admin.
   if (o.handled_by === 'Admin') {
     await db.query('update orders set needs_admin = true where id = $1', [orderId]);
     await addEvent(db, orderId, 'Some items have no zone price. Waiting for an admin to set rates', actor);
     return { offered: 0, unassigned: pending };
   }
   const declined = (await db.query(`select distinct vendor_id from order_assignments where order_id = $1 and status in ('Declined','Expired')`, [orderId])).rows.map((r) => r.vendor_id);
-  // Automatic matching only reaches vendors within the radius (default 10 km). An admin can pick anyone.
-  const radius = await setting(db, 'match_radius_km', 10);
-  const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius, adminOutsideZones: zoneless });
+  // Automatic matching only reaches vendors within the radius. An admin can pick anyone, at any distance.
+  const radius = await radiusKm(db);
+  const cands = await candidatesFor(db, orderId, pending, { onlineOnly: true, excludeVendors: declined, maxKm: radius });
   const shortN = await setting(db, 'shortlist_size', 3);
   const maxSplit = await setting(db, 'max_split_vendors', 3);
   const timeout = await setting(db, 'offer_timeout_s', 300);
@@ -136,13 +144,13 @@ export async function matchOrder(db: Db, orderId: string, actor = 'System (match
     await emitToVendor(db, p.c.vendorId, 'offer.new', `offer:${a.id}`, {
       vars: { area: o.area || o.city, km: p.c.km }, data: { orderId, assignmentId: String(a.id) }, expiresAt: new Date(Date.now() + timeout * 1000) });
     await addEvent(db, orderId, `Offer sent to ${p.c.shop}`, actor,
-      plan.length > 1 ? `Split pickup: items ${p.idx.map((i) => i + 1).join(', ')}, ${p.c.km} km away` : `${p.c.km} km away${p.idx.length ? '' : ''}`);
+      plan.length > 1 ? `Split pickup: items ${p.idx.map((i) => i + 1).join(', ')}, ${p.c.km} km away` : `${p.c.km} km away`);
   }
   const covered = new Set(plan.flatMap((p) => p.idx));
   const unassigned = pending.filter((i) => !covered.has(i));
   if (!plan.length) {
     await db.query(`update orders set status = 'NoVendorFound' where id = $1`, [orderId]);
-    await addEvent(db, orderId, zoneless ? 'No vendor found in this city. Waiting for an admin to assign one' : 'No vendor found for this pincode', actor);
+    await addEvent(db, orderId, `No vendor found within ${radius} km. Waiting for an admin to assign one`, actor);
     await emitToCustomerOf(db, orderId, 'order.no_vendor', 'none');
   } else {
     await db.query(`update orders set status = 'Searching' where id = $1`, [orderId]);
@@ -176,7 +184,17 @@ export async function respondOffer(db: Db, assignmentId: number, accept: boolean
 /** Worker tick: expire offers whose time ran out. Returns how many were expired. */
 export async function expireOffers(db: Db): Promise<number> {
   const due = (await db.query(`select id from order_assignments where status = 'Offered' and expires_at < now() order by id`)).rows;
-  for (const d of due) await respondOffer(db, d.id, false, 'System (matching)', true).catch(() => {});
+  // One savepoint each: an offer that cannot be expired must not undo the others in this run.
+  for (const d of due) {
+    await db.query('savepoint expire_one');
+    try { await respondOffer(db, d.id, false, 'System (matching)', true); await db.query('release savepoint expire_one'); }
+    catch (e) {
+      await db.query('rollback to savepoint expire_one');
+      // The order was closed while the offer was out: just end the offer, so it is not tried again on every tick.
+      await db.query(`update order_assignments a set status = 'Expired', decided_at = now() from orders o where a.id = $1 and a.status = 'Offered' and o.id = a.order_id and not (o.status = any($2))`, [d.id, OPEN_STATES]);
+      console.error('expireOffers', d.id, e instanceof Error ? e.message : e);
+    }
+  }
   return due.length;
 }
 
@@ -190,8 +208,8 @@ export async function adminAssign(db: Db, orderId: string, vendorId: string, ite
   if (!idxs.length) throw bad('Nothing left to assign on this order.');
   if (idxs.some((i) => !rows.find((r) => r.idx === i))) throw bad('Pick items that are on this order.');
   if (idxs.some((i) => rows.find((r) => r.idx === i)?.status === 'Accepted')) throw bad('One of these items already has a vendor.');
-  const cand = (await candidatesFor(db, orderId, idxs, { onlineOnly: false, adminOutsideZones: true })).find((c) => c.vendorId === vendorId);
-  if (!cand) throw bad('This vendor can no longer take this order (approval, plan, segment, service pincode or categories). Pick another vendor.');
+  const cand = (await candidatesFor(db, orderId, idxs, { onlineOnly: false })).find((c) => c.vendorId === vendorId);
+  if (!cand) throw bad('This vendor can no longer take this order (approval, plan, segment or categories). Pick another vendor.');
   if (idxs.some((i) => !cand.covers.includes(i))) throw bad(`${cand.shop} does not buy every item you picked. Pick only the items they cover.`);
   // Withdraw offers that touch these items.
   const touched = [...new Set(rows.filter((r) => idxs.includes(r.idx) && r.assignment_id && r.status === 'Offered').map((r) => r.assignment_id))];
@@ -227,6 +245,8 @@ export async function adminUnassign(db: Db, assignmentId: number, reason: string
   return a;
 }
 
+/** A map pin this far from the middle of its pincode is worth a second look. */
+const PIN_FAR_KM = 15;
 export interface NewOrderItem { subtypeId: string; estKg: number }
 /**
  * Creates an order the way the customer API will: pincode -> zone -> price snapshot -> events -> matching.
@@ -255,21 +275,36 @@ export async function createOrder(db: PoolClient, input: {
   // Outside every zone the city estimate is the rate, so the order can still go to vendors automatically.
   const priced = lines.every((l) => (served ? l.rate : l.est) > 0);
   const est = lines.reduce((a, l) => a + Math.round(l.kg * l.est), 0);
+  const rule = await currentRule(db);
   await db.query(
-    `insert into orders (id, customer_id, customer, phone, segment, city, area, status, slot, estimate_paise, lat, lng, pincode, zone_id, zone_name, zone_why, handled_by, needs_admin)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+    `insert into orders (id, customer_id, customer, phone, segment, city, area, status, slot, estimate_paise, lat, lng, pincode, zone_id, zone_name, zone_why, handled_by, needs_admin,
+       min_order_paise, rule_pickup_paise, rule_other_paise, other_charge_label)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
     [id, cust.id, cust.name, cust.phone, cust.segment, pin?.city ?? input.city ?? cust.city, input.area ?? pin?.area ?? 'Outside all zones',
       input.slot && input.slot !== 'ASAP' ? 'Scheduled' : 'Searching', input.slot ?? 'ASAP', est, input.lat, input.lng, served ? pin.pincode : (input.pincode ?? null),
-      served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced || !served]);
+      served ? pin.zone_id : null, served ? pin.zname : null, why, priced ? 'Auto' : 'Admin', !priced || !served,
+      rule.minPaise, rule.pickupPaise, rule.otherPaise, rule.otherLabel]);
   let idx = 0;
   for (const l of lines) await db.query(
     'insert into order_items (order_id, idx, category, subtype, subtype_id, est_kg, rate_paise, unit) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, idx++, l.s.cname, l.s.name, l.s.id, l.kg, served ? l.rate : l.est, l.s.unit ?? 'kg']);
   await db.query("update orders set wait_ends_at = now() + ($2 || ' seconds')::interval where id = $1", [id, String(await setting(db, 'customer_wait_s', 600))]);
-  await addEvent(db, id, 'Created', 'Customer');
+  // The pin decides the vendors and the pincode decides the price. When they do not fit together, tell the admin.
+  const off = pin ? km(input, pin) : 0;
+  await addEvent(db, id, 'Created', 'Customer', off > PIN_FAR_KM ? `Check the address: the map pin is ${Math.round(off)} km from the centre of pincode ${pin.pincode}` : undefined);
   await db.query('update customers set orders = orders + 1 where id = $1', [cust.id]);
   if (input.matchNow !== false && !input.slot) await matchOrder(db, id);
   else if (input.slot) await db.query('update orders set hub_note = $2 where id = $1', [id, 'Will be matched 30 minutes before the slot.']);
   return id;
+}
+
+/**
+ * Worker tick: a pickup is saved first and matched right after. If that second step was cut off (restart, database hiccup),
+ * the order has no offer and no verdict yet, so it is matched here.
+ */
+export async function unmatchedOrders(db: Db): Promise<string[]> {
+  return (await db.query(
+    `select id from orders o where status = 'Searching' and handled_by = 'Auto' and slot_at is null and created_at < now() - interval '10 seconds'
+        and not exists (select 1 from order_assignments a where a.order_id = o.id) order by created_at limit 50`)).rows.map((r) => r.id);
 }
 
 /**

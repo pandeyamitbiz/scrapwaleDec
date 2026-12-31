@@ -30,6 +30,11 @@ async function pincodeRows(db: Db, pins: string[]) {
   if (missing.length) throw bad(`We do not serve pincode ${missing.join(', ')} yet.`);
   return rows;
 }
+/** A vendor works in one city: the city of the shop. */
+export function oneCity(rows: { pincode: string; city: string }[], city: string) {
+  const other = rows.filter((r) => r.city !== city);
+  if (other.length) throw bad(`Your shop is in ${city}, so you can only pick pincodes in ${city}. Remove ${other.slice(0, 5).map((r) => `${r.pincode} (${r.city})`).join(', ')}.`);
+}
 async function setList(db: Db, table: 'vendor_categories' | 'vendor_service_pincodes', col: 'category_id' | 'pincode', vendorId: string, values: string[]) {
   await db.query(`delete from ${table} where vendor_id = $1`, [vendorId]);
   for (const x of values) await db.query(`insert into ${table} (vendor_id, ${col}) values ($1,$2)`, [vendorId, x]);
@@ -89,6 +94,7 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
   if (service.length > 100) throw bad('Pick up to 100 pincodes.');
   const rows = await pincodeRows(db, [...new Set([pincode, ...service])]);
   const home = rows.find((r) => r.pincode === pincode)!;
+  oneCity(rows, home.city);
 
   const fresh = (await db.query(
     `select distinct on (kind) * from vendor_uploads where user_id = $1 and assignment_id is null order by kind, uploaded_at desc`, [userId])).rows;
@@ -104,10 +110,15 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
   const status = complete ? 'Pending' : 'Incomplete';
 
   const id = existing?.id ?? newId('V');
-  // The pin the vendor dropped on the map is used when it is in India and near the home pincode; otherwise the middle of the pincode.
+  // The pin the vendor dropped on the map. Without one the middle of the pincode stands in, and the CRM shows that it is approximate.
   const pinLat = Number(b.lat), pinLng = Number(b.lng);
-  const goodPin = b.lat != null && b.lng != null && Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98 && km({ lat: pinLat, lng: pinLng }, home) <= 40;
-  const values = [id, shop, owner, home.city, gst || null, SEGMENTS[serve], goodPin ? pinLat : home.lat, goodPin ? pinLng : home.lng, type, biz || null, address, pincode, upi || null];
+  const hasPin = b.lat != null && b.lng != null && Number.isFinite(pinLat) && Number.isFinite(pinLng) && pinLat > 6 && pinLat < 38 && pinLng > 68 && pinLng < 98;
+  // A pin far from the shop's pincode means one of the two is wrong. Distances are measured from the pin, so ask instead of guessing.
+  if (hasPin && km({ lat: pinLat, lng: pinLng }, home) > 40) throw bad(`The shop on the map is far from pincode ${pincode}. Move the pin or pick the right pincode.`);
+  // Sent again without a pin (for example after a reinstall): the pin we already have still stands.
+  const kept = !hasPin && existing?.pincode === pincode;
+  const at = hasPin ? { lat: pinLat, lng: pinLng } : kept ? { lat: existing.lat, lng: existing.lng } : { lat: home.lat, lng: home.lng };
+  const values = [id, shop, owner, home.city, gst || null, SEGMENTS[serve], at.lat, at.lng, type, biz || null, address, pincode, upi || null];
   if (existing) {
     // The phone number is never changed here: it is the vendor's login.
     await db.query(
@@ -119,6 +130,7 @@ async function submit(db: Db, userId: string, phone: string, b: Record<string, a
       `insert into vendors (id, shop, owner, city, gstin, segments, lat, lng, vendor_type, biz_name, address, pincode, upi_id, phone, sub, plan_name, kyc, submitted_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Trial',$15,$16, case when $16 = 'Pending' then now() end)`, [...values, `+91 ${last10(phone)}`, plan, status]);
   }
+  await db.query('update vendors set loc_approx = $2 where id = $1', [id, !hasPin && (!kept || existing.loc_approx)]);
   await setList(db, 'vendor_categories', 'category_id', id, cats);
   await setList(db, 'vendor_service_pincodes', 'pincode', id, service);
   await syncDocs(db, id, fresh);
@@ -281,7 +293,7 @@ export function profileRoutes(app: FastifyInstance) {
     const raw = body(req).pincodes;
     const pins = [...new Set((Array.isArray(raw) ? raw : []).map(String))] as string[];
     if (!pins.length || pins.length > 100) throw bad('Pick between 1 and 100 pincodes.');
-    await pincodeRows(db, pins);
+    oneCity(await pincodeRows(db, pins), v.city);
     await setList(db, 'vendor_service_pincodes', 'pincode', v.id, pins);
     return {};
   }));
@@ -361,6 +373,7 @@ export function profileRoutes(app: FastifyInstance) {
     const pays = (await pool.query('select id, plan, amount_paise, gst_paise, status, invoice, at from payments where vendor_id = $1 order by at desc limit 50', [v.id])).rows;
     return {
       state: v.sub, planName: v.plan_name, endsAt: v.plan_ends ? new Date(v.plan_ends).toISOString() : null,
+      startedAt: (v.plan_started_at ?? v.trial_started_at) ? new Date(v.plan_started_at ?? v.trial_started_at).toISOString() : null,
       trialDays: await setting(pool, 'trial_days', 30), paymentsAvailable: !!activeKeys(), testMode: activeKeys()?.mode === 'test',
       payments: pays.map((p) => ({ id: p.id, plan: p.plan, amountPaise: p.amount_paise, status: p.status, invoice: p.invoice, at: new Date(p.at).toISOString() })),
     };

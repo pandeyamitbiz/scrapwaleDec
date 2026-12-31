@@ -8,7 +8,7 @@ import { loadRazorpay } from './razorpay.js';
 import { loadFcm } from './notifications/fcm.js';
 import { alertCrmNoVendor } from './notifications/adminStream.js';
 import { cleanup, sendQueued } from './notifications/sender.js';
-import { releaseScheduled } from './customer/index.js';
+import { matchUnmatched, releaseScheduled } from './customer/index.js';
 
 // In production migrations run as the owner role via deploy/server/30-migrate.sh; the API role cannot change the schema.
 if (!process.env.SKIP_MIGRATE) await migrate();
@@ -24,6 +24,7 @@ setInterval(() => { sendQueued().catch((e) => console.error('sendQueued', e)); }
 setInterval(() => { loadFcm(pool).catch((e) => console.error('loadFcm', e)); }, 60000).unref();
 setInterval(() => { cleanup().catch((e) => console.error('notification cleanup', e)); }, 6 * 3600_000).unref();
 setInterval(() => { loadRazorpay(pool).catch((e) => console.error('loadRazorpay', e)); }, 60000).unref();
+setInterval(() => { matchUnmatched().catch((e) => console.error('matchUnmatched', e)); }, 15000).unref();
 setInterval(() => { releaseScheduled().catch((e) => console.error('releaseScheduled', e)); }, 60000).unref();
 await app.listen({ port: config.port, host: process.env.HOST ?? '127.0.0.1' });
 console.log(`Scrapwale admin API on ${config.port}`);

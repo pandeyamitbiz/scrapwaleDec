@@ -83,7 +83,7 @@ describe('setup fee', () => {
     expect((await get('me')).json()).toMatchObject({ setupFee: { amount: 500, paid: true }, pending: false });
   });
   it('keeps an unpaid vendor out of matching, offers and going online; paying lets them in', async () => {
-    await vendor('A', PHONE); await vendor('B', OTHER, { offsetLat: 0.05 });
+    await vendor('A', PHONE); await vendor('B', OTHER, { offsetLat: 0.04 });
     await setFee(500);
     await pool.query(`update vendors set setup_fee_paid_at = now() where id = 'B'`);
     const o = await order();
@@ -239,7 +239,7 @@ describe('completion PIN', () => {
   it('the order id works in place of the pickup id, and another vendor cannot complete it', async () => {
     const id = await toVerifying();
     const orderId = (await pool.query('select id from orders')).rows[0].id;
-    await vendor('B', OTHER, { offsetLat: 0.05 });
+    await vendor('B', OTHER, { offsetLat: 0.04 });
     expect((await post(`orders/${orderId}/complete`, { ...here(0), pin: await realPin() }, OTHER)).statusCode).toBe(404);
     expect((await post(`orders/${orderId}/complete`, { ...here(0), pin: await realPin() })).statusCode).toBe(200);
     expect(id).toBeTruthy();

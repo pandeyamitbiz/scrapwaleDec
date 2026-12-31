@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from '../db.js';
 import { activeKeys, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, type Mode } from '../razorpay.js';
+import { logVendorTx } from '../ledger.js';
 import { body, requireVendor, text } from './common.js';
 
 /** The fee in rupees. Anything unset, negative or not a number counts as no fee. */
@@ -41,6 +42,7 @@ export async function settleSetupFee(db: Db, orderId: string, paymentId: string)
     ? `SW/${financialYear(new Date())}/R${String((await db.query(`select nextval('invoice_no_seq') as n`)).rows[0].n).padStart(5, '0')}` : null;
   await db.query(`insert into payments (id, vendor_id, vendor, plan, amount_paise, gst_paise, status, invoice, at, method) values ($1,$2,$3,'Setup fee',$4,$5,'Captured',$6,now(),$7)`,
     [paymentId, v.id, v.shop, o.amount_paise, gstIncluded(o.amount_paise), invoice, o.mode === 'live' ? 'Razorpay' : 'Razorpay (test)']);
+  await logVendorTx(db, { vendorId: v.id, kind: 'setup_fee_paid', actor: `vendor ${v.id}`, plan: 'Setup fee', amountPaise: o.amount_paise, gstPaise: gstIncluded(o.amount_paise), paymentId, invoice, method: o.mode === 'live' ? 'Razorpay' : 'Razorpay (test)' });
   await db.query('update vendors set setup_fee_paid_at = now(), setup_fee_paise = $2, setup_fee_payment_id = $3 where id = $1', [v.id, o.amount_paise, paymentId]);
   await db.query(`update setup_fee_orders set status = 'Paid', payment_id = $2, paid_at = now() where id = $1`, [orderId, paymentId]);
   await audit(db, `vendor ${v.id}`, 'Setup fee paid', `${o.amount_paise / 100}${o.mode === 'test' ? ' (test payment)' : ''}`);

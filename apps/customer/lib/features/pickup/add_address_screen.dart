@@ -71,6 +71,9 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   final _landmark = TextEditingController();
   final _pin = TextEditingController();
   final _manual = TextEditingController();
+
+  /// Where the pin was when the pincode in the form was filled in.
+  LatLng? _pinAt;
   int _lab = 0;
   bool _houseErr = false, _pinErr = false, _manualErr = false, _saving = false;
   String _failMsg = '';
@@ -88,6 +91,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       _floor.text = e.floor;
       _landmark.text = e.landmark;
       _pin.text = e.pincode;
+      _pinAt = _center;
       _lab = const ['rpLHome', 'rpLWork', 'rpLOther'].indexWhere((k) => ref.t(k) == e.label).clamp(0, 2);
       WidgetsBinding.instance.addPostFrameCallback((_) => _resolve(_center));
     } else {
@@ -138,9 +142,13 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       setState(() {
         _place = res == null ? null : PlaceHit.fromJson(res);
         _resolving = false;
+        _dropOldPin(p);
         final pl = _place;
         if (pl != null) {
-          if (pl.pincode.isNotEmpty) _pin.text = pl.pincode;
+          if (pl.pincode.isNotEmpty) {
+            _pin.text = pl.pincode;
+            _pinAt = p;
+          }
           if (_house.text.isEmpty && pl.house.isNotEmpty) _house.text = pl.house;
         }
       });
@@ -149,10 +157,20 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
       setState(() {
         _place = null;
         _resolving = false;
+        _dropOldPin(p);
         _mapsOff = e.code == 'maps_off';
         _net = e.status == 0;
       });
     }
+  }
+
+  /// The pincode in the form belongs to the spot it was read for. Once the pin is somewhere else it must not be saved with the new spot.
+  void _dropOldPin(LatLng p) {
+    if (_pinAt == null || const Distance().as(LengthUnit.Meter, _pinAt!, p) < 200) return;
+    _pin.clear();
+    _pinAt = null;
+    _pinStatus = null;
+    _pinPlace = '';
   }
 
   void _moveTo(LatLng p, {double zoom = 17}) {
@@ -271,6 +289,7 @@ class _AddAddressScreenState extends ConsumerState<AddAddressScreen> {
   bool? get _served => _servedKnown ? _place!.served : (_pinStatus == null ? null : _pinStatus != 'not_served');
 
   Future<void> _checkPin(String v) async {
+    _pinAt = _center;
     setState(() {
       _pinErr = false;
       _pinStatus = null;

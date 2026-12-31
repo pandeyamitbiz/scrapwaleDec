@@ -9,6 +9,7 @@ import '../../core/i18n/strings.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
+import '../../core/widgets/charge_rows.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -289,7 +290,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
 
   Widget _lines(Order o, bool done) {
     final c = context.c;
-    final run = o.weighed.fold<double>(0, (a, l) => a + l.total);
+    final run = o.runningTotal, weighed = o.weighed.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -324,6 +325,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
                         ],
                       ),
                     ),
+                if (weighed && o.charges.total > 0) ChargeRows(o.charges),
                 Container(
                   margin: const EdgeInsets.only(top: Sp.s2),
                   padding: const EdgeInsets.only(top: Sp.s3),

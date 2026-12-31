@@ -1,8 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { chargeFor, chargeView, orderRule } from '../charges.js';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
-import { OPEN_STATES, addEvent, createOrder, matchOrder } from '../matching.js';
+import { OPEN_STATES, addEvent, createOrder, matchOrder, radiusKm, unmatchedOrders, vendorsInRange } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
 import { dataUrl } from '../vendor/files.js';
+import { resolvePlace } from './locale.js';
 import { body, appStatus, canCancel, requireProfile, segmentOf, text } from './common.js';
 
 const notFound = () => new HttpError(404, 'Pickup not found.', 'not_found');
@@ -42,6 +44,10 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
   const left = searching && !adminReview && o.wait_ends_at ? Math.max(0, Math.ceil((new Date(o.wait_ends_at).getTime() - Date.now()) / 1000)) : null;
   const total = o.wait_ends_at ? Math.round((new Date(o.wait_ends_at).getTime() - new Date(o.created_at).getTime()) / 1000) : null;
   const photos = (await db.query(photoSql, [o.id])).rows.map((r) => r.id as string);
+  // Weighed: what the vendors really kept. Before that: what the estimate would mean.
+  const rule = orderRule(o), charge = weighed ? { pickup: o.pickup_charge_paise as number, other: o.other_charge_paise as number } : chargeFor(rule, o.estimate_paise);
+  const value = weighed ? items.reduce((s, i) => s + Math.round((i.actual_kg ?? 0) * i.rate_paise), 0) : o.estimate_paise as number;
+  const est = chargeFor(rule, o.estimate_paise);
   return {
     id: o.id, segment: o.segment, status: appStatus(o.status), raw: o.status, photos,
     waitLeftS: left, waitTotalS: total, adminReview: adminReview || (searching && left === 0),
@@ -50,7 +56,8 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
     address: { id: o.address_id ?? '', label: o.address_label ?? '', line: o.address_line ?? '', area: o.area, pincode: o.pincode ?? '' },
     vendors, vendorPhone, canReschedule: o.status === 'Scheduled', unassigned, needsRates: o.handled_by === 'Admin' && OPEN_STATES.includes(o.status),
     lines: items.map((i) => ({ subtypeId: i.subtype_id, name: i.subtype, category: i.category, kg: i.est_kg, ratePaise: i.rate_paise, unit: i.unit ?? 'kg', actualKg: weighed ? i.actual_kg : null })),
-    estimatePaise: o.estimate_paise, totalPaise: done ? o.total_paise : null,
+    charges: chargeView(rule, value, charge),
+    estimatePaise: o.estimate_paise - est.pickup - est.other, totalPaise: done ? o.total_paise : null,
     canCancel: canCancel(o.status, cancelUntil),
     cancelReason: o.cancel_reason ?? null, cancelNote: o.cancel_note ?? null, rating: stars,
   };
@@ -67,6 +74,13 @@ async function own(db: Db, req: FastifyRequest, lock = true) {
     `select o.* from orders o join customers c on c.id = o.customer_id where o.id = $1 and c.user_id = $2${lock ? ' for update of o' : ''}`, [id, req.appUser!.userId])).rows[0];
   if (!o) throw notFound();
   return o;
+}
+
+/** The active city an address belongs to today, or null when we do not take pickups there. */
+async function bookingCity(db: Db, a: { pincode: string; city: string | null; lat: number; lng: number }): Promise<string | null> {
+  const place = await resolvePlace(db, a.pincode, a);
+  if (place) return place.city;
+  return (await db.query('select name from cities where active and lower(name) = lower($1)', [a.city ?? ''])).rows[0]?.name ?? null;
 }
 
 /** The slot the customer picked: a time in the next week, and the label to show back. */
@@ -101,7 +115,23 @@ export function orderRoutes(app: FastifyInstance) {
 
   app.get('/v1/customer/orders/:id', async (req) => orderView(pool, await own(pool, req, false), await cancelUntil(pool)));
 
-  app.post('/v1/customer/orders', async (req) => tx(async (db) => {
+  /**
+   * Vendors in range of a saved address. The app calls this in the background when an address is picked, so the customer knows
+   * before booking. Only a count and the nearest distance: never names. Booking looks again, because vendors go on and off line.
+   */
+  app.get('/v1/customer/addresses/:id/nearby', async (req) => {
+    const a = (await pool.query(
+      `select a.lat, a.lng, a.pincode, a.city, c.segment from customer_addresses a join customers c on c.id = a.customer_id where a.id = $1 and c.user_id = $2 and a.deleted_at is null`,
+      [String((req.params as any).id), req.appUser!.userId])).rows[0];
+    if (!a) throw new HttpError(404, 'Address not found.', 'not_found');
+    const radius = await radiusKm(pool), city = await bookingCity(pool, a);
+    const near = city ? await vendorsInRange(pool, a, { onlineOnly: true, maxKm: radius }) : [];
+    return { served: !!city, radiusKm: radius, vendors: near.length, nearestKm: near.length ? Math.round(near[0].km * 10) / 10 : null };
+  });
+
+  app.post('/v1/customer/orders', async (req) => {
+   // The pickup is saved on its own first. Finding a vendor comes after, so a problem there can never lose the booking.
+   const { id, fresh } = await tx(async (db) => {
     const b = body(req);
     const segment = segmentOf(b.segment);
     const profile = await requireProfile(db, req, segment, true);
@@ -109,7 +139,7 @@ export function orderRoutes(app: FastifyInstance) {
     const ref = text(b.requestId, 64) || null;
     if (ref) {
       const dup = (await db.query('select * from orders where customer_id = $1 and client_ref = $2', [profile.id, ref])).rows[0];
-      if (dup) return orderView(db, dup, await cancelUntil(db)); // the app retried a request that had already gone through
+      if (dup) return { id: dup.id as string, fresh: false }; // the app retried a request that had already gone through
     }
     const addr = (await db.query('select * from customer_addresses where id = $1 and customer_id = $2 and deleted_at is null', [text(b.addressId, 40), profile.id])).rows[0];
     if (!addr) throw bad('Pick a pickup address.');
@@ -128,16 +158,21 @@ export function orderRoutes(app: FastifyInstance) {
     const open = (await db.query(`select count(*)::int as n from orders where customer_id = $1 and status not in ('Completed','Cancelled')`, [profile.id])).rows[0].n;
     if (open >= MAX_OPEN_ORDERS) throw new HttpError(409, 'You already have several pickups in progress. Please wait for them to finish.', 'too_many_open');
     const slot = readSlot(b);
+    // The city as it is now, not as it was when the address was saved.
+    const city = await bookingCity(db, addr);
+    if (!city) throw new HttpError(422, 'We are not taking pickups at this address right now.', 'not_served');
 
     const id = await createOrder(db as any, {
-      customerId: profile.id, items, pincode: addr.pincode, city: addr.city ?? undefined, area: addr.area ?? undefined, lat: addr.lat, lng: addr.lng, slot: slot?.label, actor: 'Customer',
+      customerId: profile.id, items, pincode: addr.pincode, city, area: addr.area ?? undefined, lat: addr.lat, lng: addr.lng, slot: slot?.label, actor: 'Customer', matchNow: false,
     });
     await db.query(
       `update orders set slot_at = $2, address_id = $3, address_label = $4, address_line = $5, client_ref = $6 where id = $1`,
       [id, slot?.at ?? null, addr.id, addr.label, addr.line, ref]);
-    const o = (await db.query('select * from orders where id = $1', [id])).rows[0];
-    return orderView(db, o, await cancelUntil(db));
-  }));
+    return { id, fresh: !slot };
+   });
+   if (fresh) await tx((db) => matchOrder(db, id)).catch((e) => req.log.error({ err: e, order: id }, 'matching failed, will be retried'));
+   return orderView(pool, (await pool.query('select * from orders where id = $1', [id])).rows[0], await cancelUntil(pool));
+  });
 
   app.post('/v1/customer/orders/:id/cancel', async (req) => tx(async (db) => {
     const o = await own(db, req);
@@ -190,6 +225,13 @@ export function orderRoutes(app: FastifyInstance) {
         where c.user_id = $1 and r.direction = 'Vendor to customer' and r.status = 'Visible' order by r.at desc limit 200`, [req.appUser!.userId])).rows;
     return { ratings: rows.map((r) => ({ stars: r.stars as number, segment: r.segment as string })) };
   });
+}
+
+/** Worker tick: finishes matching for pickups that were saved but never matched. */
+export async function matchUnmatched(): Promise<number> {
+  const ids = await unmatchedOrders(pool);
+  for (const id of ids) await tx((db) => matchOrder(db, id)).catch((e) => console.error('matchUnmatched', id, e));
+  return ids.length;
 }
 
 /** Worker tick: a scheduled pickup goes to matching 30 minutes before its time. */

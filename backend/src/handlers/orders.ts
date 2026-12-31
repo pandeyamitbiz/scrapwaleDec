@@ -1,9 +1,10 @@
+import { chargeFor, orderRule } from '../charges.js';
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
 import { radiusM } from '../vendor/proof.js';
 import { dataUrl } from '../vendor/files.js';
 import { loadOrders, loadVendors, iso } from '../views.js';
-import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, refreshOrder } from '../matching.js';
+import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, radiusKm, refreshOrder } from '../matching.js';
 import type { CorrectedLine, DisputeOutcome, EligibleVendor } from '../../../admin-crm/src/data/types.js';
 
 const getOrder = async (db: any, id: string, events = true) => {
@@ -16,6 +17,8 @@ export const orders: Record<string, Handler> = {
   'orders.list': h('orders.view', (ctx, p) => paged(ctx, {
     select: 'o.id', from: 'orders o',
     search: ['o.id', 'o.customer', 'o.vendor', 'o.phone', 'o.area', 'o.pincode'],
+    // The number on the order, and the customer's number today if it was changed since.
+    phones: ['o.phone', '(select c.phone from customers c where c.id = o.customer_id)'],
     filters: { status: 'o.status', segment: 'o.segment', city: 'o.city', handledBy: 'o.handled_by', pincode: 'o.pincode' },
     sorts: { createdAt: 'o.created_at', estimatePaise: 'o.estimate_paise', status: 'o.status', id: 'o.id', customer: 'o.customer', area: 'o.area' },
     defaultSort: 'o.created_at desc, o.id desc',
@@ -49,13 +52,14 @@ export const orders: Record<string, Handler> = {
     return { url: await dataUrl(r.path, r.mime), mime: r.mime };
   }),
 
-  /** Vendors who may take part or all of this order, nearest first. Admins see offline vendors too. */
+  /** Vendors who may take part or all of the order, nearest first, whatever their city. Admins see offline vendors and those outside the radius too. */
   'orders.eligibleVendors': h('orders.dispatch', async (ctx, id: string): Promise<EligibleVendor[]> => {
     const o = await getOrder(ctx.db, id, false);
     const pending = o.items.map((_, i) => i).filter((i) => !o.assignments.some((a) => ['Accepted'].includes(a.status) && a.itemIdx.includes(i)));
-    const cands = await candidatesFor(ctx.db, id, pending, { onlineOnly: false, adminOutsideZones: true });
+    const cands = await candidatesFor(ctx.db, id, pending, { onlineOnly: false });
+    const radius = await radiusKm(ctx.db);
     const vs = await loadVendors(ctx.db, 'v.id = any($1)', [cands.map((c) => c.vendorId)]);
-    return cands.map((c) => ({ ...vs.find((v) => v.id === c.vendorId)!, distanceKm: c.km, coversIdx: c.covers, coversAll: pending.every((i) => c.covers.includes(i)) }));
+    return cands.map((c) => ({ ...vs.find((v) => v.id === c.vendorId)!, distanceKm: c.km, coversIdx: c.covers, coversAll: pending.every((i) => c.covers.includes(i)), inRadius: c.km <= radius }));
   }),
   /** Gives every item that still has no vendor to one vendor. */
   'orders.dispatch': h('orders.dispatch', async (ctx, id: string, vendorId: string) => {
@@ -119,6 +123,17 @@ export const orders: Record<string, Handler> = {
         await ctx.db.query('update order_items set actual_kg = $3, rate_paise = $4 where order_id = $1 and idx = $2', [id, i, lines![i].actualKg, lines![i].ratePaise]);
         total += Math.round(lines![i].actualKg * lines![i].ratePaise);
       }
+      // The corrected value may cross the minimum, so the pickup charge is worked out again.
+      const row = (await ctx.db.query('select * from orders where id = $1', [id])).rows[0];
+      const kept = chargeFor(orderRule(row), total);
+      // Each vendor's own pickup shows the corrected amounts too.
+      for (const a of o.assignments.filter((x) => x.status === 'Accepted')) {
+        const mine = lines!.reduce((s, l, i) => s + (o.items[i].assignmentId === a.id ? Math.round(l.actualKg * l.ratePaise) : 0), 0);
+        const c = chargeFor(orderRule(row), total, mine);
+        await ctx.db.query('update vendor_trips set total_paise = $2, pickup_charge_paise = $3, other_charge_paise = $4 where assignment_id = $1', [a.id, mine - c.pickup - c.other, c.pickup, c.other]);
+      }
+      total -= kept.pickup + kept.other;
+      await ctx.db.query('update orders set pickup_charge_paise = $2, other_charge_paise = $3 where id = $1', [id, kept.pickup, kept.other]);
     }
     const resolution = { outcome, note, by: ctx.actor, at: new Date().toISOString(), totalBeforePaise: before, totalPaise: total };
     await ctx.db.query(`update orders set status = 'Completed', total_paise = $2, resolution = $3 where id = $1`, [id, total, JSON.stringify(resolution)]);

@@ -20,6 +20,8 @@ export function DataTable<T extends { id: string | number }>(props: {
   empty?: string; refreshKey?: unknown;
   /** Adds From and To date boxes. They are sent as filters `from` and `to` (yyyy-mm-dd). */
   dateRange?: boolean;
+  /** Filters the page holds itself (for example a picked vendor), sent with every request. The Clear button also calls `onClear`. */
+  pinned?: Record<string, string>; onClear?(): void;
   /** Extra controls at the right end of the toolbar. Gets the current search, filters and sort, e.g. for an export button. */
   toolbarExtra?(params: ListParams): ReactNode;
 }) {
@@ -29,9 +31,10 @@ export function DataTable<T extends { id: string | number }>(props: {
   const [page, setPage] = useState(1);
   const dq = useDebounced(q);
   const pageSize = props.pageSize ?? 15;
-  useEffect(() => setPage(1), [dq, filters, sort]);
+  const pinnedKey = JSON.stringify(props.pinned ?? {});
+  useEffect(() => setPage(1), [dq, filters, sort, pinnedKey]);
 
-  const params: ListParams = { q: dq, filters, sort, page, pageSize };
+  const params: ListParams = { q: dq, filters: { ...filters, ...props.pinned }, sort, page, pageSize };
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: [props.name, params, props.refreshKey], queryFn: () => props.fetch(params), placeholderData: keepPreviousData,
   });
@@ -60,8 +63,8 @@ export function DataTable<T extends { id: string | number }>(props: {
               onChange={(e) => setFilters({ ...filters, [k]: e.target.value })} />
           </label>
         ))}
-        {(q || Object.values(filters).some(Boolean)) && (
-          <button className="btn sm ghost" onClick={() => { setQ(''); setFilters({}); }}>Clear</button>
+        {(q || Object.values(params.filters ?? {}).some(Boolean)) && (
+          <button className="btn sm ghost" onClick={() => { setQ(''); setFilters({}); props.onClear?.(); }}>Clear</button>
         )}
         <span className="grow" />{isFetching && <span className="muted small">Updating...</span>}
         {props.toolbarExtra?.(params)}

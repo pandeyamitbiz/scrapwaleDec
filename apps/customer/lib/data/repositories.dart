@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_api.dart';
+import 'charges.dart';
 import 'models.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -249,7 +250,10 @@ final phoneProvider = NotifierProvider<PhoneController, String>(PhoneController.
 
 /// Scrap types with our prices, per profile.
 class CatalogState {
-  const CatalogState({this.household = const [], this.industry = const [], this.pincode = ''});
+  const CatalogState({this.household = const [], this.industry = const [], this.pincode = '', this.charges = const ChargeRule()});
+
+  /// Minimum order value and what a smaller order is charged.
+  final ChargeRule charges;
   final List<ScrapType> household, industry;
 
   /// The pincode the prices were fetched for. Empty means the range across all zones.
@@ -281,13 +285,22 @@ class CatalogController extends Notifier<CatalogState> {
           ),
     ];
     rememberScrapTypes(types);
+    final charges = ChargeRule.fromJson(r['charges'] as Json?);
     state = p == Profile.industry
-        ? CatalogState(household: state.household, industry: types, pincode: pin)
-        : CatalogState(household: types, industry: state.industry, pincode: pin);
+        ? CatalogState(household: state.household, industry: types, pincode: pin, charges: charges)
+        : CatalogState(household: types, industry: state.industry, pincode: pin, charges: charges);
   }
 }
 
 final catalogProvider = NotifierProvider<CatalogController, CatalogState>(CatalogController.new);
+
+/// How many vendors can come to an address now, and how far the nearest one is.
+class Nearby {
+  const Nearby({required this.served, required this.vendors, this.nearestKm});
+  final bool served;
+  final int vendors;
+  final double? nearestKm;
+}
 
 /// Saved addresses, kept apart per profile.
 class AddressesController extends Notifier<List<Address>> {
@@ -380,6 +393,12 @@ class AddressesController extends Notifier<List<Address>> {
   Future<void> remove(String id) async {
     await _api.post('addresses/$id/delete');
     await load();
+  }
+
+  /// Vendors in range of a saved address right now. Asked for in the background when an address is picked.
+  Future<Nearby> nearby(String id) async {
+    final r = await _api.get('addresses/$id/nearby');
+    return Nearby(served: r['served'] == true, vendors: r['vendors'] as int? ?? 0, nearestKm: (r['nearestKm'] as num?)?.toDouble());
   }
 
   void clear() => state = const [];

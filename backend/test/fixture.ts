@@ -23,11 +23,11 @@ export async function reset() {
   });
 }
 /** offsetLat: degrees north of the pickup point (1 degree = about 111 km), so bigger = farther. */
-export async function addVendor(id: string, o: { offsetLat?: number; cats?: string[]; pins?: string[]; sub?: string; online?: boolean; kyc?: string; segments?: string[]; suspended?: boolean } = {}) {
+export async function addVendor(id: string, o: { offsetLat?: number; cats?: string[]; pins?: string[]; sub?: string; online?: boolean; kyc?: string; segments?: string[]; suspended?: boolean; city?: string } = {}) {
   await pool.query(
     `insert into vendors (id, shop, owner, phone, city, kyc, online, sub, plan_name, plan_ends, segments, lat, lng, suspended_at, suspended_reason, suspended_by)
-     values ($1,$2,'Owner','+91 9','Delhi',$3,$4,$5,'Monthly', now() + interval '10 days', $6, $7, 77.0, $8, $9, 'admin')`,
-    [id, `Shop ${id}`, o.kyc ?? 'Approved', o.online ?? true, o.sub ?? 'Active', o.segments ?? ['Household', 'Industry'], 28.5 + (o.offsetLat ?? 0.01), o.suspended ? new Date() : null, o.suspended ? 'x' : null]);
+     values ($1,$2,'Owner','+91 9',$10,$3,$4,$5,'Monthly', now() + interval '10 days', $6, $7, 77.0, $8, $9, 'admin')`,
+    [id, `Shop ${id}`, o.kyc ?? 'Approved', o.online ?? true, o.sub ?? 'Active', o.segments ?? ['Household', 'Industry'], 28.5 + (o.offsetLat ?? 0.01), o.suspended ? new Date() : null, o.suspended ? 'x' : null, o.city ?? 'Delhi']);
   for (const c of o.cats ?? ['paper', 'metal', 'plastic']) await pool.query('insert into vendor_categories values ($1,$2)', [id, c]);
   for (const p of o.pins ?? ['110085']) await pool.query('insert into vendor_service_pincodes values ($1,$2)', [id, p]);
 }

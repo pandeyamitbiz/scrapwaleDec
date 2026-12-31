@@ -12,3 +12,5 @@ export function ago(iso: string) {
   if (min < 1440) return `${Math.floor(min / 60)} h ago`;
   return `${Math.floor(min / 1440)} d ago`;
 }
+/** A date with its year, in India time. For plan and trial dates. */
+export const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });

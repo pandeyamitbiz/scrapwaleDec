@@ -15,7 +15,7 @@ export function OrdersPage() {
   const nav = useNavigate();
   const cols: Column<Order>[] = [
     { key: 'id', header: 'Order', sortable: true, render: (o) => <span className="mono">{o.id}</span> },
-    { key: 'customer', header: 'Customer', sortable: true, render: (o) => <>{o.customer}<div className="muted small">{o.segment}</div></> },
+    { key: 'customer', header: 'Customer', sortable: true, render: (o) => <>{o.customer}<div className="muted small">{o.phone} · {o.segment}</div></> },
     { key: 'area', header: 'Area', render: (o) => <>{o.area}<div className="muted small">{o.city} · {o.zoneName ?? 'no zone'}</div></> },
     { key: 'status', header: 'Status', render: (o) => <><OrderBadge s={o.status} />{o.handledBy === 'Admin' && ['Searching', 'NoVendorFound', 'Scheduled'].includes(o.status) && <div><Badge tone="bad">Admin to handle</Badge></div>}</> },
     { key: 'vendor', header: 'Vendor', render: (o) => o.vendor ?? <span className="muted">-</span> },
@@ -26,7 +26,7 @@ export function OrdersPage() {
     <>
       <PageHead title="Orders" sub="Search by order number, customer, vendor or phone" />
       <DataTable name="orders" columns={cols} fetch={(p) => repo.orders.list(p)} onRow={(o) => nav(`/orders/${o.id}`)}
-        searchPlaceholder="Search orders"
+        searchPlaceholder="Customer mobile, name, order ID or area"
         filters={[
           { key: 'status', label: 'Status', options: STATUSES },
           { key: 'segment', label: 'Segment', options: ['Household', 'Industry'] },
@@ -81,6 +81,12 @@ export function OrderDetailPage() {
               <dt>Vendor</dt><dd>{o.vendorId ? <Link to={`/vendors/${o.vendorId}`}>{o.vendor}</Link> : <span className="muted">Not assigned</span>}{o.assignments.filter((a) => a.status === 'Accepted').length > 1 && <span className="hint"> split pickup</span>}</dd>
               <dt>Placed</dt><dd>{when(o.createdAt)}</dd>
               <dt>Estimate</dt><dd>{rupees(o.estimatePaise)}</dd>
+              {o.charges && (o.charges.pickupPaise + o.charges.otherPaise > 0 ? <>
+                <dt>Scrap value</dt><dd>{rupees(o.charges.valuePaise)} <span className="hint">below the minimum of {rupees(o.charges.minOrderPaise)}</span></dd>
+                <dt>Pickup charge</dt><dd>− {rupees(o.charges.pickupPaise)} <span className="hint">kept by the vendor</span></dd>
+                {o.charges.otherPaise > 0 && <><dt>{o.charges.otherLabel || 'Other charge'}</dt><dd>− {rupees(o.charges.otherPaise)} <span className="hint">kept by the vendor</span></dd></>}
+                {o.totalPaise === undefined && <><dt>Customer gets</dt><dd>{rupees(o.charges.valuePaise - o.charges.pickupPaise - o.charges.otherPaise)} <span className="hint">estimate, set after weighing</span></dd></>}
+              </> : <><dt>Pickup charge</dt><dd>None <span className="hint">order met the minimum of {rupees(o.charges.minOrderPaise)}</span></dd></>)}
               <dt>Final total</dt><dd>{rupees(o.totalPaise)} <span className="hint">paid by the vendor to the customer</span></dd>
               {(o.cancelReason || o.cancelNote) && <>
                 <dt>Cancelled because</dt>
@@ -285,13 +291,13 @@ function DispatchDialog({ order, onDone, onClose }: { order: Order; onDone(): Pr
   const open = order.items.map((_, i) => i).filter((i) => !order.assignments.some((a) => a.status === 'Accepted' && a.itemIdx.includes(i)));
   return (
     <Modal title="Send to a vendor" onClose={onClose}>
-      <div className="hint">Listed: approved, not suspended, plan can take orders (trial and grace count), accepts {order.segment}, {order.zoneId ? `serves pincode ${order.pincode}` : `is in ${order.city} (this pickup is outside every zone, so any pincode will do)`}, and buys at least one item still waiting. Nearest shop first. If nobody buys everything, send some items to one vendor, then the rest to another.</div>
-      {error ? <ErrorBox error={error} /> : !data ? <Skeleton n={3} /> : data.length === 0 ? <div className="banner info">No eligible vendor serves this pincode for these items. Add the pincode to a vendor on their page, or call a vendor.</div> : (
+      <div className="hint">Listed: approved, not suspended, plan can take orders (trial and grace count), accepts {order.segment}, and buys at least one item still waiting. Nearest shop first, in any city; you can pick one outside the match radius. If nobody buys everything, send some items to one vendor, then the rest to another.</div>
+      {error ? <ErrorBox error={error} /> : !data ? <Skeleton n={3} /> : data.length === 0 ? <div className="banner info">No vendor can take these items right now.</div> : (
         <div className="stack" style={{ maxHeight: 280, overflow: 'auto', gap: 4 }} role="radiogroup" aria-label="Vendors">
           {data.map((v) => (
             <label key={v.id} className="row card" style={{ padding: 8, cursor: 'pointer', borderColor: pick === v.id ? 'var(--color-primary)' : undefined }}>
               <input type="radio" name="v" checked={pick === v.id} onChange={() => choose(v)} />
-              <span className="grow">{v.shop}<div className="muted small">{v.owner} · ★ {v.rating} · {v.distanceKm.toFixed(1)} km away · {v.coversAll ? 'buys all items' : `buys ${v.coversIdx.length} of ${open.length} items`}</div></span>
+              <span className="grow">{v.shop}<div className="muted small">{v.owner} · ★ {v.rating} · {v.city} · {v.distanceKm.toFixed(1)} km away{!v.inRadius && ' (outside the match radius)'}{v.locApprox && ' (shop not pinned, rough)'} · {v.coversAll ? 'buys all items' : `buys ${v.coversIdx.length} of ${open.length} items`}</div></span>
               <span className={`badge ${v.online ? 'good' : 'mute'}`}>{v.online ? 'Online' : 'Offline'}</span>
             </label>
           ))}
@@ -356,7 +362,7 @@ function DisputeDialog({ order, onDone, onClose }: { order: Order; onDone(): Pro
               ))}
             </tbody>
           </table>
-          <div className="hint">New total: <strong>{newTotal !== undefined ? rupees(newTotal) : '-'}</strong> (was {rupees(order.totalPaise)}). The order is completed with these lines and this total.</div>
+          <div className="hint">New {order.charges ? 'scrap value' : 'total'}: <strong>{newTotal !== undefined ? rupees(newTotal) : '-'}</strong> (total was {rupees(order.totalPaise)}).{order.charges && ` If this is below ${rupees(order.charges.minOrderPaise)}, the pickup charge is taken off it.`} The order is completed with these lines and this total.</div>
         </div>
       ) : (
         <div className="hint">The order is completed as it stands, with a total of {rupees(order.totalPaise)}. To change a weight or rate, choose “Set corrected weights”.</div>

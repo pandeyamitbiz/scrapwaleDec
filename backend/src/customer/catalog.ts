@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { bad, pool } from '../db.js';
+import { currentRule } from '../charges.js';
 import { segmentOf } from './common.js';
 import { resolvePlace } from './locale.js';
 
@@ -41,6 +42,8 @@ export function catalogRoutes(app: FastifyInstance) {
       if (!c) cats.push((c = { id: r.cid, name: r.cname, items: [] }));
       c.items.push({ id: r.id, name: r.name, unit: r.unit, lowPaise: r.low, highPaise: r.high, changePaise: change.get(r.id) ?? 0 });
     }
-    return { pincode: pin || null, served: !pin || zone !== null || served, categories: cats };
+    const rule = await currentRule(pool);
+    return { pincode: pin || null, served: !pin || zone !== null || served, categories: cats,
+      charges: { minOrderPaise: rule.minPaise, pickupPaise: rule.pickupPaise, otherPaise: rule.otherPaise, otherLabel: rule.otherLabel } };
   });
 }

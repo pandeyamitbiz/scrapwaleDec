@@ -1,13 +1,16 @@
 import { randomInt } from 'node:crypto';
 import { audit, bad, notFound } from '../db.js';
-import { h, paged, need, rupees, type Handler } from '../rpc.js';
-import { loadVendors, ratingFromRow } from '../views.js';
+import { h, paged, need, phoneDigits, rupees, type Ctx, type Handler } from '../rpc.js';
+import { iso, loadVendors, ratingFromRow } from '../views.js';
 import { setting } from '../matching.js';
 import { emitToVendor, vendorUser } from '../notifications/emit.js';
-import { dataUrl, removeFile } from '../vendor/files.js';
+import { dataUrl, removeFile, saveFile } from '../vendor/files.js';
 import { docLabels, kycGaps, latestUploads } from '../vendor/kycGaps.js';
-import { syncDocs } from '../vendor/profile.js';
-import type { Vendor, VendorPriceRow } from '../../../admin-crm/src/data/types.js';
+import { DOC_KINDS, syncDocs } from '../vendor/profile.js';
+import { newId, sweepSubscriptions } from '../vendor/common.js';
+import { phoneLabel } from '../customer/common.js';
+import { logVendorTx } from '../ledger.js';
+import type { CustomerPatch, RatingPerson, Vendor, VendorPriceRow, VendorTx } from '../../../admin-crm/src/data/types.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
 const UPI = /^[\w.\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/;
@@ -35,7 +38,7 @@ export const vendors: Record<string, Handler> = {
     else if (p.filters?.status === 'Not suspended') where.push('v.suspended_at is null');
     return paged(ctx, {
       select: 'v.id', from: 'vendors v', where,
-      search: ['v.id', 'v.shop', 'v.owner', 'v.phone'],
+      search: ['v.id', 'v.shop', 'v.owner', 'v.phone'], phones: ['v.phone'],
       // setupFee: Paid / Waived / Unpaid. pending: Yes / No (no new orders until the fee is paid and KYC is in).
       filters: { kyc: 'v.kyc', sub: 'v.sub', city: 'v.city', planName: 'v.plan_name',
         setupFee: `case when v.setup_fee_paid_at is not null then 'Paid' when v.setup_fee_waived_at is not null then 'Waived' else 'Unpaid' end`,
@@ -46,6 +49,7 @@ export const vendors: Record<string, Handler> = {
     }, p);
   }),
   'vendors.get': h('vendors.view', async (ctx, id) => {
+    await sweepSubscriptions(ctx.db); // so a plan that just ran out never shows as live
     const v = await getVendor(ctx.db, id);
     return { ...v, kycGaps: await kycGaps(ctx.db, await vendorRow(ctx.db, id)) };
   }),
@@ -70,7 +74,8 @@ export const vendors: Record<string, Handler> = {
     need(!g.missing.length, `Still missing: ${docLabels(g.missing)}.`);
     need(!g.redo.length, `The vendor has not sent a new photo yet for: ${docLabels(g.redo)}.`);
     need(!g.needsUpi, 'UPI ID is missing. Add it with Edit details first.');
-    need(g.unsent.length || row.kyc === 'Incomplete', 'The vendor has not uploaded anything new since the rejection.');
+    const byAdmin = (await ctx.db.query('select 1 from vendor_kyc_docs where vendor_id = $1 and uploaded_by is not null and review_ok is null', [id])).rowCount;
+    need(g.unsent.length || row.kyc === 'Incomplete' || byAdmin, 'The vendor has not uploaded anything new since the rejection.');
     await syncDocs(ctx.db, id, await latestUploads(ctx.db, row.phone));
     await ctx.db.query(`update vendors set kyc = 'Pending', kyc_reason = null, submitted_at = now() where id = $1`, [id]);
     await audit(ctx.db, ctx.actor, 'KYC files taken for review', id);
@@ -91,8 +96,13 @@ export const vendors: Record<string, Handler> = {
     need(v.kyc !== decision, `This vendor is already ${decision.toLowerCase()}.`);
     await ctx.db.query('update vendors set kyc = $2, kyc_reason = $3, online = case when $2 = \'Rejected\' then false else online end where id = $1',
       [id, decision, decision === 'Rejected' ? reason.trim() : null]);
-    // The free trial starts the day the shop is approved.
-    if (decision === 'Approved') await ctx.db.query(`update vendors set plan_ends = now() + make_interval(days => $2) where id = $1 and plan_ends is null and sub = 'Trial'`, [id, await setting(ctx.db, 'trial_days', 30)]);
+    // The free trial starts the day the shop is first approved. Withdrawing and approving again does not start a second one.
+    if (decision === 'Approved') {
+      const t = (await ctx.db.query(
+        `update vendors set trial_started_at = now(), plan_ends = coalesce(plan_ends, now() + make_interval(days => $2)) where id = $1 and sub = 'Trial' and trial_started_at is null
+         returning trial_started_at, plan_ends`, [id, await setting(ctx.db, 'trial_days', 30)])).rows[0];
+      if (t) await logVendorTx(ctx.db, { vendorId: id, kind: 'trial_started', actor: ctx.actor, plan: 'Trial', startsAt: t.trial_started_at, endsAt: t.plan_ends, note: 'KYC approved' });
+    }
     await audit(ctx.db, ctx.actor, v.kyc === 'Approved' ? 'KYC withdrawn' : `KYC ${decision.toLowerCase()}`, id);
     await emitToVendor(ctx.db, id, decision === 'Approved' ? 'kyc.approved' : 'kyc.rejected', `kyc:${id}:${decision}:${Date.now()}`);
   }),
@@ -101,6 +111,7 @@ export const vendors: Record<string, Handler> = {
     const v = await getVendor(ctx.db, id);
     need(!v.setupFee.paid, 'The setup fee is already settled for this vendor.');
     await ctx.db.query('update vendors set setup_fee_waived_at = now(), setup_fee_waived_by = $2 where id = $1', [id, ctx.actor]);
+    await logVendorTx(ctx.db, { vendorId: id, kind: 'setup_fee_waived', actor: ctx.actor, plan: 'Setup fee' });
     await audit(ctx.db, ctx.actor, 'Setup fee waived', id);
   }),
   'vendors.reviewDoc': h('vendors.kyc', async (ctx, vendorId: string, docId: string, ok: boolean | null, note?: string) => {
@@ -112,6 +123,14 @@ export const vendors: Record<string, Handler> = {
       [docId, ok, ok === false ? note!.trim() : null, ok === null ? null : ctx.actor, ok === null ? null : new Date()]);
     await audit(ctx.db, ctx.actor, ok === null ? 'KYC file review cleared' : ok ? 'KYC file marked OK' : 'KYC file needs new photo', `${vendorId} ${d!.kind}`);
   }),
+  /** Trial, plan, payment, invoice, coupon and refund events of one vendor, newest first. Filter: kind. */
+  'vendors.transactions': h(['payments.view', 'plans.edit'], (ctx, id: string, p): Promise<{ rows: VendorTx[]; total: number }> => paged(ctx, {
+    select: '*', from: 'vendor_transactions', where: ['vendor_id = $1'], params: [id], search: ['plan', 'payment_id', 'invoice', 'note', 'actor'], filters: { kind: 'kind' },
+    sorts: { at: 'at', amountPaise: 'amount_paise' }, defaultSort: 'at desc, id desc',
+    map: (rows) => rows.map((r): VendorTx => ({
+      id: r.id, at: iso(r.at)!, kind: r.kind, plan: r.plan ?? undefined, amountPaise: r.amount_paise ?? undefined, gstPaise: r.gst_paise ?? undefined, paymentId: r.payment_id ?? undefined,
+      invoice: r.invoice ?? undefined, method: r.method ?? undefined, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at), actor: r.actor, note: r.note || undefined })),
+  }, p)),
   'vendors.setSuspended': h('vendors.kyc', async (ctx, id: string, suspended: boolean, reason?: string) => {
     const v = await getVendor(ctx.db, id);
     if (suspended) {
@@ -163,19 +182,19 @@ export const vendors: Record<string, Handler> = {
       next.pincode = pin;
       next.city = p.city;
       // The hub position follows the pincode centre unless a map position is given too.
-      if (patch.lat === undefined && patch.lng === undefined) { next.lat = p.lat; next.lng = p.lng; }
+      if (pin !== cur.pincode && patch.lat === undefined && patch.lng === undefined) { next.lat = p.lat; next.lng = p.lng; next.loc_approx = true; }
     }
     if (patch.lat !== undefined || patch.lng !== undefined) {
       const lat = Number(patch.lat ?? cur.lat), lng = Number(patch.lng ?? cur.lng);
       need(Number.isFinite(lat) && lat >= 6 && lat <= 38 && Number.isFinite(lng) && lng >= 68 && lng <= 98, 'The shop location must be a point in India.');
-      next.lat = lat; next.lng = lng;
+      next.lat = lat; next.lng = lng; next.loc_approx = false;
     }
     const vt = next.vendor_type ?? cur.vendor_type ?? 'Individual', seg: string[] = next.segments ?? cur.segments;
     need(!(vt === 'Individual' && seg.includes('Industry')), 'Only a Business vendor can buy from industry.');
     need(vt !== 'Business' || (next.biz_name ?? cur.biz_name), 'Enter the business name for a Business vendor.');
 
     const labels: Record<string, string> = { shop: 'shop', owner: 'owner', phone: 'phone', city: 'city', gstin: 'GSTIN', upi_id: 'UPI', address: 'address', pincode: 'pincode',
-      biz_name: 'business name', vendor_type: 'type', segments: 'buys from', lat: 'latitude', lng: 'longitude' };
+      biz_name: 'business name', vendor_type: 'type', segments: 'buys from', lat: 'latitude', lng: 'longitude', loc_approx: 'location is approximate' };
     const secret = new Set(['phone', 'gstin', 'upi_id']);
     const changes: string[] = [];
     for (const [k, nv] of Object.entries(next)) {
@@ -186,6 +205,11 @@ export const vendors: Record<string, Handler> = {
     need(changes.length, 'Nothing changed.');
     const keys = Object.keys(next);
     await ctx.db.query(`update vendors set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where id = $1`, [id, ...keys.map((k) => next[k])]);
+    // One vendor, one city: moving the shop to another city drops the service pincodes of the old one.
+    if (next.city) {
+      const gone = (await ctx.db.query('delete from vendor_service_pincodes sp using pincodes p where sp.vendor_id = $1 and p.pincode = sp.pincode and p.city <> $2 returning sp.pincode', [id, next.city])).rows;
+      if (gone.length) changes.push(`service pincodes of the old city removed: ${gone.map((r) => r.pincode).join(', ')}`);
+    }
     await audit(ctx.db, ctx.actor, 'Vendor details edited', `${id}: ${changes.join('; ')}`);
     return getVendor(ctx.db, id);
   }),
@@ -223,13 +247,15 @@ export const vendors: Record<string, Handler> = {
     await ctx.db.query('update vendors set online = $2 where id = $1', [id, !!online]);
     await audit(ctx.db, ctx.actor, online ? 'Vendor set online by admin' : 'Vendor set offline by admin', id);
   }),
-  /** Which pincodes this vendor serves. Matching only offers a vendor orders from these pincodes. */
+  /** The pincodes this vendor says they serve, all in the shop's city. For prices and records: the radius decides who is offered an order. */
   'vendors.setServicePincodes': h(['vendors.edit', 'vendors.kyc'], async (ctx, id: string, pincodes: string[]) => {
     const v = await getVendor(ctx.db, id);
     const list = [...new Set((pincodes ?? []).map((p) => String(p).trim()).filter(Boolean))];
-    const known = (await ctx.db.query('select pincode from pincodes where pincode = any($1)', [list])).rows.map((r) => r.pincode);
-    const unknown = list.filter((p) => !known.includes(p));
+    const known = (await ctx.db.query('select pincode, city from pincodes where pincode = any($1)', [list])).rows;
+    const unknown = list.filter((p) => !known.some((r) => r.pincode === p));
     need(!unknown.length, `Not a known pincode: ${unknown.slice(0, 5).join(', ')}. Add it under Pincodes first.`);
+    const other = known.filter((r) => r.city !== v.city);
+    need(!other.length, `This vendor's shop is in ${v.city}. A vendor works in one city only: remove ${other.slice(0, 5).map((r) => `${r.pincode} (${r.city})`).join(', ')}.`);
     await ctx.db.query('delete from vendor_service_pincodes where vendor_id = $1', [id]);
     for (const p of list) await ctx.db.query('insert into vendor_service_pincodes (vendor_id, pincode) values ($1,$2)', [id, p]);
     const added = list.filter((p) => !v.servicePincodes.includes(p)).length, removed = v.servicePincodes.filter((p) => !list.includes(p)).length;
@@ -290,18 +316,62 @@ export const vendors: Record<string, Handler> = {
   }),
 };
 
+/**
+ * Staff add or replace one KYC file for a vendor who cannot do it in the app. When it was the last one missing, a vendor who had not
+ * sent KYC (or was rejected) moves to Pending. It is also stored as the vendor's own upload, so an older app photo cannot replace it later.
+ */
+export async function adminUploadDoc(ctx: Pick<Ctx, 'db' | 'actor'>, vendorId: string, kind: string, data: Buffer) {
+  need(DOC_KINDS.includes(kind), 'Unknown document.');
+  need(Buffer.isBuffer(data) && data.length, 'Choose a file to upload.');
+  const v = (await ctx.db.query('select * from vendors where id = $1 for update', [vendorId])).rows[0];
+  if (!v) throw notFound(vendorId);
+  const user = (await ctx.db.query('select id from users where phone = $1', [`91${digits10(v.phone)}`])).rows[0]?.id as string | undefined;
+  const f = await saveFile(user ?? vendorId, newId('F'), data);
+  const name = `${kind}.${f.ext}`;
+  try {
+    if (user) await ctx.db.query('insert into vendor_uploads (id, user_id, kind, file_name, mime, size_kb, path) values ($1,$2,$3,$4,$5,$6,$7)', [newId('F'), user, kind, name, f.mime, f.sizeKb, f.path]);
+    const had = (await ctx.db.query('select path from vendor_kyc_docs where vendor_id = $1 and kind = $2', [vendorId, kind])).rows[0];
+    await syncDocs(ctx.db, vendorId, [{ kind, file_name: name, mime: f.mime, size_kb: f.sizeKb, uploaded_at: new Date(), path: f.path }]);
+    await ctx.db.query('update vendor_kyc_docs set uploaded_by = $3 where vendor_id = $1 and kind = $2', [vendorId, kind, ctx.actor]);
+    await audit(ctx.db, ctx.actor, had ? 'KYC file replaced by admin' : 'KYC file uploaded by admin', `${vendorId} ${kind}`);
+    let kyc = v.kyc as string;
+    if ((kyc === 'Incomplete' || kyc === 'Rejected') && (await kycGaps(ctx.db, v)).ready) {
+      await syncDocs(ctx.db, vendorId, await latestUploads(ctx.db, v.phone));
+      await ctx.db.query(`update vendors set kyc = 'Pending', kyc_reason = null, submitted_at = now() where id = $1`, [vendorId]);
+      await audit(ctx.db, ctx.actor, 'KYC files taken for review', vendorId);
+      kyc = 'Pending';
+    }
+    // A replaced file nobody points at any more is an identity document we must not keep.
+    if (had?.path && !(await ctx.db.query('select 1 from vendor_uploads where path = $1', [had.path])).rowCount) await removeFile(had.path);
+    return { kyc };
+  } catch (e) { await removeFile(f.path); throw e; }
+}
+
 export const ratings: Record<string, Handler> = {
-  'ratings.counts': h('ratings.moderate', async (ctx) => {
-    const { rows } = await ctx.db.query('select stars, status, direction, (report_by is not null and status = \'Visible\') as reported from ratings');
+  'ratings.counts': h('ratings.moderate', async (ctx, who?: { vendorId?: string; customerId?: string }) => {
+    const { rows } = await ctx.db.query(
+      `select r.stars, r.status, r.direction, (r.report_by is not null and r.status = 'Visible') as reported from ratings r join orders o on o.id = r.order_id
+        where ($1::text is null or r.vendor_id = $1) and ($2::text is null or o.customer_id = $2)`, [who?.vendorId || null, who?.customerId || null]);
     const by = { report: {} as Record<string, number>, stars: {} as Record<string, number>, status: {} as Record<string, number>, direction: {} as Record<string, number> };
     const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
     for (const r of rows) { if (r.reported) bump(by.report, 'Waiting for a decision'); bump(by.stars, String(r.stars)); bump(by.status, r.status); bump(by.direction, r.direction); }
     return { all: rows.length, by };
   }),
+  /** Vendors or customers who have at least one rating, for the filter boxes. Found by name, ID or phone; the most rated first. */
+  'ratings.people': h('ratings.moderate', async (ctx, kind: 'vendor' | 'customer', q?: string): Promise<RatingPerson[]> => {
+    need(kind === 'vendor' || kind === 'customer', 'Pick vendor or customer.');
+    const like = `%${(q ?? '').trim().replace(/[\\%_]/g, (m) => `\\${m}`)}%`, digits = phoneDigits((q ?? '').trim());
+    const [who, name] = kind === 'vendor' ? ['vendors x on x.id = r.vendor_id', 'x.shop'] : ['orders o on o.id = r.order_id join customers x on x.id = o.customer_id', 'x.name'];
+    return (await ctx.db.query(
+      `select x.id, ${name} as name, right(x.phone, 4) as last4, count(*)::int as ratings from ratings r join ${who}
+        where x.id ilike $1 or ${name} ilike $1 or ($2::text is not null and regexp_replace(x.phone, '\\D', '', 'g') like '%' || $2 || '%')
+        group by x.id order by ratings desc, name limit 20`, [like, digits])).rows;
+  }),
   'ratings.list': h('ratings.moderate', (ctx, p) => paged(ctx, {
-    select: '*', from: 'ratings', where: p.filters?.report === 'Waiting for a decision' ? [`report_by is not null and status = 'Visible'`] : [],
-    search: ['order_id', 'from_name', 'about_name', 'comment'], filters: { status: 'status', direction: 'direction', stars: 'stars' },
-    sorts: { at: 'at', stars: 'stars' }, defaultSort: 'at desc, id', map: (rows) => rows.map(ratingFromRow),
+    select: 'r.*', from: 'ratings r join orders o on o.id = r.order_id', where: p.filters?.report === 'Waiting for a decision' ? [`r.report_by is not null and r.status = 'Visible'`] : [],
+    search: ['r.order_id', 'r.from_name', 'r.about_name', 'r.comment'],
+    filters: { status: 'r.status', direction: 'r.direction', stars: 'r.stars', vendorId: 'r.vendor_id', customerId: 'o.customer_id' },
+    sorts: { at: 'r.at', stars: 'r.stars' }, defaultSort: 'r.at desc, r.id', map: (rows) => rows.map(ratingFromRow),
   }, p)),
   'ratings.moderate': h('ratings.moderate', async (ctx, id: string, action: 'keep' | 'hide-comment' | 'remove' | 'restore', note: string) => {
     const r = (await ctx.db.query('select * from ratings where id = $1 for update', [id])).rows[0];
@@ -322,10 +392,77 @@ export const ratings: Record<string, Handler> = {
 
 export const customers: Record<string, Handler> = {
   'customers.list': h('customers.view', (ctx, p) => paged(ctx, {
-    select: '*', from: 'customers', search: ['id', 'name', 'phone'], filters: { segment: 'segment', city: 'city', kyc: 'kyc', status: 'status' },
+    select: '*', from: 'customers', search: ['id', 'name', 'phone'], phones: ['phone'], filters: { segment: 'segment', city: 'city', kyc: 'kyc', status: 'status' },
     sorts: { name: 'name', orders: 'orders', joinedAt: 'joined_at', city: 'city' }, defaultSort: 'joined_at desc, id',
-    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status, pin: r.pin })),
+    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status, pin: r.pin, blockedReason: r.blocked_reason ?? undefined, blockedBy: r.blocked_by ?? undefined, blockedAt: r.blocked_at ? new Date(r.blocked_at).toISOString() : undefined })),
   }, p)),
+  /**
+   * Admin edits a customer: name, mobile, city. Only fields present in `patch` change, each audited old to new.
+   * The mobile is the sign-in. Changing it moves both profiles of that person and their open orders, and signs them out.
+   */
+  'customers.update': h('customers.edit', async (ctx, id: string, patch: CustomerPatch) => {
+    const cur = (await ctx.db.query('select * from customers where id = $1 for update', [id])).rows[0];
+    if (!cur) throw notFound(id);
+    patch = patch ?? {};
+    const changes: string[] = [];
+    if (patch.name !== undefined) {
+      const name = String(patch.name ?? '').trim().slice(0, 60);
+      need(name.length >= 2, 'Enter the customer name.');
+      if (name !== cur.name) {
+        await ctx.db.query('update customers set name = $2 where id = $1', [id, name]);
+        await ctx.db.query(`update orders set customer = $2 where customer_id = $1 and status not in ('Completed','Cancelled')`, [id, name]);
+        changes.push(`name: ${cur.name} to ${name}`);
+      }
+    }
+    if (patch.city !== undefined && patch.city !== cur.city) {
+      need((await ctx.db.query('select 1 from cities where name = $1', [patch.city])).rowCount, 'Pick a city from the list.');
+      await ctx.db.query('update customers set city = $2 where id = $1', [id, patch.city]);
+      changes.push(`city: ${cur.city || 'empty'} to ${patch.city}`);
+    }
+    if (patch.phone !== undefined) {
+      const ten = digits10(String(patch.phone));
+      need(/^[6-9]\d{9}$/.test(ten), 'Enter a valid 10 digit mobile number.');
+      if (ten !== digits10(cur.phone)) {
+        const same = `right(regexp_replace(phone, '\\D', '', 'g'), 10) = $1`;
+        need(!(await ctx.db.query(`select 1 from vendors where ${same}`, [ten])).rowCount, 'That number is a vendor account. One number cannot be both.');
+        const other = (await ctx.db.query(`select id from customers where ${same} and id <> $2 and (user_id is null or user_id is distinct from $3)`, [ten, id, cur.user_id])).rows[0];
+        need(!other, `That number already belongs to customer ${other?.id}.`);
+        need(!(await ctx.db.query('select 1 from users where phone = $1', [`91${ten}`])).rowCount, 'Someone already signs in with that number.');
+        const ids = cur.user_id ? (await ctx.db.query('select id from customers where user_id = $1', [cur.user_id])).rows.map((r) => r.id as string) : [id];
+        if (cur.user_id) {
+          await ctx.db.query('update users set phone = $2 where id = $1', [cur.user_id, `91${ten}`]);
+          await ctx.db.query('update refresh_tokens set revoked_at = now() where user_id = $1 and revoked_at is null', [cur.user_id]);
+        }
+        await ctx.db.query('update customers set phone = $2 where id = any($1)', [ids, phoneLabel(ten)]);
+        await ctx.db.query(`update orders set phone = $2 where customer_id = any($1) and status not in ('Completed','Cancelled')`, [ids, phoneLabel(ten)]);
+        changes.push(`phone: ${mask(cur.phone)} to ${mask(ten)}`);
+      }
+    }
+    need(changes.length, 'Nothing changed.');
+    await audit(ctx.db, ctx.actor, 'Customer details edited', `${id}: ${changes.join('; ')}`);
+  }),
+  /**
+   * Blocks or unblocks a person: both of their profiles and their sign-in. A blocked customer is signed out, cannot sign in and cannot book.
+   * Pickups already booked carry on; an admin cancels those from the order page.
+   */
+  'customers.setBlocked': h('customers.edit', async (ctx, id: string, blocked: boolean, reason?: string) => {
+    const cur = (await ctx.db.query('select id, name, phone, user_id, status from customers where id = $1 for update', [id])).rows[0];
+    if (!cur) throw notFound(id);
+    need(typeof blocked === 'boolean', 'Pick block or unblock.');
+    const why = String(reason ?? '').trim().slice(0, 300);
+    if (blocked) need(why, 'Give a reason for the block.');
+    need((cur.status !== 'Active') !== blocked, blocked ? 'This customer is already blocked.' : 'This customer is not blocked.');
+    const ten = digits10(cur.phone);
+    const ids = (await ctx.db.query(
+      `update customers set status = $4, blocked_reason = $5, blocked_by = $6, blocked_at = case when $7 then now() end
+        where id = $1 or (user_id is not null and user_id = $2) or (length($3) = 10 and right(regexp_replace(phone, '\\D', '', 'g'), 10) = $3) returning id`,
+      [id, cur.user_id, ten, blocked ? 'Suspended' : 'Active', blocked ? why : null, blocked ? ctx.actor : null, blocked])).rows.map((r) => r.id as string);
+    const users = (await ctx.db.query('update users set status = $3 where id = $1 or phone = $2 returning id', [cur.user_id, `91${ten}`, blocked ? 'Blocked' : 'Active'])).rows.map((r) => r.id as string);
+    if (blocked) await ctx.db.query('update refresh_tokens set revoked_at = now() where user_id = any($1) and revoked_at is null', [users]);
+    const openOrders = (await ctx.db.query(`select count(*)::int as n from orders where customer_id = any($1) and status not in ('Completed','Cancelled')`, [ids])).rows[0].n as number;
+    await audit(ctx.db, ctx.actor, blocked ? 'Customer blocked' : 'Customer unblocked', `${ids.join(', ')}${why ? `: ${why}` : ''}`);
+    return { openOrders };
+  }),
   /** Gives the customer a new random 4-digit PIN (all profiles of that phone number share one). The old PIN stops working at once. */
   'customers.resetPin': h('customers.view', async (ctx, customerId: string) => {
     const c = (await ctx.db.query('select id, user_id from customers where id = $1 for update', [customerId])).rows[0];

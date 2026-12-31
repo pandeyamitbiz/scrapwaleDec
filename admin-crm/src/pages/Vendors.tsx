@@ -3,11 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import { waitingSince, type KycDoc, type Rating, type Vendor, type VendorPatch, type VendorPriceRow } from '../data/types';
-import { docLabel, kycView, whatsappLink } from '../data/kyc';
-import { ago, rupees, when } from '../format';
+import { waitingSince, type KycDoc, type Rating, type Vendor, type VendorPatch, type VendorPriceRow, type VendorTx, type VendorTxKind } from '../data/types';
+import { DOC_KINDS, docLabel, kycView, whatsappLink } from '../data/kyc';
+import { prepareKycFile } from '../data/image';
+import { ago, day, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { ChangePlanDialog, ExtendTrialDialog } from './Subscriptions';
+import { InvoiceModal } from './Lists';
 
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, OrderBadge, PageHead, PendingBadge, Skeleton, SubBadge, SuspendedBadge } from '../components/ui';
 
@@ -118,12 +120,15 @@ function RejectDialog({ vendor, draft, onConfirm, onClose }: { vendor: Vendor; d
   );
 }
 
-/** Which pincodes and scrap categories this vendor serves. Matching offers a vendor only orders that fit both. */
+/** The pincodes (of the shop's city) and scrap categories of this vendor. */
 function ServiceDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): Promise<void>; onClose(): void }) {
-  const [city, setCity] = useState(vendor.city);
+  const city = vendor.city;
   const pins = useQuery({ queryKey: ['pincodes-for-vendor', city], queryFn: () => repo.pincodes.list({ page: 1, pageSize: 1000, filters: { city } }) });
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => repo.catalog.categories() });
-  const [sel, setSel] = useState<string[]>(vendor.servicePincodes);
+  const [picked, setSel] = useState<string[] | null>(null);
+  const rows = pins.data?.rows ?? [];
+  // One vendor, one city: anything ticked earlier outside the shop's city is dropped.
+  const sel = picked ?? vendor.servicePincodes.filter((p) => rows.some((r) => r.pincode === p));
   const [catSel, setCatSel] = useState<string[]>(vendor.categories);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -136,26 +141,24 @@ function ServiceDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): 
       await onDone(); onClose();
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
-  const rows = pins.data?.rows ?? [];
   return (
     <Modal title="Service area and categories" onClose={onClose}>
-      <div className="small">An order is offered to this vendor only if its pincode is ticked here and the vendor buys every item you tick below it. Nearest shop first.</div>
-      <div className="field"><label htmlFor="svc-city">Pincodes in</label>
-        <select id="svc-city" className="input" value={city} onChange={(e) => setCity(e.target.value)}>{repo.catalog.cities().map((c) => <option key={c}>{c}</option>)}</select></div>
+      <div className="small">Orders are offered by distance: the customer must be within the match radius of the shop (Settings), in any city or zone. The pincodes are for prices and records, and stay in the shop's city; to change the city, edit the shop pincode.</div>
+      <h2>Pincodes in {city}</h2>
       {pins.error ? <ErrorBox error={pins.error} /> : !pins.data ? <Skeleton n={3} /> : (
         <div className="stack" style={{ maxHeight: 180, overflow: 'auto', gap: 2 }}>
           {rows.length === 0 && <div className="muted small">No pincodes in {city} yet. Add them under Pincodes.</div>}
           {rows.map((p) => <label key={p.pincode} className="row small"><input type="checkbox" checked={sel.includes(p.pincode)} onChange={() => setSel(toggle(sel, p.pincode))} /> <span className="mono">{p.pincode}</span> {p.area}</label>)}
         </div>
       )}
-      <div className="muted small">{sel.length} pincode{sel.length === 1 ? '' : 's'} selected{sel.filter((p) => !rows.some((r) => r.pincode === p)).length > 0 && ' (some are in other cities and are kept)'}.</div>
+      <div className="muted small">{sel.length} pincode{sel.length === 1 ? '' : 's'} selected.</div>
       <div className="field"><label>Scrap categories this vendor buys</label>
         {cats.data ? cats.data.map((c) => <label key={c.id} className="row small"><input type="checkbox" checked={catSel.includes(c.name)} onChange={() => setCatSel(toggle(catSel, c.name))} /> {c.name}</label>) : <Skeleton n={2} />}
       </div>
       {err && <div className="banner err" role="alert">{err}</div>}
       <div className="actions">
         <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save'}</button>
+        <button className="btn primary" onClick={go} disabled={busy || !pins.data}>{busy ? 'Working...' : 'Save'}</button>
       </div>
     </Modal>
   );
@@ -253,7 +256,6 @@ function PriceListDialog({ vendor, rows, onDone, onClose }: { vendor: Vendor; ro
   );
 }
 
-/** Orders, ratings and payments for one vendor. A tab shows only if the signed-in role may see that data. */
 /** How many of each star the vendor has, counting what counts in the average (Visible and Comment hidden; not Removed). */
 function StarsHistogram({ rows }: { rows: Rating[] }) {
   const counted = rows.filter((r) => r.status !== 'Removed');
@@ -279,7 +281,88 @@ function StarsHistogram({ rows }: { rows: Rating[] }) {
   );
 }
 
-type Tab = 'orders' | 'ratings' | 'payments' | 'pricelist';
+const TX_LABEL: Record<VendorTxKind, string> = {
+  trial_started: 'Trial started', trial_extended: 'Trial extended', plan_paid: 'Plan payment', setup_fee_paid: 'Setup fee payment', setup_fee_waived: 'Setup fee waived',
+  payment_failed: 'Payment failed', refund: 'Refund', coupon: 'Coupon used', plan_changed: 'Plan changed', plan_grace: 'Plan ended, grace days', plan_expired: 'Plan expired',
+};
+const TX_KINDS = Object.keys(TX_LABEL) as VendorTxKind[];
+const txTone = (k: VendorTxKind) => (k === 'plan_paid' || k === 'setup_fee_paid' ? 'good' : k === 'payment_failed' || k === 'plan_expired' ? 'bad' : k === 'refund' || k === 'plan_grace' ? 'warn' : 'info');
+
+/** Every trial, plan, payment, invoice, coupon and refund event of one vendor. */
+function TransactionLog({ vendor }: { vendor: Vendor }) {
+  const { can } = useAuth();
+  const [invoice, setInvoice] = useState<string | null>(null);
+  const cols: Column<VendorTx>[] = [
+    { key: 'at', header: 'Date', sortable: true, render: (t) => <>{day(t.at)}<div className="muted small">{when(t.at).split(', ').pop()}</div></> },
+    { key: 'kind', header: 'What happened', render: (t) => <><Badge tone={txTone(t.kind)}>{TX_LABEL[t.kind]}</Badge>{t.note && <div className="muted small">{t.note}</div>}</> },
+    { key: 'plan', header: 'Plan', render: (t) => t.plan ?? <span className="muted">-</span> },
+    { key: 'amountPaise', header: 'Amount', sortable: true, className: 'right', render: (t) => t.amountPaise === undefined ? <span className="muted">-</span>
+      : <>{t.kind === 'refund' ? '−' : ''}{rupees(t.amountPaise)}{t.gstPaise !== undefined && <div className="muted small">GST {rupees(t.gstPaise)}</div>}</> },
+    { key: 'period', header: 'Covers', render: (t) => t.startsAt && t.endsAt ? <>{day(t.startsAt)} to {day(t.endsAt)}</> : t.endsAt ? <>until {day(t.endsAt)}</> : t.startsAt ? <>from {day(t.startsAt)}</> : <span className="muted">-</span> },
+    { key: 'payment', header: 'Payment and invoice', render: (t) => !t.paymentId ? <span className="muted">-</span> : <>
+      <span className="mono small">{t.paymentId}</span>{t.method?.includes('(test)') && <> <Badge tone="warn">Test</Badge></>}
+      <div>{t.invoice ? (can('payments.view') ? <button className="btn sm ghost mono" aria-label={`View invoice ${t.invoice}`} onClick={() => setInvoice(t.paymentId!)}>{t.invoice}</button> : <span className="mono small">{t.invoice}</span>)
+        : <span className="muted small">{t.kind === 'payment_failed' ? 'Not paid, no invoice' : 'No invoice'}</span>}</div></> },
+    { key: 'actor', header: 'By', render: (t) => <span className="muted small">{t.actor}</span> },
+  ];
+  return <>
+    <DataTable name={`vendor-tx-${vendor.id}`} refreshKey={`${vendor.sub}|${vendor.planEnds}|${vendor.planName}|${vendor.setupFee.paid}`} columns={cols} fetch={(p) => repo.vendors.transactions(vendor.id, p)} searchPlaceholder="Search payment, invoice or note"
+      filters={[{ key: 'kind', label: 'Type', options: TX_KINDS, labels: TX_LABEL }]} empty="No transactions for this vendor yet." />
+    {invoice && <InvoiceModal paymentId={invoice} onClose={() => setInvoice(null)} />}
+  </>;
+}
+
+/** Which plan the vendor is on, when it started, when it ends and what that means today. */
+function PlanCard({ v }: { v: Vendor }) {
+  // Never paid and never on a coupon plan: whatever they have or had is the trial.
+  const trial = v.sub === 'Trial' || (!v.planStartedAt && !!v.trialStartedAt);
+  const start = trial ? v.trialStartedAt : v.planStartedAt;
+  const waiting = v.sub === 'Trial' && !v.trialStartedAt && v.kyc !== 'Approved';
+  const left = v.planEnds ? Math.ceil((+new Date(v.planEnds) - Date.now()) / 86400000) : null;
+  const unknown = <span className="muted">Not recorded</span>;
+  return (
+    <dl className="kv">
+      <dt>Plan</dt><dd>{trial ? 'Free trial' : v.planName} <SubBadge s={v.sub} /></dd>
+      {v.sub === 'Free' ? <><dt>Validity</dt><dd>Free tier, does not expire</dd></> : waiting ? <><dt>Trial start</dt><dd className="muted">Starts when KYC is approved</dd></> : <>
+        <dt>{trial ? 'Trial start' : 'Plan start'}</dt><dd>{start ? day(start) : unknown}</dd>
+        <dt>Expiry</dt><dd>{v.planEnds ? day(v.planEnds) : unknown}</dd>
+        <dt>Validity</dt><dd>{left === null ? unknown : left > 0 ? `${left} day${left === 1 ? '' : 's'} left`
+          : v.sub === 'Expired' ? `Expired ${day(v.planEnds!)}. No new pickups until they renew.` : `Ended ${day(v.planEnds!)}. In grace days, still gets pickups.`}</dd></>}
+      {!trial && v.trialStartedAt && <><dt>Trial started</dt><dd>{day(v.trialStartedAt)}</dd></>}
+    </dl>
+  );
+}
+
+/** Staff add or replace a KYC file for a vendor. Pictures are shrunk in the browser first. */
+function UploadDocDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): Promise<void>; onClose(): void }) {
+  const want = [...(vendor.kycGaps?.missing ?? []), ...(vendor.kycGaps?.redo ?? [])];
+  const [kind, setKind] = useState(want[0] ?? DOC_KINDS[0]);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const has = vendor.kycDocs.some((d) => d.kind === kind);
+  async function go() {
+    if (!file) { setErr('Choose a file.'); return; }
+    setBusy(true); setErr('');
+    try { await repo.vendors.uploadDoc(vendor.id, kind, await prepareKycFile(file)); await onDone(); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
+  return (
+    <Modal title={`Upload KYC file for ${vendor.shop}`} onClose={onClose}>
+      <div className="field"><label htmlFor="ud-kind">Document</label>
+        <select id="ud-kind" className="input" value={kind} onChange={(e) => setKind(e.target.value)}>{DOC_KINDS.map((k) => <option key={k} value={k}>{docLabel(k)}{want.includes(k) ? ' (needed)' : ''}</option>)}</select>
+        {has && <div className="hint">This replaces the {docLabel(kind)} already here and clears its review.</div>}</div>
+      <div className="field"><label htmlFor="ud-file">File (JPG, PNG or PDF)</label>
+        <input id="ud-file" type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
+      <div className="hint">Your name is kept with the file and in the audit log.{(vendor.kyc === 'Incomplete' || vendor.kyc === 'Rejected') && ' When nothing is missing, KYC moves to Pending so you can review and approve it.'}</div>
+      {err && <div className="banner err" role="alert">{err}</div>}
+      <div className="actions"><button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Uploading...' : 'Upload'}</button></div>
+    </Modal>
+  );
+}
+
+type Tab = 'orders' | 'ratings' | 'transactions' | 'pricelist';
+/** Orders, ratings, transactions and prices for one vendor. A tab shows only if the signed-in role may see that data. */
 function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(t: Tab): void }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -287,7 +370,7 @@ function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(
   const tabs = [
     { key: 'orders' as const, label: 'Orders', ok: can('orders.view') },
     { key: 'ratings' as const, label: 'Ratings', ok: can('ratings.moderate') },
-    { key: 'payments' as const, label: 'Payments', ok: can('payments.view') },
+    { key: 'transactions' as const, label: 'Transactions', ok: can('payments.view') || can('plans.edit') },
     { key: 'pricelist' as const, label: 'Price list', ok: can('vendors.view') },
   ].filter((t) => t.ok);
   if (tabs.length === 0) return null;
@@ -296,18 +379,16 @@ function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(
   const orders = useQuery({ queryKey: ['vendor-orders', vendor.id], enabled: active === 'orders',
     queryFn: async () => (await repo.orders.list({ ...all, q: vendor.shop })).rows.filter((o) => o.vendorId === vendor.id) });
   const ratings = useQuery({ queryKey: ['vendor-ratings', vendor.id], enabled: active === 'ratings',
-    queryFn: async () => (await repo.ratings.list({ ...all, filters: { direction: 'Customer to vendor' } })).rows.filter((r) => r.vendorId === vendor.id) });
-  const pays = useQuery({ queryKey: ['vendor-payments', vendor.id], enabled: active === 'payments',
-    queryFn: async () => (await repo.payments.list({ ...all, q: vendor.shop })).rows.filter((x) => x.vendor === vendor.shop) });
+    queryFn: async () => (await repo.ratings.list({ ...all, filters: { direction: 'Customer to vendor', vendorId: vendor.id } })).rows });
   const plist = useQuery({ queryKey: ['vendor-pricelist', vendor.id], enabled: active === 'pricelist', queryFn: () => repo.vendors.priceList(vendor.id) });
-  const q = active === 'orders' ? orders : active === 'ratings' ? ratings : active === 'payments' ? pays : plist;
+  const q = active === 'orders' ? orders : active === 'ratings' ? ratings : plist;
   return (
     <div className="card" style={{ marginTop: 16 }}>
       <div className="row" role="tablist" aria-label="Vendor activity" style={{ marginBottom: 8 }}>
         {tabs.map((t) => <button key={t.key} role="tab" aria-selected={active === t.key} className={`btn sm ${active === t.key ? 'primary' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}
       </div>
       {active === 'ratings' && ratings.data && <StarsHistogram rows={ratings.data} />}
-      {q.error ? <ErrorBox error={q.error} retry={() => q.refetch()} /> : q.isLoading || !q.data ? <Skeleton n={3} /> : (
+      {active === 'transactions' ? <TransactionLog vendor={vendor} /> : q.error ? <ErrorBox error={q.error} retry={() => q.refetch()} /> : q.isLoading || !q.data ? <Skeleton n={3} /> : (
         <table>
           {active === 'orders' && <>
             <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th className="right">Total</th><th>Placed</th></tr></thead>
@@ -326,16 +407,12 @@ function VendorTabs({ vendor, tab, setTab }: { vendor: Vendor; tab: Tab; setTab(
               <td className="right">{r.vendorPaise ? rupees(r.vendorPaise) : <span className="muted">not set</span>}</td>
               <td className="right">{r.ourPaise ? rupees(r.ourPaise) : <span className="muted">no zone price</span>}</td>
               <td>{r.vendorPaise && r.ourPaise ? (r.ourPaise > r.vendorPaise ? <Badge tone="warn">we pay out {rupees(r.ourPaise - r.vendorPaise)} more</Badge> : r.ourPaise < r.vendorPaise ? <Badge tone="info">we pay out {rupees(r.vendorPaise - r.ourPaise)} less</Badge> : <Badge tone="good">same</Badge>) : <span className="muted">-</span>}</td></tr>)}</tbody></>}
-          {active === 'payments' && <>
-            <thead><tr><th>Payment</th><th>Plan</th><th className="right">Amount</th><th>Status</th><th>Date</th></tr></thead>
-            <tbody>{pays.data?.map((x) => <tr key={x.id}>
-              <td className="mono">{x.id}</td><td>{x.plan}</td><td className="right">{rupees(x.amountPaise)}</td><td>{x.status}</td><td>{when(x.at)}</td></tr>)}</tbody></>}
         </table>
       )}
       {active === 'pricelist' && can('vendors.edit') && plist.data && <div style={{ marginTop: 8 }}><button className="btn sm" onClick={() => setPlOpen(true)}>Edit prices</button></div>}
       {plOpen && plist.data && <PriceListDialog vendor={vendor} rows={plist.data} onDone={async () => { await qc.invalidateQueries(); }} onClose={() => setPlOpen(false)} />}
       {active === 'pricelist' && <div className="hint" style={{ marginTop: 8 }}>The vendor sees this in the app under My price list. Our price is the one customers are quoted, shown for the first pincode this vendor serves. Only admins see other vendors' lists.</div>}
-      {q.data && q.data.length === 0 && <div className="empty">Nothing yet for this vendor.</div>}
+      {active !== 'transactions' && q.data && q.data.length === 0 && <div className="empty">Nothing yet for this vendor.</div>}
     </div>
   );
 }
@@ -379,6 +456,7 @@ export function VendorDetailPage() {
   const [flag, setFlag] = useState<KycDoc | null>(null);
   const [del, setDel] = useState<KycDoc | null>(null);
   const [rowErr, setRowErr] = useState('');
+  const [upOpen, setUpOpen] = useState(false);
   const [svcOpen, setSvcOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('orders');
@@ -420,20 +498,20 @@ export function VendorDetailPage() {
             <dt>Type</dt><dd>{v.vendorType ?? <span className="muted">Not set</span>}{v.biz ? ` · ${v.biz}` : ''}</dd>
             <dt>UPI</dt><dd>{v.upiId ?? <span className="muted">Not given</span>}</dd>
             <dt>Address</dt><dd>{v.address ?? <span className="muted">Not given</span>}{v.pincode && <span className="muted"> · {v.pincode}</span>}</dd>
-            <dt>Location</dt><dd className="mono small">{v.lat.toFixed(5)}, {v.lng.toFixed(5)}</dd>
+            <dt>Location</dt><dd className="mono small">{v.lat.toFixed(5)}, {v.lng.toFixed(5)}{v.locApprox && <div><Badge tone="warn">Not pinned</Badge> <span className="muted">This is the middle of the pincode, so distances are only rough. Set the real spot with Edit details.</span></div>}</dd>
             <dt>City</dt><dd>{v.city}</dd>
             <dt>GSTIN</dt><dd>{v.gstin ?? <span className="muted">Not given</span>}</dd>
             <dt>Serves</dt><dd>{v.segments.join(' and ')}</dd>
             <dt>Takes</dt><dd>{v.categories.join(', ')}</dd>
-            <dt>Pincodes</dt><dd>{v.servicePincodes.length ? <span className="mono">{v.servicePincodes.join(', ')}</span> : <span className="muted">None. This vendor gets no orders.</span>} {(can('vendors.edit') || can('vendors.kyc')) && <button className="btn sm" onClick={() => setSvcOpen(true)}>Change</button>}</dd>
+            <dt>Pincodes</dt><dd>{v.servicePincodes.length ? <span className="mono">{v.servicePincodes.join(', ')}</span> : <span className="muted">None.</span>} {(can('vendors.edit') || can('vendors.kyc')) && <button className="btn sm" onClick={() => setSvcOpen(true)}>Change</button>}</dd>
             <dt>Joined</dt><dd>{when(v.joinedAt)}</dd>
           </dl>
-          <h2 style={{ marginTop: 16 }}>KYC files</h2>
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 16 }}><h2>KYC files</h2>{can('vendors.kyc') && <button className="btn sm" onClick={() => setUpOpen(true)}>Upload file</button>}</div>
           <table>
             <tbody>
               {v.kycDocs.map((d) => (
                 <tr key={d.id}>
-                  <td>{docLabel(d.kind)}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}</div>
+                  <td>{docLabel(d.kind)}<div className="muted small">{d.fileName} · {d.sizeKb} KB · uploaded {when(d.uploadedAt)}{d.uploadedBy && ` by ${d.uploadedBy}`}</div>
                     {d.review && <div className="small" style={{ marginTop: 4 }}>
                       <Badge tone={d.review.ok ? 'good' : 'bad'}>{d.review.ok ? 'OK' : 'Needs a new photo'}</Badge>{' '}
                       <span className="muted">{d.review.by}, {when(d.review.at)}{d.review.note ? `: ${d.review.note}` : ''}</span></div>}</td>
@@ -455,25 +533,26 @@ export function VendorDetailPage() {
           <div className="hint" style={{ marginTop: 10 }}>Files are private. Each view opens a link that stops working after 5 minutes, and is written to the audit log.</div>
         </div>
         <div className="card">
-          <h2>Fee plan and performance</h2>
+          <h2>Plan and validity</h2>
+          <PlanCard v={v} />
+          {can('plans.edit') && <div className="row" style={{ marginTop: 12 }}>
+            <button className="btn sm" disabled={v.sub === 'Free'} onClick={() => setDlg('plan')}>Change plan</button>
+            <button className="btn sm" disabled={v.sub !== 'Trial' || (v.kyc !== 'Approved' && !v.trialStartedAt)} title={v.sub !== 'Trial' ? 'Only vendors in Trial can be extended' : v.kyc !== 'Approved' && !v.trialStartedAt ? 'The trial starts when KYC is approved' : undefined} onClick={() => setDlg('trial')}>Extend trial</button>
+          </div>}
+          <h2 style={{ marginTop: 16 }}>Performance</h2>
           <dl className="kv">
-            <dt>Plan</dt><dd>{v.planName} <SubBadge s={v.sub} /></dd>
-            <dt>Valid until</dt><dd>{v.planEnds ? when(v.planEnds) : '-'}</dd>
             <dt>Rating</dt><dd>★ {v.rating}</dd>
             <dt>Pickups done</dt><dd>{v.completed}</dd>
             <dt>Cancel rate</dt><dd>{v.cancelRate}%</dd>
             <dt>Status now</dt><dd><Badge tone={v.online ? 'good' : 'mute'}>{v.online ? 'Online' : 'Offline'}</Badge></dd>
           </dl>
-          {can('plans.edit') && <div className="row" style={{ marginTop: 12 }}>
-            <button className="btn sm" disabled={v.sub === 'Free'} onClick={() => setDlg('plan')}>Change plan</button>
-            <button className="btn sm" disabled={v.sub !== 'Trial'} title={v.sub === 'Trial' ? undefined : 'Only vendors in Trial can be extended'} onClick={() => setDlg('trial')}>Extend trial</button>
-          </div>}
         </div>
       </div>
 
       {dlg === 'plan' && <ChangePlanDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
       {dlg === 'trial' && <ExtendTrialDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
       <VendorTabs vendor={v} tab={tab} setTab={setTab} />
+      {upOpen && <UploadDocDialog vendor={v} onDone={done} onClose={() => setUpOpen(false)} />}
       {editOpen && <EditDetailsDialog vendor={v} onDone={done} onClose={() => setEditOpen(false)} />}
       {svcOpen && <ServiceDialog vendor={v} onDone={done} onClose={() => setSvcOpen(false)} />}
       {doc && <DocViewer vendorId={v.id} doc={doc} onClose={() => setDoc(null)} />}
