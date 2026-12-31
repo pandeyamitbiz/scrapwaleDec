@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
+import '../../core/widgets/charge_rows.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -339,6 +340,7 @@ class OrderDetailScreen extends ConsumerWidget {
                 kColor: c.text,
                 vStyle: context.tt.bodyMedium!.copyWith(color: c.textMuted),
               ),
+            if (o.charges.total > 0) ChargeRows(o.charges),
             SumRow(
               ref.t('dEst'),
               rupees(o.estTotal),

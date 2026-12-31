@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_repositories.dart';
 import 'models.dart';
+import 'charges.dart';
 import 'repositories.dart';
 import 'vendor_data.dart';
 
@@ -9,7 +10,8 @@ import 'vendor_data.dart';
 const offerSeconds = 300;
 
 class Offer {
-  const Offer({required this.id, this.area = '', this.distanceKm, this.estimate = 0, this.items = '', this.industry = false, this.secondsLeft = offerSeconds, this.totalSeconds = offerSeconds, this.sample = false});
+  const Offer({required this.id, this.area = '', this.distanceKm, this.estimate = 0, this.items = '', this.industry = false, this.secondsLeft = offerSeconds, this.totalSeconds = offerSeconds, this.sample = false, this.charges = const Charges()});
+  final Charges charges; // already taken off the estimate
   final String id, area, items;
   final double? distanceKm;
   final num estimate; // rupees

@@ -15,7 +15,11 @@ export interface OrderAssignment { id: number; vendorId: string; vendor: string;
 export interface Order {
   id: string; customer: string; customerId: string; phone: string; segment: Segment;
   city: string; area: string; status: OrderStatus; vendorId?: string; vendor?: string;
-  createdAt: string; slot: string; estimatePaise: number; totalPaise?: number;
+  createdAt: string; slot: string; estimatePaise: number;
+  /** What the customer receives, after charges. */
+  totalPaise?: number;
+  /** Set when a minimum order value applied to this order. The vendor keeps the charges. Zero amounts mean the order met the minimum. */
+  charges?: { minOrderPaise: number; valuePaise: number; pickupPaise: number; otherPaise: number; otherLabel: string };
   items: OrderItem[]; events: OrderEvent[]; disputeReason?: string;
   /** Pickup pin and the price zone it was given. Rates above are a snapshot of this zone's price at booking. */
   lat: number; lng: number; pincode?: string; zoneId?: string; zoneName?: string; zoneWhy: string;
@@ -44,7 +48,7 @@ export interface CorrectedLine { actualKg: number; ratePaise: number }
 /** A vendor who may take an order, with straight-line distance from the pickup pin, and which order items they cover. */
 export type EligibleVendor = Vendor & { distanceKm: number; coversIdx: number[]; coversAll: boolean };
 /** A file the vendor uploaded for KYC. The file itself is private; the CRM asks for a short-lived link each time. */
-export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string; review?: DocReview }
+export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string; /** Staff member who uploaded it for the vendor. */ uploadedBy?: string; review?: DocReview }
 /** The reviewer's verdict on one KYC file. `ok: false` means the vendor must upload a new photo; `note` says why. */
 export interface DocReview { ok: boolean; note?: string; by: string; at: string }
 /** Set while an admin has suspended a vendor. Separate from the fee plan: a lapsed plan is `sub`, a suspension is this. */
@@ -81,7 +85,10 @@ export interface Vendor {
   /** Individual or Business. Older vendors may have none. */ vendorType?: 'Individual' | 'Business'; biz?: string; upiId?: string;
   /** Shop address as typed, and its home pincode. */ address?: string; pincode?: string;
   kyc: KycStatus; kycReason?: string; suspended?: Suspension; online: boolean; sub: SubState; planName: string;
-  planEnds?: string; rating: number; completed: number; cancelRate: number;
+  planEnds?: string;
+  /** Set by the first KYC approval, never before it. Empty for older vendors with no record. */ trialStartedAt?: string;
+  /** When the paid (or coupon) plan running now started. */ planStartedAt?: string;
+  rating: number; completed: number; cancelRate: number;
   categories: string[]; segments: Segment[]; servicePincodes: string[]; joinedAt: string;
   /** Hub (shop) location */ lat: number; lng: number;
   /** One-time setup fee. `amount` is the current fee in rupees; paid is also true when an admin waived it (or the vendor joined before the fee). */
@@ -90,6 +97,12 @@ export interface Vendor {
   /** Only on `vendors.get`. */ kycGaps?: KycGaps;
   /** True while the vendor gets no new orders: setup fee unpaid, or KYC not sent. */
   pending: boolean;
+}
+export type VendorTxKind = 'trial_started' | 'trial_extended' | 'plan_paid' | 'setup_fee_paid' | 'setup_fee_waived' | 'payment_failed' | 'refund' | 'coupon' | 'plan_changed' | 'plan_grace' | 'plan_expired';
+/** One line of a vendor's transaction log. `startsAt` to `endsAt` is the time it covers. */
+export interface VendorTx {
+  id: number; at: string; kind: VendorTxKind; plan?: string; amountPaise?: number; gstPaise?: number; paymentId?: string; invoice?: string; method?: string;
+  startsAt?: string; endsAt?: string; actor: string; note?: string;
 }
 /** Fields an admin can change on a vendor. Leave a key out to keep it. */
 export interface VendorPatch {
@@ -103,7 +116,13 @@ export interface Customer {
   orders: number; kyc: KycStatus | 'NA'; joinedAt: string; status: 'Active' | 'Suspended';
   /** Fixed 4-digit PIN the customer gives the vendor to complete an order. */
   pin: string;
+  /** Set while status is Suspended, which the CRM shows as Blocked. */
+  blockedReason?: string; blockedBy?: string; blockedAt?: string;
 }
+/** Fields an admin can change on a customer. Leave a key out to keep it. */
+export interface CustomerPatch { name?: string; phone?: string; city?: string }
+/** A vendor or customer who has ratings, for the filter boxes. */
+export interface RatingPerson { id: string; name: string; last4: string; ratings: number }
 export interface Subtype { id: string; name: string; active?: boolean; unit?: string }
 /** Units an item can be priced and counted in. */
 export const UNITS: { code: string; label: string; short: string }[] = [
@@ -199,7 +218,7 @@ export interface Page<T> { rows: T[]; total: number }
 
 export type Permission =
   | 'orders.view' | 'orders.dispatch' | 'orders.disputes' | 'ratings.moderate'
-  | 'vendors.view' | 'vendors.kyc' | 'vendors.edit' | 'customers.view'
+  | 'vendors.view' | 'vendors.kyc' | 'vendors.edit' | 'customers.view' | 'customers.edit'
   | 'catalog.edit' | 'pricing.edit' | 'templates.edit' | 'plans.edit' | 'coupons.manage' | 'payments.view' | 'payments.refund'
   | 'leads.view' | 'deletions.manage' | 'audit.view' | 'health.view' | 'settings.edit' | 'roles.edit';
 
@@ -210,7 +229,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
   { group: 'People', items: [
     { key: 'vendors.view', label: 'See vendors' }, { key: 'vendors.kyc', label: 'Decide KYC, suspend' },
     { key: 'vendors.edit', label: 'Edit vendor details, address, prices' },
-    { key: 'customers.view', label: 'See customers' }] },
+    { key: 'customers.view', label: 'See customers' }, { key: 'customers.edit', label: 'Edit or suspend customers' }] },
   { group: 'Catalog', items: [
     { key: 'catalog.edit', label: 'Edit scrap catalog and cities' }, { key: 'pricing.edit', label: 'Edit prices' }] },
   { group: 'Money', items: [

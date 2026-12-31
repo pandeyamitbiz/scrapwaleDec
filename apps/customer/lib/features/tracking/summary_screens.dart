@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
+import '../../core/widgets/charge_rows.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -119,7 +120,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
     }
     final lines = o.weighed.isEmpty ? o.lines : o.weighed;
     final sub = lines.fold<double>(0, (a, l) => a + l.total);
-    final tot = o.paidTotal > 0 ? o.paidTotal : sub;
+    final tot = o.totalPaid ?? (o.paidTotal > 0 ? o.paidTotal : sub);
     final rated = o.rating != null;
     String avg(double v) =>
         v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(1);
@@ -260,7 +261,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen>
                   child: Column(
                     children: [
                       SumRow(ref.t('smSub'), rupees(sub)),
-                      SumRow(ref.t('smFee'), ref.t('smFree')),
+                      ChargeRows(o.charges),
                     ],
                   ),
                 ),

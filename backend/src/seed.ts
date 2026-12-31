@@ -186,6 +186,13 @@ async function seed(db: PoolClient) {
     await db.query('insert into payments values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [`pay_${9000 + i}`, v.id, v.shop, annual ? 'Annual' : 'Monthly', amt, Math.round(amt * 0.18 / 1.18), status,
       status === 'Captured' ? `SW/26-27/${String(i + 1).padStart(4, '0')}` : null, mins(int(30, 60 * 24 * 40)), pick(['UPI', 'Card', 'Netbanking'])]);
   }
+  // Plan dates and the transaction log, by the same rules as real vendors: a trial only starts when KYC is approved.
+  await db.query(`update vendors set plan_ends = null where kyc <> 'Approved' and sub = 'Trial'`);
+  await db.query(`update vendors set trial_started_at = plan_ends - interval '30 days' where kyc = 'Approved' and sub = 'Trial'`);
+  await db.query(`update vendors v set plan_started_at = (select max(at) from payments p where p.vendor_id = v.id and p.status = 'Captured') where sub not in ('Trial','Free')`);
+  await db.query(`insert into vendor_transactions (vendor_id, at, kind, plan, starts_at, ends_at, actor, note) select id, trial_started_at, 'trial_started', 'Trial', trial_started_at, plan_ends, 'kyc@scrapwale.test', 'KYC approved' from vendors where trial_started_at is not null`);
+  await db.query(`insert into vendor_transactions (vendor_id, at, kind, plan, amount_paise, gst_paise, payment_id, invoice, method, actor)
+    select vendor_id, at, case status when 'Failed' then 'payment_failed' else 'plan_paid' end, plan, amount_paise, gst_paise, id, invoice, method, 'vendor ' || vendor_id from payments`);
   for (let i = 0; i < 14; i++) await db.query('insert into leads (id, kind, name, phone, city, message, at, status) values ($1,$2,$3,$4,$5,$6,$7,$8)',
     [`L${300 + i}`, i % 3 === 0 ? 'Vendor interest' : 'Contact', person(), phone(), pick(CITIES), i % 3 === 0 ? 'I run a scrap shop and want to join as a vendor.' : pick(['What is the rate for copper?', 'Do you pick up from offices?', 'Pickup time for Sunday?']), mins(int(20, 60 * 24 * 12)), pick(['New', 'New', 'Contacted', 'Closed'])]);
   const dst = ['Requested', 'Requested', 'In progress', 'Done', 'Requested', 'Done'];

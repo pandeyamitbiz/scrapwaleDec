@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from './db.js';
+import { logVendorTx } from './ledger.js';
 import { confirmSetupFee } from './vendor/setupFee.js';
 import { activeKeys, addMonths, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, validWebhook, webhookSecretFor, type Mode } from './razorpay.js';
 
@@ -42,7 +43,11 @@ export async function settle(db: Db, orderId: string, paymentId: string) {
     : null;
   await db.query(`insert into payments (id, vendor_id, vendor, plan, amount_paise, gst_paise, status, invoice, at, method) values ($1,$2,$3,$4,$5,$6,'Captured',$7,now(),$8)`,
     [paymentId, v.id, v.shop, plan.name, o.amount_paise, gstIncluded(o.amount_paise), invoice, o.mode === 'live' ? 'Razorpay' : 'Razorpay (test)']);
-  await db.query(`update vendors set sub = 'Active', plan_name = $2, plan_ends = $3 where id = $1`, [v.id, plan.name, ends]);
+  // Renewing the same plan before it ends carries on from its start date. Anything else starts a plan today.
+  await db.query(`update vendors set plan_started_at = case when sub = 'Active' and plan_name = $2 and plan_ends > now() then coalesce(plan_started_at, now()) else now() end,
+    sub = 'Active', plan_name = $2, plan_ends = $3 where id = $1`, [v.id, plan.name, ends]);
+  await logVendorTx(db, { vendorId: v.id, kind: 'plan_paid', actor: `vendor ${v.id}`, plan: plan.name, amountPaise: o.amount_paise, gstPaise: gstIncluded(o.amount_paise), paymentId, invoice,
+    method: o.mode === 'live' ? 'Razorpay' : 'Razorpay (test)', startsAt: from, endsAt: ends });
   await db.query(`update gateway_orders set status = 'Paid', payment_id = $2, paid_at = now() where id = $1`, [orderId, paymentId]);
   await audit(db, `vendor ${v.id}`, 'Plan paid', `${plan.name}${o.mode === 'test' ? ' (test payment)' : ''}: now ends ${ends.toISOString().slice(0, 10)}`);
 }
@@ -57,6 +62,16 @@ async function confirm(order: any, paymentId: string) {
   if (p.status === 'authorized') p = await capturePayment(keys, paymentId, order.amount_paise);
   if (p.status !== 'captured') throw bad('The payment has not gone through.');
   await tx((db) => settle(db, order.id, paymentId));
+}
+
+/** A payment that did not go through changes nothing; it is only written to the vendor's transaction log. */
+async function logFailed(p: any, mode: Mode) {
+  const o = (await pool.query(
+    `select g.vendor_id, g.amount_paise, f.name as plan from gateway_orders g join fee_plans f on f.id = g.plan_id where g.id = $1 and g.mode = $2
+     union all select vendor_id, amount_paise, 'Setup fee' from setup_fee_orders where id = $1 and mode = $2`, [p.order_id, mode])).rows[0];
+  if (!o) return;
+  await logVendorTx(pool, { vendorId: o.vendor_id, kind: 'payment_failed', actor: `vendor ${o.vendor_id}`, plan: o.plan, amountPaise: o.amount_paise, paymentId: String(p.id),
+    method: mode === 'live' ? 'Razorpay' : 'Razorpay (test)', note: String(p.error_description ?? '').slice(0, 200) });
 }
 
 const page = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Scrapwale plan payment</title>
@@ -155,6 +170,7 @@ b.onclick = open; open();
       if (!Buffer.isBuffer(raw) || !mode) throw new HttpError(403, 'Bad signature.', 'forbidden');
       const event = JSON.parse(raw.toString('utf8'));
       const p = event?.payload?.payment?.entity;
+      if (event?.event === 'payment.failed' && p?.order_id && p?.id) { await logFailed(p, mode); return { ok: true }; }
       if (!['payment.captured', 'order.paid'].includes(event?.event) || !p?.order_id) return { ok: true };
       const order = (await pool.query('select * from gateway_orders where id = $1', [p.order_id])).rows[0];
       const fee = order ? null : (await pool.query('select * from setup_fee_orders where id = $1', [p.order_id])).rows[0];

@@ -5,13 +5,14 @@ import { config } from './config.js';
 import { HttpError, pool, tx } from './db.js';
 import { changePassword, currentStaff, login, logout, verifyTotpStep } from './auth.js';
 import { orders } from './handlers/orders.js';
-import { vendors, ratings, customers } from './handlers/vendors.js';
+import { adminUploadDoc, vendors, ratings, customers } from './handlers/vendors.js';
 import { catalog } from './handlers/catalog.js';
 import { money } from './handlers/money.js';
 import { system } from './handlers/system.js';
 import { prices } from './handlers/prices.js';
 import { itemRequests } from './handlers/itemRequests.js';
 import { geo } from './handlers/geo.js';
+import { MAX_FILE_BYTES } from './vendor/files.js';
 import { registerPublic } from './public.js';
 import { registerAppAuth } from './appAuth.js';
 import { vendorApi } from './vendor/index.js';
@@ -57,6 +58,18 @@ export async function buildApp() {
   app.post('/v1/admin/auth/me', async (req) => currentStaff(req));
   app.post('/v1/admin/auth/password', async (req) => { const b = req.body as any; return changePassword(req, b?.current, b?.next); });
   app.post('/v1/admin/auth/logout', async (req, reply) => { await logout(req, reply); return {}; });
+
+  // One KYC file as the raw body, for staff with the KYC permission. The CRM shrinks pictures first, like the apps do.
+  await app.register(async (up) => {
+    up.removeAllContentTypeParsers();
+    up.addContentTypeParser(['image/jpeg', 'image/png', 'application/pdf'], { parseAs: 'buffer', bodyLimit: MAX_FILE_BYTES }, (_req, b, done) => done(null, b));
+    up.post('/v1/admin/vendors/:id/kyc/:kind', { bodyLimit: MAX_FILE_BYTES }, async (req) => {
+      const { id, kind } = req.params as { id: string; kind: string };
+      const staff = await currentStaff(req);
+      if (!staff.permissions.includes('vendors.kyc')) throw new HttpError(403, 'You do not have permission to do this. Ask a Super Admin.', 'forbidden');
+      return { result: await tx((db) => adminUploadDoc({ db, actor: staff.email }, id, kind, req.body as Buffer)) };
+    });
+  });
 
   app.post('/v1/admin/rpc/:name', async (req) => {
     const { name } = req.params as { name: string };

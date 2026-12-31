@@ -27,11 +27,17 @@ export function requireCanReceive(v: any) {
   if (!CAN_RECEIVE.includes(v.sub)) throw new HttpError(402, 'Your plan has ended. Renew it to get new pickups.', 'plan_expired');
 }
 
-export const sweepSql = `update vendors set
-    sub = case when plan_ends + make_interval(days => $1) < now() then 'Expired' else 'Grace' end,
-    online = case when plan_ends + make_interval(days => $1) < now() then false else online end
-  where plan_ends is not null and ((sub in ('Trial','Active') and plan_ends < now()) or (sub = 'Grace' and plan_ends + make_interval(days => $1) < now()))`;
-/** Moves vendors whose plan ran out to Grace, then Expired. Matching only reads vendors.sub. */
+const sweepSql = `with due as (
+    select id, sub as was, plan_ends + make_interval(days => $1) < now() as over from vendors
+     where plan_ends is not null and ((sub in ('Trial','Active') and plan_ends < now()) or (sub = 'Grace' and plan_ends + make_interval(days => $1) < now()))
+     for update),
+  moved as (
+    update vendors v set sub = case when d.over then 'Expired' else 'Grace' end, online = case when d.over then false else v.online end
+      from due d where v.id = d.id returning v.id, d.was, v.sub, v.plan_name, v.plan_ends, v.plan_started_at, v.trial_started_at)
+  insert into vendor_transactions (vendor_id, kind, plan, starts_at, ends_at, actor, note)
+  select id, case when sub = 'Expired' then 'plan_expired' else 'plan_grace' end, case when was = 'Trial' or (plan_started_at is null and trial_started_at is not null) then 'Trial' else plan_name end,
+         coalesce(plan_started_at, trial_started_at), plan_ends, 'System', case when sub = 'Expired' then 'No new pickups until they renew' else $1::int || ' grace days' end from moved`;
+/** Moves vendors whose plan ran out to Grace, then Expired. Matching only reads vendors.sub. Each move is logged. */
 export async function sweepSubscriptions(db: Db) {
   await db.query(sweepSql, [await setting(db, 'grace_days', 3)]);
 }

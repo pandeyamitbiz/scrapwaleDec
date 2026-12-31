@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import type { Rating, RatingStatus } from '../data/types';
+import type { Rating, RatingPerson, RatingStatus } from '../data/types';
 import { when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
+import { PersonFilter } from '../components/PersonFilter';
 import { Badge, ConfirmDialog, Modal, PageHead } from '../components/ui';
 
 type Act = 'keep' | 'hide-comment' | 'remove' | 'restore';
@@ -29,7 +30,10 @@ export function RatingsPage() {
   const [sel, setSel] = useState<Rating | null>(null);
   const [act, setAct] = useState<Act | null>(null);
   const [tick, setTick] = useState(0);
-  const counts = useQuery({ queryKey: ['ratings-counts', tick], queryFn: () => repo.ratings.counts() });
+  const [vendor, setVendor] = useState<RatingPerson | null>(null);
+  const [customer, setCustomer] = useState<RatingPerson | null>(null);
+  const who = { vendorId: vendor?.id ?? '', customerId: customer?.id ?? '' };
+  const counts = useQuery({ queryKey: ['ratings-counts', tick, who], queryFn: () => repo.ratings.counts(who) });
   const c = counts.data;
   /** Adds " (n)" to each option once the counts have loaded. */
   const withCounts = (key: 'report' | 'stars' | 'status' | 'direction', label: string, options: string[]) => ({
@@ -64,16 +68,19 @@ export function RatingsPage() {
   return (
     <>
       <PageHead title="Ratings" sub="Ratings are never deleted. Hiding or removing keeps the record and the reason." />
-      <DataTable name="ratings" refreshKey={tick} columns={cols} fetch={(p) => repo.ratings.list(p)} onRow={(r) => setSel(r)}
+      <div className="row" style={{ marginBottom: 8 }}><PersonFilter kind="vendor" value={vendor} onPick={setVendor} /><PersonFilter kind="customer" value={customer} onPick={setCustomer} /></div>
+      {/* Picking a person shows all their ratings, not only the reported ones, so the table starts again without the report filter. */}
+      <DataTable key={vendor || customer ? 'person' : 'queue'} name="ratings" refreshKey={tick} columns={cols} fetch={(p) => repo.ratings.list(p)} onRow={(r) => setSel(r)}
         searchPlaceholder="Search order, name or comment"
-        initialFilters={{ report: 'Waiting for a decision' }}
+        initialFilters={vendor || customer ? {} : { report: 'Waiting for a decision' }}
+        pinned={who} onClear={() => { setVendor(null); setCustomer(null); }}
         filters={[
           withCounts('report', 'Reports', ['Waiting for a decision']),
           withCounts('stars', 'Stars', ['1', '2', '3', '4', '5']),
           withCounts('status', 'Status', ['Visible', 'Comment hidden', 'Removed']),
           withCounts('direction', 'Direction', ['Customer to vendor', 'Vendor to customer']),
         ]}
-        empty="Nothing waiting. Clear the filter to see every rating." />
+        empty={vendor || customer ? 'No ratings match these filters.' : 'Nothing waiting. Clear the filter to see every rating.'} />
 
       {sel && !act && (
         <Modal title={`Rating on ${sel.orderId}`} onClose={() => setSel(null)}>

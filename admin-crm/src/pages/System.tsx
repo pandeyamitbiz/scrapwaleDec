@@ -70,6 +70,10 @@ const FIELDS: { key: string; label: string; hint: string; section: string }[] = 
   { key: 'max_offers_per_step', label: 'Max offers per step', hint: '', section: 'orders' },
   { key: 'shortlist_size', label: 'Shortlist size (1 to 5)', hint: 'How many nearest vendors are shortlisted for an order.', section: 'orders' },
   { key: 'max_split_vendors', label: 'Max vendors per split order (1 to 5)', hint: 'When nobody covers every item, the order is split across at most this many vendors.', section: 'orders' },
+  { key: 'min_order_value', label: 'Minimum order value (₹)', hint: 'Orders worth less than this pay the charges below. 0 turns charges off.', section: 'charges' },
+  { key: 'pickup_charge', label: 'Pickup charge (₹)', hint: 'Taken once per order below the minimum. The vendor keeps it by paying the customer that much less.', section: 'charges' },
+  { key: 'other_charge', label: 'Other charge (₹)', hint: 'Any extra charge on the same orders, also kept by the vendor. 0 for none.', section: 'charges' },
+  { key: 'other_charge_label', label: 'Name of the other charge', hint: 'Shown to customers and vendors, for example Loading charge.', section: 'charges' },
   { key: 'admin_whatsapp', label: 'Admin WhatsApp number', hint: 'Gets a WhatsApp message when an order has no available vendor and needs you to assign one. Indian mobile, 10 digits. Leave empty to turn off. Needs the approved template admin_order_needs_vendor.', section: 'alerts' },
   { key: 'maintenance_banner', label: 'Maintenance banner', hint: 'Shown in both apps when not empty.', section: 'alerts' },
 ];
@@ -358,6 +362,7 @@ function FieldsCard({ title, section, data }: { title: string; section: string; 
 
 const SECTIONS = [
   { key: 'orders', label: 'Orders and matching', sub: 'How an order is offered to vendors and how long customers wait.' },
+  { key: 'charges', label: 'Pickup charge', sub: 'Minimum order value and what a smaller order is charged. Applies to orders placed after you save. The final charge uses the weighed value.' },
   { key: 'fees', label: 'Vendor fees', sub: 'Free trial, grace period, reminders and the one-time setup fee.' },
   { key: 'payments', label: 'Payments', sub: 'Razorpay Test or Live and its keys.' },
   { key: 'integrations', label: 'Integrations', sub: 'Google Maps and Firebase push keys.' },
@@ -378,6 +383,7 @@ export function SettingsPage() {
       </nav>
       <div className="grid g2">
         {cur.key === 'orders' && <><OfferWindowCard /><FieldsCard title="Orders and matching" section="orders" data={data} /></>}
+        {cur.key === 'charges' && <FieldsCard title="Minimum order and pickup charge" section="charges" data={data} />}
         {cur.key === 'fees' && <><FieldsCard title="Trial, grace and reminders" section="fees" data={data} /><SetupFeeCard /></>}
         {cur.key === 'payments' && <RazorpayCard />}
         {cur.key === 'integrations' && <><MapsKeyCard /><DataGovKeyCard /><PushCard /></>}

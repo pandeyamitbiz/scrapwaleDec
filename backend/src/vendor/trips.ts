@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bad, HttpError, pool, tx, type Db } from '../db.js';
 import { addEvent, matchOrder, respondOffer, setting } from '../matching.js';
+import { chargeFor, chargeView, orderRule, restOfOrder } from '../charges.js';
 import { nearOrder } from './proof.js';
 import { emitToCustomerOf } from '../notifications/emit.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
@@ -42,8 +43,12 @@ async function view(db: Db, a: any, o: any, t: any) {
   const stage = stageOf(a, o, t);
   const live = !['done', 'cancelled'].includes(stage);
   const weighed = items.some((i) => i.actual_kg !== null);
-  const total = stage === 'done' || stage === 'disputed' || stage === 'verifying'
-    ? items.reduce((s, i) => s + Math.round((i.actual_kg ?? 0) * i.rate_paise), 0) : null;
+  const sent = stage === 'done' || stage === 'disputed' || stage === 'verifying';
+  const worth = (kg: 'est_kg' | 'actual_kg') => items.reduce((s, i) => s + Math.round((i[kg] ?? 0) * i.rate_paise), 0);
+  // Totals are what the vendor hands to the customer: the scrap minus the pickup charge the vendor keeps.
+  const value = worth(sent ? 'actual_kg' : 'est_kg'), rule = orderRule(o), rest = await restOfOrder(db, o.id, a.id);
+  const charge = sent ? { pickup: (t?.pickup_charge_paise ?? 0) as number, other: (t?.other_charge_paise ?? 0) as number } : chargeFor(rule, value + rest, value);
+  const pays = value - charge.pickup - charge.other;
   // What a line the vendor adds or changes at the door will be priced at: the order's zone, not the shop's.
   const rates = live ? (await db.query('select subtype_id, paise from prices where zone_id = $1 and segment = $2', [o.zone_id, o.segment])).rows : [];
   const given = (await db.query(`select stars, params, comment from ratings where id = $1`, [`R-${o.id}-V`])).rows[0];
@@ -53,7 +58,10 @@ async function view(db: Db, a: any, o: any, t: any) {
     id: String(a.id), orderId: o.id, stage, customer: o.customer, phone: live ? o.phone : null,
     area: o.area, address: live ? o.address_line ?? null : null, pincode: o.pincode, lat: live ? o.lat : null, lng: live ? o.lng : null,
     slot: o.slot, createdAt: new Date(o.created_at).toISOString(),
-    estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0), totalPaise: total,
+    estimatePaise: sent ? worth('est_kg') : pays, totalPaise: sent ? pays : null,
+    charges: chargeView(rule, value, charge),
+    // Lets the app work out the charge while the vendor is still typing weights.
+    chargeRule: { minOrderPaise: rule.minPaise, pickupPaise: rule.pickupPaise, otherPaise: rule.otherPaise, restPaise: rest },
     items: items.map((i) => ({ idx: i.idx, subtypeId: i.subtype_id, categoryId: i.category_id, category: i.category, subtype: i.subtype, estKg: i.est_kg, actualKg: weighed ? i.actual_kg : null, ratePaise: i.rate_paise, unit: i.unit })),
     dispute: o.status === 'Disputed' || o.resolution ? { reason: o.dispute_reason ?? '', reply: t?.reply ?? null, decision: o.resolution?.note ?? null } : null,
   };
@@ -67,12 +75,13 @@ async function syncOrder(db: Db, orderId: string) {
   const o = (await db.query('select status from orders where id = $1', [orderId])).rows[0];
   if (!['Assigned', 'Enroute', 'Arrived', 'Verifying'].includes(o.status)) return;
   const rows = (await db.query(
-    `select coalesce(t.stage, 'accepted') as stage, t.total_paise from order_assignments a left join vendor_trips t on t.assignment_id = a.id where a.order_id = $1 and a.status = 'Accepted'`, [orderId])).rows;
+    `select coalesce(t.stage, 'accepted') as stage, t.total_paise, t.pickup_charge_paise as pickup, t.other_charge_paise as other from order_assignments a left join vendor_trips t on t.assignment_id = a.id where a.order_id = $1 and a.status = 'Accepted'`, [orderId])).rows;
   const has = (s: string) => rows.some((r) => r.stage === s);
   const status = rows.length && rows.every((r) => r.stage === 'done') ? 'Completed'
     : has('verifying') ? 'Verifying' : has('arrived') ? 'Arrived' : has('ontheway') || has('done') ? 'Enroute' : 'Assigned';
-  const total = status === 'Completed' ? rows.reduce((s, r) => s + (r.total_paise ?? 0), 0) : null;
-  await db.query('update orders set status = $2, total_paise = coalesce($3, total_paise) where id = $1', [orderId, status, total]);
+  const sum = (k: string) => rows.reduce((s, r) => s + (r[k] ?? 0), 0);
+  const total = status === 'Completed' ? sum('total_paise') : null;
+  await db.query('update orders set status = $2, total_paise = coalesce($3, total_paise), pickup_charge_paise = $4, other_charge_paise = $5 where id = $1', [orderId, status, total, sum('pickup'), sum('other')]);
   const type = ({ Enroute: 'order.enroute', Arrived: 'order.arrived', Verifying: 'order.verifying', Completed: 'order.completed' } as const)[status as 'Enroute'];
   if (type && status !== o.status) await emitToCustomerOf(db, orderId, type, status);
 }
@@ -89,16 +98,19 @@ export function tripRoutes(app: FastifyInstance) {
   app.get('/v1/vendor/offers', async (req) => {
     const v = await requireVendor(pool, req);
     const rows = (await pool.query(
-      `select a.id, a.order_id, a.distance_km, extract(epoch from a.expires_at - now()) as left, o.area, o.pincode, o.segment, o.slot
+      `select a.id, a.order_id, a.distance_km, extract(epoch from a.expires_at - now()) as left, o.area, o.pincode, o.segment, o.slot,
+                o.min_order_paise, o.rule_pickup_paise, o.rule_other_paise, o.other_charge_label
          from order_assignments a join orders o on o.id = a.order_id
         where a.vendor_id = $1 and a.status = 'Offered' and a.expires_at > now() order by a.expires_at`, [v.id])).rows;
     const totalSeconds = await setting(pool, 'offer_timeout_s', 300);
     const offers = [];
     for (const r of rows) {
       const items = (await pool.query('select category, subtype, est_kg, rate_paise, unit from order_items where order_id = $1 and assignment_id = $2 order by idx', [r.order_id, r.id])).rows;
+      const value = items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0), rule = orderRule(r);
+      const charge = chargeFor(rule, value + await restOfOrder(pool, r.order_id, r.id), value);
       offers.push({
         id: String(r.id), area: r.area, pincode: r.pincode, segment: r.segment, slot: r.slot, distanceKm: r.distance_km, secondsLeft: Math.floor(Number(r.left)), totalSeconds,
-        estimatePaise: items.reduce((s, i) => s + Math.round(i.est_kg * i.rate_paise), 0),
+        estimatePaise: value - charge.pickup - charge.other, charges: chargeView(rule, value, charge),
         items: items.map((i) => ({ category: i.category, subtype: i.subtype, estKg: i.est_kg, unit: i.unit })),
       });
     }
@@ -198,8 +210,10 @@ export function tripRoutes(app: FastifyInstance) {
     }
     // Listed items the vendor left out were not there.
     for (const m of mine) if (!seen.has(m.idx)) await db.query('update order_items set actual_kg = 0 where order_id = $1 and idx = $2', [o.id, m.idx]);
-    await setStage(db, a.id, 'verifying', total);
-    await addEvent(db, o.id, `${v.shop} weighed the scrap`, `vendor ${v.id}`, `₹${total / 100}`);
+    const c = chargeFor(orderRule(o), total + await restOfOrder(db, o.id, a.id), total), kept = c.pickup + c.other;
+    await setStage(db, a.id, 'verifying', total - kept);
+    await db.query('update vendor_trips set pickup_charge_paise = $2, other_charge_paise = $3 where assignment_id = $1', [a.id, c.pickup, c.other]);
+    await addEvent(db, o.id, `${v.shop} weighed the scrap`, `vendor ${v.id}`, kept ? `₹${total / 100}, minus charges ₹${kept / 100}, customer gets ₹${(total - kept) / 100}` : `₹${total / 100}`);
     await syncOrder(db, o.id);
   });
 
