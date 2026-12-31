@@ -40,7 +40,7 @@ Set<String> inCityOf(List<PinOption> pins, String home, Set<String> picked) {
 
 /// What can be bought. The API fills it from our catalog; the default is the sample one the mocks and tests use.
 class Catalog {
-  const Catalog({this.server = false, this.names = const {}, required this.categories, required this.items, this.pincodes = const []});
+  const Catalog({this.server = false, this.names = const {}, required this.categories, required this.items, this.pincodes = const [], this.radiusKm = 5});
 
   static const sample = Catalog(
     categories: [(title: 'gH', keys: householdCats), (title: 'gI', keys: industryCats)],
@@ -53,6 +53,9 @@ class Catalog {
   final List<CatGroup> categories; // what a shop says it buys
   final List<CatGroup> items; // what is weighed and priced (scrap types)
   final List<PinOption> pincodes;
+
+  /// How far from the shop a customer can be and still ask for a pickup. Set by our team; 5 until the server says.
+  final int radiusKm;
 
   List<String> get categoryKeys => [for (final g in categories) ...g.keys];
   List<String> get itemKeys => [for (final g in items) ...g.keys];

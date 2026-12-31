@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { audit, bad, HttpError, pool, tx, type Db } from '../db.js';
 import { km } from '../geo.js';
-import { setting } from '../matching.js';
+import { radiusKm, setting } from '../matching.js';
 import { redeemCoupon } from '../handlers/money.js';
 import { body, findVendor, last10, newId, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
 import { dataUrl, MAX_FILE_BYTES, saveFile } from './files.js';
@@ -195,6 +195,8 @@ export function profileRoutes(app: FastifyInstance) {
     return {
       categories: cats.rows.map((c) => ({ id: c.id, name: c.name, subtypes: subs.rows.filter((s) => s.category_id === c.id).map((s) => ({ id: s.id, name: s.name })) })),
       pincodes: pins.rows,
+      // How far from the shop a customer may be to ask this vendor for a pickup (set in CRM Settings).
+      radiusKm: await radiusKm(pool),
       plans: plans.rows.map((p) => ({ id: p.id, name: p.name, period: p.period, pricePaise: p.price_paise })),
     };
   });

@@ -194,7 +194,12 @@ class Pickup {
     this.rates = const {},
     this.charges = const Charges(),
     this.chargeRule = const ChargeRule(),
+    this.bonus = 0,
+    this.bonusCode,
   });
+  /// Extra money from the customer's coupon, in rupees. The vendor pays it with the scrap money. Known once the scrap is weighed.
+  final num bonus;
+  final String? bonusCode; // the coupon on this order, if any
   final Charges charges; // what the vendor keeps, as the server has it
   final ChargeRule chargeRule; // to work it out while weights are being typed
   final Map<String, num> rates; // rupees per scrap type in this order's area, from the server
@@ -225,6 +230,8 @@ class Pickup {
         rates: rates,
         charges: charges,
         chargeRule: chargeRule,
+        bonus: bonus,
+        bonusCode: bonusCode,
       );
 }
 

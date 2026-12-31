@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/session.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/i18n/strings_work.dart';
 import '../../core/i18n/strings_api.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/developer_credit.dart';
@@ -248,6 +249,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 ),
                 navRow(Icons.verified_user_outlined, ref.ta('kdT'), ref.ta('kdS'), () => context.push('/kyc-docs')),
                 navRow(Icons.notifications_none, ref.t('nfT'), ref.t('nfS'), () => context.push('/notifications')),
+                navRow(Icons.lock_open_outlined, ref.tw('acPerm'), ref.tw('acPermS'), () => context.push('/permissions')),
                 navRow(Icons.chat_bubble_outline, ref.t('aHelp'), ref.t('aHelpS'), () => context.push('/help')),
                 navRow(Icons.privacy_tip_outlined, ref.t('lgT'), null, () => context.push('/privacy')),
                 navRow(Icons.description_outlined, ref.t('lgTT'), null, () => context.push('/terms')),

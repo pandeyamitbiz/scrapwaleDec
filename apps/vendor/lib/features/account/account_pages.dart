@@ -228,6 +228,12 @@ class _ManagePlanState extends ConsumerState<ManagePlanScreen> {
 
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.goBack()),
+      onRefresh: () async {
+        ref.invalidate(planOptionsProvider);
+        ref.invalidate(paymentsProvider);
+        ref.invalidate(accountProvider);
+        await ref.read(accountProvider.future);
+      },
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('mpT'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s2),
@@ -568,6 +574,10 @@ class _KycDocsScreenState extends ConsumerState<KycDocsScreen> {
     final async = ref.watch(kycDocsProvider);
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.goBack()),
+      onRefresh: () async {
+        ref.invalidate(kycDocsProvider);
+        await ref.read(kycDocsProvider.future);
+      },
       body: async.when(
         loading: () => const Column(children: [Skeleton(height: Sp.s16), SizedBox(height: Sp.s3), Skeleton(height: Sp.s16)]),
         error: (_, _) => _errorBlock(ref, 'errT', () => ref.invalidate(kycDocsProvider)),

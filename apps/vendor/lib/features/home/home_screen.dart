@@ -21,6 +21,7 @@ import '../account/account_screen.dart';
 import '../inbox/inbox_screen.dart';
 import '../setup/setup_screens.dart';
 import '../orders/orders_screen.dart';
+import '../permissions/permissions_screen.dart';
 import '../rates/rates_screen.dart';
 
 enum HomePhase { loading, error, idle, offer, expired, active }
@@ -248,6 +249,7 @@ class HomeScreen extends ConsumerWidget {
     final ctl = ref.read(homeProvider.notifier);
     final c = context.c;
 
+    final km = ref.watch(catalogProvider).radiusKm;
     Widget header() => Padding(
           padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s2, 0),
           child: Row(children: [
@@ -304,7 +306,7 @@ class HomeScreen extends ConsumerWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(ref.t(on ? 'hOn' : 'hOff'), style: context.tt.labelLarge!.copyWith(color: on ? c.primary : c.text)),
-              Text(ref.t(on ? 'hOnS' : 'hOffS'), style: context.tt.bodySmall),
+              Text(ref.t(on ? 'hOnS' : 'hOffS', {'km': km}), style: context.tt.bodySmall),
             ]),
           ),
           Semantics(
@@ -341,7 +343,7 @@ class HomeScreen extends ConsumerWidget {
           const SizedBox(height: Sp.s3),
           Text(ref.t('eOffT'), style: context.tt.titleMedium, textAlign: TextAlign.center),
           const SizedBox(height: Sp.s1),
-          Text(ref.t('eOffB', {'s': h.shop}), textAlign: TextAlign.center, style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
+          Text(ref.t('eOffB', {'s': h.shop, 'km': km}), textAlign: TextAlign.center, style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
           const SizedBox(height: Sp.s4),
           blocked ? PrimaryButton(label: ref.t('renewBtn'), onPressed: () => showToast(context, ref.t('renewT'))) : PrimaryButton(label: ref.t('goOn'), onPressed: () => _goOnline(context, ref, ctl, on)),
         ]),
@@ -356,7 +358,7 @@ class HomeScreen extends ConsumerWidget {
             const SizedBox(height: Sp.s3),
             Text(ref.t('eWaitT'), style: context.tt.titleMedium, textAlign: TextAlign.center),
             const SizedBox(height: Sp.s1),
-            Text(ref.t('eWaitB'), textAlign: TextAlign.center, style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
+            Text(ref.t('eWaitB', {'km': km}), textAlign: TextAlign.center, style: context.tt.bodyMedium!.copyWith(color: c.textMuted)),
           ]),
         ),
       ]);
@@ -591,6 +593,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(() {
       if (!mounted) return;
+      // The first time the vendor reaches Home, ask once for location, notifications and camera.
+      permissionsSeen().then((seen) {
+        if (!seen && mounted) context.push('/permissions');
+      });
       ref.read(inboxProvider.notifier).refreshUnread();
       ref.read(pushServiceProvider).start(
             onOpen: (type, data) {

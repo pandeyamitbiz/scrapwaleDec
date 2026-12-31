@@ -49,6 +49,7 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
     final c = context.c;
     return FlowScaffold(
       topPad: Sp.s10,
+      onRefresh: _check,
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const BigTile(icon: Icons.schedule, kind: 'wait'),
         const SizedBox(height: Sp.s6),
@@ -133,6 +134,11 @@ class RejectedScreen extends ConsumerWidget {
 
     return FlowScaffold(
       topPad: Sp.s10,
+      onRefresh: () async {
+        ref.invalidate(_rejectionProvider);
+        final s = await ref.read(vendorRepoProvider).refreshKyc();
+        if (context.mounted && s == KycStatus.approved) context.go('/approved');
+      },
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const BigTile(icon: Icons.warning_amber_rounded, kind: 'no'),
         const SizedBox(height: Sp.s6),
@@ -169,6 +175,10 @@ class ApprovedScreen extends ConsumerWidget {
     final fee = feeAsync.value ?? true;
     return FlowScaffold(
       topPad: Sp.s10,
+      onRefresh: () async {
+        ref.invalidate(_feeRequiredProvider);
+        await ref.read(_feeRequiredProvider.future);
+      },
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const BigTile(icon: Icons.check_circle_outline, kind: 'ok'),
         const SizedBox(height: Sp.s6),

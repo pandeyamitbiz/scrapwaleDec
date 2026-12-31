@@ -7,6 +7,7 @@ import '../../core/capture/capture.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/i18n/strings_api.dart';
 import '../../core/i18n/strings_geo.dart';
+import '../../core/i18n/strings_work.dart';
 import '../../core/launch/launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/widgets.dart';
@@ -93,8 +94,11 @@ class TripState {
   /// Pickup charge the vendor keeps: worked out while typing, the server's own figure once sent.
   Charges get charges => (pickup?.weighed.isNotEmpty ?? false) ? pickup!.charges : pickup?.chargeRule.on(total, otherLabel: pickup!.charges.otherLabel) ?? const Charges();
 
-  /// What the vendor hands to the customer.
-  num get shownTotal => shown.fold<num>(0, (a, l) => a + l.total) - charges.total;
+  /// The coupon bonus on top, once the scrap is weighed and sent. Nothing before then.
+  num get bonus => (pickup?.weighed.isNotEmpty ?? false) ? pickup!.bonus : 0;
+
+  /// Value of the scrap minus the pickup charge, plus the customer's coupon bonus: all of it is paid by the vendor.
+  num get shownTotal => shown.fold<num>(0, (a, l) => a + l.total) - charges.total + bonus;
 }
 
 class TripController extends Notifier<TripState> {
@@ -128,6 +132,14 @@ class TripController extends Notifier<TripState> {
     } catch (e) {
       state = state.copyWith(loading: false, error: true, problem: e);
     }
+  }
+
+  /// Pull to refresh: what the server has now for this pickup.
+  Future<void> reload() async {
+    final p = await _repo.pickup(_id);
+    if (!ref.mounted || p == null) return;
+    state = state.copyWith(pickup: p);
+    ref.invalidate(pickupsProvider);
   }
 
   Future<void> _refresh() async {
@@ -500,7 +512,7 @@ class _StageView extends ConsumerWidget {
         child: Row(children: [BackBtn(onTap: () => context.goBack()), Expanded(child: Text(ref.t('trT'), style: context.tt.labelLarge))]),
       ),
       Expanded(
-        child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
+        child: RefreshList(onRefresh: ctl.reload, padding: const EdgeInsets.all(Sp.s4), children: [
           AnimatedSwitcher(duration: Motion.base, switchInCurve: Motion.curve, child: KeyedSubtree(key: ValueKey(st), child: hero)),
           if (st == PickupStatus.ontheway && !ref.watch(catalogProvider).server) ...[const SizedBox(height: Sp.s3), _TrackingCard(name: first)],
           if (st == PickupStatus.verifying || st == PickupStatus.disputed || st == PickupStatus.done) ...[const SizedBox(height: Sp.s3), const _TotalsCard()],
@@ -527,37 +539,58 @@ class _StageView extends ConsumerWidget {
             Text('DEBUG: stands in for the customer app / admin CRM', style: context.tt.bodySmall),
             TextBtn(label: st == PickupStatus.verifying ? 'Customer disputes' : 'Admin resolves', onPressed: () => st == PickupStatus.verifying ? ctl.debugDispute() : ctl.debugResolve()),
           ],
+          if (live) ...[
+            const SizedBox(height: Sp.s3),
+            // The two things a vendor needs on the road, side by side and large.
+            Row(children: [
+              Expanded(
+                child: SecondaryButton(
+                  label: ref.tg('navBtn'),
+                  icon: Icons.navigation_outlined,
+                  onPressed: () => openDirections(context, ref, lat: pickup.lat, lng: pickup.lng, address: pickup.addr),
+                ),
+              ),
+              const SizedBox(width: Sp.s3),
+              Expanded(
+                child: SecondaryButton(
+                  label: ref.tw('callCust'),
+                  icon: Icons.phone_outlined,
+                  onPressed: () => callNumber(context, ref, pickup.phone.isEmpty ? kCustomerPhone : pickup.phone),
+                ),
+              ),
+            ]),
+          ],
           const SizedBox(height: Sp.s3),
           AppCard(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _InfoRow(Icons.person_outline, pickup.name, bold: true),
               const SizedBox(height: Sp.s2),
               _InfoRow(Icons.place_outlined, live ? pickup.addr : pickup.area),
-              if (live) ...[
-                const SizedBox(height: Sp.s3),
-                SecondaryButton(
-                  label: ref.tg('navBtn'),
-                  icon: Icons.navigation_outlined,
-                  onPressed: () => openDirections(context, ref, lat: pickup.lat, lng: pickup.lng, address: pickup.addr),
-                ),
-              ],
               const SizedBox(height: Sp.s2),
               _InfoRow(Icons.inventory_2_outlined, pickup.items),
             ]),
           ),
           if (st != PickupStatus.cancel) ...[
             const SizedBox(height: Sp.s3),
+            // Where this pickup is, at a glance: one bar and the current step in words.
             AppCard(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                for (var i = 0; i < 4; i++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: Sp.s1),
-                    child: Row(children: [
-                      Icon(i < at || (i == at && st == PickupStatus.done) ? Icons.check_circle : (i == at ? Icons.radio_button_checked : Icons.radio_button_unchecked), size: 20, color: i <= at ? c.primary : c.borderStrong),
-                      const SizedBox(width: Sp.s3),
-                      Text(ref.t(const ['tl1', 'tl2', 'tlA', 'tl3'][i]), style: (i == at ? context.tt.labelMedium : context.tt.bodyMedium)!.copyWith(color: i <= at ? c.text : c.textMuted)),
-                    ]),
-                  ),
+                Row(children: [
+                  Expanded(child: Text(ref.t(const ['tl1', 'tl2', 'tlA', 'tl3'][at]), style: context.tt.labelLarge)),
+                  Text(ref.tw('stepOf', {'n': at + 1, 'm': 4}), style: context.tt.bodySmall!.copyWith(color: c.textMuted)),
+                ]),
+                const SizedBox(height: Sp.s2),
+                Row(children: [
+                  for (var i = 0; i < 4; i++) ...[
+                    if (i > 0) const SizedBox(width: Sp.s1),
+                    Expanded(
+                      child: Container(
+                        height: Sp.s2,
+                        decoration: BoxDecoration(color: i < at || (i == at && st == PickupStatus.done) ? c.primary : i == at ? c.primary.withValues(alpha: .55) : c.sunken, borderRadius: BorderRadius.circular(Sp.s1)),
+                      ),
+                    ),
+                  ],
+                ]),
               ]),
             ),
           ],
@@ -571,11 +604,7 @@ class _StageView extends ConsumerWidget {
           if (st == PickupStatus.ontheway || st == PickupStatus.verifying) Padding(padding: const EdgeInsets.only(bottom: Sp.s2), child: Text(ref.tg('nearNote', {'m': kNearMetres.round()}), style: context.tt.bodySmall, textAlign: TextAlign.center)),
           ?btn,
           if (st == PickupStatus.disputed) TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup.phone.isEmpty ? kCustomerPhone : pickup.phone)),
-          if (live)
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              TextBtn(label: ref.t('dCall'), icon: Icons.phone_outlined, onPressed: () => callNumber(context, ref, pickup.phone.isEmpty ? kCustomerPhone : pickup.phone)),
-              TextBtn(label: ref.t('trRelease'), onPressed: s.busy ? () {} : onRelease),
-            ]),
+          if (live) TextBtn(label: ref.t('trRelease'), onPressed: s.busy ? () {} : onRelease),
         ]),
       ),
     ]);
@@ -671,6 +700,24 @@ class _ChargeLines extends ConsumerWidget {
   }
 }
 
+/// The customer's coupon bonus, paid by the vendor on top of the scrap money. Nothing when the order has none.
+class _BonusLine extends ConsumerWidget {
+  const _BonusLine(this.amount, this.code);
+  final num amount;
+  final String? code;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (amount <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Sp.s1),
+      child: Row(children: [
+        Expanded(child: Text(code == null ? ref.tw('bonusLineNo') : ref.tw('bonusLine', {'c': code!}), style: context.tt.bodyMedium)),
+        Text('+ ${rupees(amount)}', style: context.tt.bodyMedium),
+      ]),
+    );
+  }
+}
+
 /// Verified lines and the amount the vendor owes the customer.
 class _TotalsCard extends ConsumerWidget {
   const _TotalsCard();
@@ -691,11 +738,16 @@ class _TotalsCard extends ConsumerWidget {
             ]),
           ),
         _ChargeLines(s.charges),
+        _BonusLine(s.bonus, s.pickup?.bonusCode),
         Divider(color: context.c.border),
         Row(children: [
           Expanded(child: Text(ref.t(done ? 'trFinal' : 'trRun'), style: context.tt.labelLarge)),
           Text(rupees(s.shownTotal), style: context.tt.displayMedium),
         ]),
+        if (s.bonus > 0) ...[
+          const SizedBox(height: Sp.s2),
+          Text(ref.tw('bonusNote'), style: context.tt.bodySmall!.copyWith(color: context.c.textMuted)),
+        ],
       ]),
     );
   }
@@ -744,6 +796,7 @@ class _VerifyView extends ConsumerWidget {
           ],
           for (final r in s.rows) ...[const SizedBox(height: Sp.s4), _RowCard(row: r, canRemove: s.rows.length > 1)],
           if (canAdd) ...[const SizedBox(height: Sp.s3), SecondaryButton(label: ref.t('trAddItem'), icon: Icons.add, onPressed: ctl.addRow)],
+          if (s.pickup?.bonusCode != null) ...[const SizedBox(height: Sp.s4), MessageBanner(kind: MsgKind.info, body: ref.tw('bonusPending', {'c': s.pickup!.bonusCode!}))],
           const SizedBox(height: Sp.s4),
           const _PhotosCard(),
           const SizedBox(height: Sp.s4),

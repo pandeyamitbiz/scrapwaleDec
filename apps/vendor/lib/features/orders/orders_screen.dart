@@ -228,7 +228,7 @@ class _Detail extends ConsumerWidget {
         ]),
       ),
       Expanded(
-        child: ListView(padding: const EdgeInsets.all(Sp.s4), children: [
+        child: RefreshList(onRefresh: () async => ref.refresh(pickupsProvider.future), padding: const EdgeInsets.all(Sp.s4), children: [
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [_StatusChip(p.status), Text(p.when, style: context.tt.bodySmall)]),
           const SizedBox(height: Sp.s3),
           AppCard(

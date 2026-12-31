@@ -4,17 +4,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../i18n/strings.dart';
+import '../i18n/strings_api.dart';
 import '../theme/app_theme.dart';
 
 /// Screen scaffold used by flow screens: optional top bar, scrollable content, pinned footer.
 class FlowScaffold extends StatelessWidget {
-  const FlowScaffold({super.key, required this.body, this.footer, this.leading, this.trailing, this.progress, this.topPad = 0});
+  const FlowScaffold({super.key, required this.body, this.footer, this.leading, this.trailing, this.progress, this.topPad = 0, this.onRefresh});
   final Widget body;
   final Widget? footer;
   final Widget? leading;
   final Widget? trailing;
   final double? progress;
   final double topPad;
+
+  /// Pull down from the top to reload what the screen shows. Null on screens with nothing to reload.
+  final Future<void> Function()? onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -46,10 +50,14 @@ class FlowScaffold extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.fromLTRB(Sp.s4, topPad + Sp.s2, Sp.s4, Sp.s6),
-              child: body,
+            child: PullToRefresh(
+              onRefresh: onRefresh,
+              child: SingleChildScrollView(
+                physics: onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(Sp.s4, topPad + Sp.s2, Sp.s4, Sp.s6),
+                child: body,
+              ),
             ),
           ),
           if (footer != null)
@@ -91,7 +99,7 @@ class PrimaryButton extends StatelessWidget {
     final disabled = onPressed == null && !loading;
     return SizedBox(
       width: double.infinity,
-      height: Sp.s12,
+      height: 56, // large, easy to hit with a thumb
       child: FilledButton(
         onPressed: loading ? null : onPressed,
         style: FilledButton.styleFrom(
@@ -123,7 +131,7 @@ class SecondaryButton extends StatelessWidget {
     final c = context.c;
     return SizedBox(
       width: double.infinity,
-      height: Sp.s12,
+      height: 56, // large, easy to hit with a thumb
       child: OutlinedButton(
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(
@@ -617,4 +625,41 @@ void showToast(BuildContext context, String msg) {
 /// A bare `context.pop()` does nothing (or throws) after a `go()`, a notification tap or a restored route.
 extension SafeBack on BuildContext {
   void goBack() => canPop() ? pop() : go('/home');
+}
+
+/// Wraps a scrollable so it can be pulled down from the top to refresh. Without [onRefresh] it is just the child.
+/// A failed refresh shows why in a toast instead of failing silently.
+class PullToRefresh extends ConsumerWidget {
+  const PullToRefresh({super.key, required this.onRefresh, required this.child});
+  final Future<void> Function()? onRefresh;
+  final Widget child;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final go = onRefresh;
+    if (go == null) return child;
+    return RefreshIndicator(
+      color: context.c.primary,
+      onRefresh: () async {
+        try {
+          await go();
+        } catch (e) {
+          if (context.mounted) showToast(context, ref.errText(e));
+        }
+      },
+      child: child,
+    );
+  }
+}
+
+/// A list that can always be pulled down to refresh, even when it is short or empty.
+class RefreshList extends StatelessWidget {
+  const RefreshList({super.key, required this.onRefresh, required this.children, this.padding});
+  final Future<void> Function() onRefresh;
+  final List<Widget> children;
+  final EdgeInsetsGeometry? padding;
+  @override
+  Widget build(BuildContext context) => PullToRefresh(
+        onRefresh: onRefresh,
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: padding, children: children),
+      );
 }

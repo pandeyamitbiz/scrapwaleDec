@@ -15,6 +15,7 @@ import '../features/home/home_screen.dart';
 import '../features/inbox/inbox_screen.dart';
 import '../features/kyc/kyc_screens.dart';
 import '../features/onboarding/onboarding_screens.dart';
+import '../features/permissions/permissions_screen.dart';
 import '../features/rates/item_request_screen.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/status/status_screens.dart';
@@ -66,6 +67,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/shop-details', (_) => const ShopDetailsScreen()),
       r('/notifications', (_) => const NotificationsScreen()),
       r('/inbox', (_) => const InboxScreen()),
+      r('/permissions', (_) => const PermissionsScreen()),
       r('/help', (_) => const HelpScreen()),
       r('/privacy', (_) => const LegalScreen(privacy: true)),
       r('/terms', (_) => const LegalScreen(privacy: false)),

@@ -13,6 +13,11 @@ import '../../data/vendor_data.dart';
 
 enum RatesPhase { loading, error, idle }
 
+/// Pull to refresh while prices are typed but not saved.
+class _SaveFirst implements Exception {
+  const _SaveFirst();
+}
+
 class RatesState {
   const RatesState({
     this.phase = RatesPhase.loading,
@@ -75,6 +80,13 @@ class RatesController extends Notifier<RatesState> {
     } catch (_) {
       state = state.copyWith(phase: RatesPhase.error);
     }
+  }
+
+  /// Pull to refresh: the latest rates, without the loading skeleton. Typed but unsaved prices are kept, so refresh waits for them.
+  Future<void> reload() async {
+    if (state.dirty) throw const _SaveFirst();
+    final items = await ref.read(ratesRepoProvider).rates(ref.read(profileProvider).cats);
+    state = state.copyWith(items: items, vals: {for (final i in items) i.cat: _shown(i.price)}, errs: const {}, editing: const {});
   }
 
   /// The pencil: open this row's price box.
@@ -212,7 +224,13 @@ class RatesScreen extends ConsumerWidget {
 
     return Column(children: [
       Expanded(
-        child: ListView(padding: EdgeInsets.zero, children: [
+        child: RefreshList(onRefresh: () async {
+          try {
+            await ctl.reload();
+          } on _SaveFirst {
+            if (context.mounted) showToast(context, ref.tw('rSaveFirst'));
+          }
+        }, padding: EdgeInsets.zero, children: [
           head(),
           Padding(
             padding: const EdgeInsets.fromLTRB(Sp.s4, Sp.s2, Sp.s4, Sp.s4),

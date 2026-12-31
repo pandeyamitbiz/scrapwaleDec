@@ -106,6 +106,10 @@ class HelpScreen extends ConsumerWidget {
 
     return FlowScaffold(
       leading: BackBtn(onTap: () => context.goBack()),
+      onRefresh: () async {
+        ref.invalidate(ticketsProvider);
+        await ref.read(ticketsProvider.future);
+      },
       body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(ref.t('aHelp'), style: context.tt.titleLarge),
         const SizedBox(height: Sp.s4),
@@ -268,6 +272,10 @@ class TicketScreen extends ConsumerWidget {
         }
         return FlowScaffold(
           leading: BackBtn(onTap: () => context.goBack()),
+          onRefresh: () async {
+            ref.invalidate(ticketProvider(id));
+            await ref.read(ticketProvider(id).future);
+          },
           body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(ref.t('tp_${t.topic}'), style: context.tt.titleLarge),
             const SizedBox(height: Sp.s2),

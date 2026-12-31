@@ -5,6 +5,32 @@ import 'strings.dart';
 /// Strings for the pinned order card, edit mode, rating customers and item requests. Read with `ref.tw`.
 const _w = <String, Map<String, String>>{
   'en': {
+    // permissions
+    'pmT': 'Allow what the app needs',
+    'pmB': 'So pickups work smoothly. You can change this any time in Account.',
+    'pmLoc': 'Location',
+    'pmLocB': 'Shows your arrival to the customer and checks you are at the pickup.',
+    'pmNot': 'Notifications',
+    'pmNotB': 'Rings when a new pickup comes, even when the app is closed.',
+    'pmCam': 'Camera',
+    'pmCamB': 'Photos of the scrap and your KYC documents.',
+    'pmOn': 'On',
+    'pmAllow': 'Allow',
+    'pmSettings': 'Open settings',
+    'pmAll': 'Allow all',
+    'pmLater': 'Not now',
+    'acPerm': 'Permissions',
+    'acPermS': 'Location, notifications and camera',
+    // pull to refresh
+    'rSaveFirst': 'Save your price changes first, then pull down to refresh.',
+    // customer coupon bonus
+    'bonusLine': 'Customer coupon bonus ({c})',
+    'bonusLineNo': 'Customer coupon bonus',
+    'bonusNote': 'You pay this bonus to the customer with the scrap money. Our team pays you nothing extra for it.',
+    'payTotal': 'You pay the customer',
+    'bonusPending': 'This customer used coupon {c}. Its bonus is added to the amount you pay once you send the weights.',
+    'callCust': 'Call customer',
+    'stepOf': 'Step {n} of {m}',
     // pinned order card
     'pinnedT': 'Your open pickup',
     'pinnedMore': '+{n} more open',
@@ -68,6 +94,32 @@ const _w = <String, Map<String, String>>{
     'rcNeed': 'Give every question stars.',
   },
   'hi': {
+    // permissions
+    'pmT': 'ऐप को ज़रूरी अनुमतियाँ दें',
+    'pmB': 'ताकि पिकअप आसानी से चलें। इन्हें कभी भी अकाउंट में बदल सकते हैं।',
+    'pmLoc': 'लोकेशन',
+    'pmLocB': 'ग्राहक को आपका पहुँचना दिखता है और पिकअप पर होने की जाँच होती है।',
+    'pmNot': 'सूचनाएँ',
+    'pmNotB': 'नया पिकअप आने पर घंटी बजती है, ऐप बंद हो तब भी।',
+    'pmCam': 'कैमरा',
+    'pmCamB': 'कबाड़ की फोटो और KYC दस्तावेज़ों के लिए।',
+    'pmOn': 'चालू',
+    'pmAllow': 'अनुमति दें',
+    'pmSettings': 'सेटिंग खोलें',
+    'pmAll': 'सब की अनुमति दें',
+    'pmLater': 'अभी नहीं',
+    'acPerm': 'अनुमतियाँ',
+    'acPermS': 'लोकेशन, सूचनाएँ और कैमरा',
+    // pull to refresh
+    'rSaveFirst': 'पहले अपने रेट सेव करें, फिर नीचे खींचकर रिफ्रेश करें।',
+    // customer coupon bonus
+    'bonusLine': 'ग्राहक कूपन बोनस ({c})',
+    'bonusLineNo': 'ग्राहक कूपन बोनस',
+    'bonusNote': 'यह बोनस आप कबाड़ के पैसों के साथ ग्राहक को देते हैं। इसके लिए हमारी टीम आपको अलग से कुछ नहीं देती।',
+    'payTotal': 'आप ग्राहक को देंगे',
+    'bonusPending': 'इस ग्राहक ने कूपन {c} लगाया है। वज़न भेजते ही उसका बोनस आपकी देने की रकम में जुड़ जाएगा।',
+    'callCust': 'ग्राहक को कॉल करें',
+    'stepOf': 'चरण {n} / {m}',
     'pinnedT': 'आपका खुला पिकअप',
     'pinnedMore': '+{n} और खुले',
     'pinnedPin': 'भुगतान के बाद {n} से 4 अंकों का PIN माँगें',

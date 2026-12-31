@@ -123,6 +123,7 @@ class _SetupFeeScreenState extends ConsumerState<SetupFeeScreen> with WidgetsBin
     final f = _f;
     return FlowScaffold(
       topPad: Sp.s10,
+      onRefresh: _load,
       body: f == null
           ? const Center(child: CircularProgressIndicator())
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -238,6 +239,7 @@ class _PendingSetupScreenState extends ConsumerState<PendingSetupScreen> with Wi
     final f = _f;
     return FlowScaffold(
       topPad: Sp.s10,
+      onRefresh: _load,
       body: f == null
           ? const Center(child: CircularProgressIndicator())
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

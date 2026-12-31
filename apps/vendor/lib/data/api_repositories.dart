@@ -95,6 +95,7 @@ class ApiVendorRepository implements VendorRepository {
     final cats = _list(meta['categories']);
     ref.read(catalogProvider.notifier).set(Catalog(
           server: true,
+          radiusKm: (meta['radiusKm'] as num?)?.round() ?? 5,
           names: {
             for (final c in cats) c['id'] as String: c['name'] as String,
             for (final c in cats)
@@ -427,6 +428,8 @@ Pickup pickupFromJson(Json p) {
     price: rupees(_rupees(p['totalPaise'] ?? p['estimatePaise'])),
     charges: Charges.fromJson(p['charges'] as Json?),
     chargeRule: ChargeRule.fromJson(p['chargeRule'] as Json?),
+    bonus: _rupees(p['bonusPaise']),
+    bonusCode: p['bonusCode'] as String?,
     when: _when(p),
     status: status,
     lines: [
