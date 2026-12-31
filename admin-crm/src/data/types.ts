@@ -243,6 +243,6 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
 
 export interface Staff { email: string; name: string; role: string; permissions: Permission[] }
 /** One row on the Staff page. `active: false` means disabled: the person cannot sign in and an open session stops at the next call. */
-export interface StaffMember { email: string; name: string; role: string; active: boolean; addedAt: string; authenticatorResetAt?: string }
+export interface StaffMember { email: string; name: string; role: string; active: boolean; addedAt: string }
 /** Filters for the audit log: who, what, and a date range (yyyy-mm-dd, India time). All optional. */
 export interface AuditFilterOptions { actors: string[]; actions: string[] }

@@ -25,7 +25,7 @@ beforeEach(async () => {
   await pool.query(`insert into zones (id, city, name) values ('z2','Delhi','Dwarka'),('g1','Gurugram','Sector 14')`);
   await pool.query(`insert into pincodes (pincode, city, area, lat, lng, zone_id) values ('122001','Gurugram','Gurgaon',28.46,77.03,'g1')`);
   const l = await app.inject({ method: 'POST', url: '/v1/admin/auth/login', headers: H, payload: { email: 'admin@t.test', password: 'pw-pw-pw-pw' } });
-  admin = cookie(await app.inject({ method: 'POST', url: '/v1/admin/auth/totp', headers: { ...H, cookie: cookie(l) }, payload: { email: 'admin@t.test', code: '123456' } }));
+  admin = cookie(l);
 });
 afterAll(async () => { await app.close(); await pool.end(); });
 

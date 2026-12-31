@@ -208,5 +208,5 @@ await pool.query('truncate roles, vendors, coupons, cities, categories, customer
 // Defaults wiped above: put them back by re-running migration 002's statements.
 await pool.query(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations', '002_defaults.sql'), 'utf8'));
 await tx(seed);
-console.log('Seeded. Sign in as admin@scrapwale.test / admin123 (authenticator code: set DEV_FIXED_TOTP=123456).');
+console.log('Seeded. Sign in as admin@scrapwale.test / admin123.');
 await pool.end();

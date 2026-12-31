@@ -20,18 +20,6 @@ export async function loadNcr(ctx: Pick<Ctx, 'db' | 'actor'>, source: SourceName
   return out;
 }
 
-/** Loads the NCR districts when the library is empty (first start after the migration). Returns a short summary, or null when it had rows already. */
-export async function seedGeoIfEmpty() {
-  return tx(async (db) => {
-    await db.query('select pg_advisory_xact_lock(424242)');
-    if ((await db.query('select 1 from geo_districts limit 1')).rowCount) return null;
-    const r = await loadNcr({ db, actor: 'system (first start)' });
-    const ok = r.filter((x) => !('error' in x)) as LoadReport[];
-    await audit(db, 'system', 'Pincode library loaded', `NCR on first start: ${ok.length} districts, ${ok.reduce((s, x) => s + x.pincodes, 0)} pincodes`);
-    return { districts: ok.length, pincodes: ok.reduce((s, x) => s + x.pincodes, 0), failed: r.filter((x) => 'error' in x).map((x) => x.name) };
-  });
-}
-
 async function cityFor(ctx: Ctx, districtId: string) {
   return (await ctx.db.query('select id, name, active from cities where district_id = $1', [districtId])).rows[0] as { id: string; name: string; active: boolean } | undefined;
 }

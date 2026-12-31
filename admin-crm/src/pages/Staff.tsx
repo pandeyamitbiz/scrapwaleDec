@@ -13,7 +13,6 @@ export function StaffPage() {
   const rolesQ = useQuery({ queryKey: ['roles'], queryFn: () => repo.roles.list() });
   const [editing, setEditing] = useState<StaffMember | 'new' | null>(null);
   const [toggling, setToggling] = useState<StaffMember | null>(null);
-  const [resetting, setResetting] = useState<StaffMember | null>(null);
 
   const [pwFor, setPwFor] = useState<StaffMember | null>(null);
   const [temp, setTemp] = useState<{ name: string; password: string } | null>(null);
@@ -41,13 +40,11 @@ export function StaffPage() {
                   <td>{s.name} {you && <span className="muted small">(you)</span>}</td>
                   <td>{s.email}</td>
                   <td>{s.role}{isLastSuper(s) && <> <Badge tone="warn">Last Super Admin</Badge></>}</td>
-                  <td>{s.active ? <Badge tone="good">Active</Badge> : <Badge tone="mute">Disabled</Badge>}
-                    {s.authenticatorResetAt && <div className="muted small">Authenticator reset {when(s.authenticatorResetAt)}</div>}</td>
+                  <td>{s.active ? <Badge tone="good">Active</Badge> : <Badge tone="mute">Disabled</Badge>}</td>
                   <td className="muted small">{when(s.addedAt)}</td>
                   <td>
                     <span className="row" style={{ justifyContent: 'flex-end' }}>
                       <button className="btn sm" onClick={() => setEditing(s)}>Edit</button>
-                      <button className="btn sm" onClick={() => setResetting(s)}>Reset authenticator</button>
                       <button className="btn sm" disabled={you} title={you ? 'Use "Change my password" at the top' : undefined} onClick={() => setPwFor(s)}>Reset password</button>
                       <button className={`btn sm ${s.active ? 'danger' : ''}`} disabled={s.active && (you || isLastSuper(s))}
                         title={s.active && you ? 'You cannot disable your own account' : s.active && isLastSuper(s) ? 'The last Super Admin cannot be disabled' : undefined}
@@ -67,9 +64,6 @@ export function StaffPage() {
         confirmLabel={toggling.active ? 'Disable' : 'Enable'}
         body={toggling.active ? 'They are signed out on their next action and cannot sign in again until you enable them. Their past actions stay in the audit log.' : 'They can sign in again with their role as it is now.'}
         onConfirm={async () => { await repo.staff.setActive(toggling.email, !toggling.active); await refresh(); }} onClose={() => setToggling(null)} />}
-      {resetting && <ConfirmDialog title={`Reset authenticator for ${resetting.name}?`} confirmLabel="Reset authenticator"
-        body="They set up a new authenticator app the next time they sign in."
-        onConfirm={async () => { await repo.staff.resetAuthenticator(resetting.email); await refresh(); }} onClose={() => setResetting(null)} />}
       {pwFor && <ConfirmDialog title={`Reset password for ${pwFor.name}?`} confirmLabel="Reset password"
         body="They are signed out now. You get a one-time password to give them."
         onConfirm={async () => { const r = await repo.staff.resetPassword(pwFor.email); setTemp({ name: pwFor.name, password: r.tempPassword }); await refresh(); }} onClose={() => setPwFor(null)} />}
