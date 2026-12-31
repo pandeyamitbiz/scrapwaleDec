@@ -12,3 +12,4 @@ One file per feature: `docs/features/<feature-slug>.md` (10–20 lines). Written
 - [Vendor orders, rating, profile](vendor-orders-rating-profile.md): pinned order card, 5 min offer window, alert sounds, rate customer, item requests, edit mode; built, not deployed
 - [Pincode library](pincode-library.md): India Post State > District > Pincode library, city = district, zones from library pincodes, apps use exact lookups; built, not deployed
 - [CRM vendor transactions and fixes](crm-vendor-transactions.md): transaction log, true plan dates, admin KYC upload, rating filters, customer edit; built, not deployed
+- [Pickup charge and customer block](pickup-charge-and-customer-block.md): minimum order value, what the vendor keeps, blocking a customer

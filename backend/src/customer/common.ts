@@ -21,7 +21,7 @@ export async function profilesOf(db: Db, userId: string) {
 export async function requireProfile(db: Db, req: FastifyRequest, segment: Segment, lock = false) {
   const p = (await db.query(`select * from customers where user_id = $1 and segment = $2${lock ? ' for update' : ''}`, [req.appUser!.userId, segment])).rows[0];
   if (!p) throw new HttpError(409, 'Finish setting up your profile first.', 'no_profile');
-  if (p.status !== 'Active') throw new HttpError(403, 'Your account is paused by Scrapwale. Please contact support.', 'suspended');
+  if (p.status !== 'Active') throw new HttpError(403, 'Your account is blocked. Please contact support.', 'suspended');
   return p;
 }
 

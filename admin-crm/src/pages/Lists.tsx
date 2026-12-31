@@ -25,8 +25,6 @@ function EditCustomerDialog({ c, onDone, onClose }: { c: Customer; onDone(): voi
   const [name, setName] = useState(c.name);
   const [phone, setPhone] = useState(phone0);
   const [city, setCity] = useState(c.city);
-  const [status, setStatus] = useState(c.status);
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const cities = repo.catalog.cities();
@@ -35,7 +33,6 @@ function EditCustomerDialog({ c, onDone, onClose }: { c: Customer; onDone(): voi
     if (name.trim() !== c.name) patch.name = name.trim();
     if (phone.trim() !== phone0) patch.phone = phone.trim();
     if (city !== c.city) patch.city = city;
-    if (status !== c.status) { patch.status = status; patch.reason = reason.trim(); }
     if (!Object.keys(patch).length) { setErr('Nothing changed.'); return; }
     setBusy(true); setErr('');
     try { await repo.customers.update(c.id, patch); onDone(); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
@@ -49,11 +46,6 @@ function EditCustomerDialog({ c, onDone, onClose }: { c: Customer; onDone(): voi
       <div className="field"><label htmlFor="ec-city">City</label>
         <select id="ec-city" className="input" value={city} onChange={(e) => setCity(e.target.value)}>
           {!cities.includes(c.city) && <option value={c.city}>{c.city || 'Not set'}</option>}{cities.map((x) => <option key={x}>{x}</option>)}</select></div>
-      <div className="field"><label htmlFor="ec-status">Status</label>
-        <select id="ec-status" className="input" value={status} onChange={(e) => setStatus(e.target.value as Customer['status'])}><option>Active</option><option>Suspended</option></select>
-        <div className="hint">A suspended customer cannot book pickups.</div></div>
-      {status !== c.status && status === 'Suspended' && <div className="field"><label htmlFor="ec-why">Why are you suspending them? (kept in the audit log)</label>
-        <textarea id="ec-why" className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></div>}
       {err && <div className="banner err" role="alert">{err}</div>}
       <div className="actions"><button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save'}</button></div>
@@ -64,6 +56,8 @@ function EditCustomerDialog({ c, onDone, onClose }: { c: Customer; onDone(): voi
 export function CustomersPage() {
   const { can } = useAuth();
   const [edit, setEdit] = useState<Customer | null>(null);
+  const [block, setBlock] = useState<Customer | null>(null);
+  const [openLeft, setOpenLeft] = useState<{ c: Customer; n: number } | null>(null);
   const [reset, setReset] = useState<Customer | null>(null);
   const [tick, setTick] = useState(0);
   const [newPin, setNewPin] = useState<string | null>(null);
@@ -75,9 +69,11 @@ export function CustomersPage() {
     { key: 'kyc', header: 'Industry KYC', render: (c) => <KycBadge s={c.kyc} /> },
     { key: 'orders', header: 'Orders', sortable: true, className: 'right', render: (c) => c.orders },
     { key: 'pin', header: 'Order PIN', render: (c) => <PinCell c={c} onReset={() => setReset(c)} /> },
-    { key: 'status', header: 'Status', render: (c) => <Badge tone={c.status === 'Active' ? 'good' : 'bad'}>{c.status}</Badge> },
+    { key: 'status', header: 'Status', render: (c) => <><Badge tone={c.status === 'Active' ? 'good' : 'bad'}>{c.status === 'Active' ? 'Active' : 'Blocked'}</Badge>{c.blockedReason && <div className="muted small" title={c.blockedAt && `${c.blockedBy ?? ''} ${when(c.blockedAt)}`}>{c.blockedReason}</div>}</> },
     { key: 'joinedAt', header: 'Joined', sortable: true, render: (c) => <span className="muted small">{when(c.joinedAt)}</span> },
-    ...(can('customers.edit') ? [{ key: 'act', header: '', className: 'right', render: (c: Customer) => <button className="btn sm" aria-label={`Edit ${c.name}`} onClick={() => setEdit(c)}>Edit</button> }] : []),
+    ...(can('customers.edit') ? [{ key: 'act', header: '', className: 'right', render: (c: Customer) => <div className="row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+      <button className="btn sm" aria-label={`Edit ${c.name}`} onClick={() => setEdit(c)}>Edit</button>
+      <button className={`btn sm ${c.status === 'Active' ? 'danger' : ''}`} aria-label={`${c.status === 'Active' ? 'Block' : 'Unblock'} ${c.name}`} onClick={() => setBlock(c)}>{c.status === 'Active' ? 'Block' : 'Unblock'}</button></div> }] : []),
   ];
   return (
     <>
@@ -86,8 +82,17 @@ export function CustomersPage() {
         filters={[
           { key: 'segment', label: 'Segment', options: ['Household', 'Industry'] },
           { key: 'kyc', label: 'KYC', options: ['Pending', 'Approved', 'Rejected'] },
+          { key: 'status', label: 'Status', options: ['Active', 'Suspended'], labels: { Suspended: 'Blocked' } },
           { key: 'city', label: 'City', options: repo.catalog.cities() },
         ]} />
+      {block && (block.status === 'Active'
+        ? <ConfirmDialog title={`Block ${block.name}?`} danger confirmLabel="Block customer" reasonLabel="Why are you blocking them? (kept in the audit log)" reasonRequired
+          body="They are signed out, cannot sign in and cannot book pickups, on both their Household and Industry profiles. Pickups already booked carry on unless you cancel them from Orders."
+          onConfirm={async (r) => { const { openOrders } = await repo.customers.setBlocked(block.id, true, r); if (openOrders) setOpenLeft({ c: block, n: openOrders }); setTick((t) => t + 1); }} onClose={() => setBlock(null)} />
+        : <ConfirmDialog title={`Unblock ${block.name}?`} confirmLabel="Unblock customer" body={`They can sign in and book again.${block.blockedReason ? ` Blocked for: ${block.blockedReason}` : ''}`}
+          onConfirm={async () => { await repo.customers.setBlocked(block.id, false); setTick((t) => t + 1); }} onClose={() => setBlock(null)} />)}
+      {openLeft && <Modal title={`${openLeft.c.name} is blocked`} onClose={() => setOpenLeft(null)}>
+        <p>{openLeft.n} open {openLeft.n === 1 ? 'pickup is' : 'pickups are'} still running. Search {openLeft.c.phone} in Orders to cancel {openLeft.n === 1 ? 'it' : 'them'}. If a pickup goes ahead, the customer cannot see their PIN in the app, so show it from this page.</p></Modal>}
       {edit && <EditCustomerDialog c={edit} onDone={() => setTick((t) => t + 1)} onClose={() => setEdit(null)} />}
       {reset && <ConfirmDialog title={`Give ${reset.name} a new order PIN?`} confirmLabel="Reset PIN"
         body="The old PIN stops working at once. The customer sees the new one in their app. Use this only if the PIN was shared by mistake."

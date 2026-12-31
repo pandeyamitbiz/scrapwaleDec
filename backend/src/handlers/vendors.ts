@@ -387,10 +387,10 @@ export const customers: Record<string, Handler> = {
   'customers.list': h('customers.view', (ctx, p) => paged(ctx, {
     select: '*', from: 'customers', search: ['id', 'name', 'phone'], phones: ['phone'], filters: { segment: 'segment', city: 'city', kyc: 'kyc', status: 'status' },
     sorts: { name: 'name', orders: 'orders', joinedAt: 'joined_at', city: 'city' }, defaultSort: 'joined_at desc, id',
-    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status, pin: r.pin })),
+    map: (rows) => rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, segment: r.segment, city: r.city, orders: r.orders, kyc: r.kyc, joinedAt: new Date(r.joined_at).toISOString(), status: r.status, pin: r.pin, blockedReason: r.blocked_reason ?? undefined, blockedBy: r.blocked_by ?? undefined, blockedAt: r.blocked_at ? new Date(r.blocked_at).toISOString() : undefined })),
   }, p)),
   /**
-   * Admin edits a customer: name, mobile, city, active or suspended. Only fields present in `patch` change, each audited old to new.
+   * Admin edits a customer: name, mobile, city. Only fields present in `patch` change, each audited old to new.
    * The mobile is the sign-in. Changing it moves both profiles of that person and their open orders, and signs them out.
    */
   'customers.update': h('customers.edit', async (ctx, id: string, patch: CustomerPatch) => {
@@ -431,15 +431,30 @@ export const customers: Record<string, Handler> = {
         changes.push(`phone: ${mask(cur.phone)} to ${mask(ten)}`);
       }
     }
-    if (patch.status !== undefined && patch.status !== cur.status) {
-      need(patch.status === 'Active' || patch.status === 'Suspended', 'Pick Active or Suspended.');
-      const why = String(patch.reason ?? '').trim();
-      if (patch.status === 'Suspended') need(why, 'Give a reason for the suspension.');
-      await ctx.db.query('update customers set status = $2 where id = $1', [id, patch.status]);
-      changes.push(`status: ${cur.status} to ${patch.status}${why ? ` (${why})` : ''}`);
-    }
     need(changes.length, 'Nothing changed.');
     await audit(ctx.db, ctx.actor, 'Customer details edited', `${id}: ${changes.join('; ')}`);
+  }),
+  /**
+   * Blocks or unblocks a person: both of their profiles and their sign-in. A blocked customer is signed out, cannot sign in and cannot book.
+   * Pickups already booked carry on; an admin cancels those from the order page.
+   */
+  'customers.setBlocked': h('customers.edit', async (ctx, id: string, blocked: boolean, reason?: string) => {
+    const cur = (await ctx.db.query('select id, name, phone, user_id, status from customers where id = $1 for update', [id])).rows[0];
+    if (!cur) throw notFound(id);
+    need(typeof blocked === 'boolean', 'Pick block or unblock.');
+    const why = String(reason ?? '').trim().slice(0, 300);
+    if (blocked) need(why, 'Give a reason for the block.');
+    need((cur.status !== 'Active') !== blocked, blocked ? 'This customer is already blocked.' : 'This customer is not blocked.');
+    const ten = digits10(cur.phone);
+    const ids = (await ctx.db.query(
+      `update customers set status = $4, blocked_reason = $5, blocked_by = $6, blocked_at = case when $7 then now() end
+        where id = $1 or (user_id is not null and user_id = $2) or (length($3) = 10 and right(regexp_replace(phone, '\\D', '', 'g'), 10) = $3) returning id`,
+      [id, cur.user_id, ten, blocked ? 'Suspended' : 'Active', blocked ? why : null, blocked ? ctx.actor : null, blocked])).rows.map((r) => r.id as string);
+    const users = (await ctx.db.query('update users set status = $3 where id = $1 or phone = $2 returning id', [cur.user_id, `91${ten}`, blocked ? 'Blocked' : 'Active'])).rows.map((r) => r.id as string);
+    if (blocked) await ctx.db.query('update refresh_tokens set revoked_at = now() where user_id = any($1) and revoked_at is null', [users]);
+    const openOrders = (await ctx.db.query(`select count(*)::int as n from orders where customer_id = any($1) and status not in ('Completed','Cancelled')`, [ids])).rows[0].n as number;
+    await audit(ctx.db, ctx.actor, blocked ? 'Customer blocked' : 'Customer unblocked', `${ids.join(', ')}${why ? `: ${why}` : ''}`);
+    return { openOrders };
   }),
   /** Gives the customer a new random 4-digit PIN (all profiles of that phone number share one). The old PIN stops working at once. */
   'customers.resetPin': h('customers.view', async (ctx, customerId: string) => {

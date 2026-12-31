@@ -81,6 +81,12 @@ export function OrderDetailPage() {
               <dt>Vendor</dt><dd>{o.vendorId ? <Link to={`/vendors/${o.vendorId}`}>{o.vendor}</Link> : <span className="muted">Not assigned</span>}{o.assignments.filter((a) => a.status === 'Accepted').length > 1 && <span className="hint"> split pickup</span>}</dd>
               <dt>Placed</dt><dd>{when(o.createdAt)}</dd>
               <dt>Estimate</dt><dd>{rupees(o.estimatePaise)}</dd>
+              {o.charges && (o.charges.pickupPaise + o.charges.otherPaise > 0 ? <>
+                <dt>Scrap value</dt><dd>{rupees(o.charges.valuePaise)} <span className="hint">below the minimum of {rupees(o.charges.minOrderPaise)}</span></dd>
+                <dt>Pickup charge</dt><dd>− {rupees(o.charges.pickupPaise)} <span className="hint">kept by the vendor</span></dd>
+                {o.charges.otherPaise > 0 && <><dt>{o.charges.otherLabel || 'Other charge'}</dt><dd>− {rupees(o.charges.otherPaise)} <span className="hint">kept by the vendor</span></dd></>}
+                {o.totalPaise === undefined && <><dt>Customer gets</dt><dd>{rupees(o.charges.valuePaise - o.charges.pickupPaise - o.charges.otherPaise)} <span className="hint">estimate, set after weighing</span></dd></>}
+              </> : <><dt>Pickup charge</dt><dd>None <span className="hint">order met the minimum of {rupees(o.charges.minOrderPaise)}</span></dd></>)}
               <dt>Final total</dt><dd>{rupees(o.totalPaise)} <span className="hint">paid by the vendor to the customer</span></dd>
               {(o.cancelReason || o.cancelNote) && <>
                 <dt>Cancelled because</dt>
@@ -356,7 +362,7 @@ function DisputeDialog({ order, onDone, onClose }: { order: Order; onDone(): Pro
               ))}
             </tbody>
           </table>
-          <div className="hint">New total: <strong>{newTotal !== undefined ? rupees(newTotal) : '-'}</strong> (was {rupees(order.totalPaise)}). The order is completed with these lines and this total.</div>
+          <div className="hint">New {order.charges ? 'scrap value' : 'total'}: <strong>{newTotal !== undefined ? rupees(newTotal) : '-'}</strong> (total was {rupees(order.totalPaise)}).{order.charges && ` If this is below ${rupees(order.charges.minOrderPaise)}, the pickup charge is taken off it.`} The order is completed with these lines and this total.</div>
         </div>
       ) : (
         <div className="hint">The order is completed as it stands, with a total of {rupees(order.totalPaise)}. To change a weight or rate, choose “Set corrected weights”.</div>

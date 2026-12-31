@@ -1,3 +1,4 @@
+import { chargeFor, chargeView, orderRule } from './charges.js';
 import type { Db } from './db.js';
 import { setupFeeRupees } from './vendor/setupFee.js';
 import type { Order, OrderAssignment, OrderItem, OrderEvent, Vendor, KycDoc, Rating, Pincode } from '../../admin-crm/src/data/types.js';
@@ -33,6 +34,13 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
   }));
 }
 
+/** What the vendor keeps from the order's value: the real amounts once weighed, else worked out from the estimate. */
+function orderCharges(r: any) {
+  const rule = orderRule(r), weighed = ['Verifying', 'Disputed', 'Completed'].includes(r.status);
+  const c = weighed ? { pickup: r.pickup_charge_paise as number, other: r.other_charge_paise as number } : chargeFor(rule, r.estimate_paise);
+  return chargeView(rule, weighed && r.total_paise !== null ? r.total_paise + c.pickup + c.other : r.estimate_paise, c);
+}
+
 export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Promise<Order[]> {
   if (!ids.length) return [];
   const [os, items, asg, evs] = await Promise.all([
@@ -57,7 +65,7 @@ export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Pr
     return {
       id, customer: r.customer, customerId: r.customer_id, phone: r.phone, segment: r.segment, city: r.city, area: r.area, status: r.status,
       vendorId: r.vendor_id ?? undefined, vendor: r.vendor ?? undefined, createdAt: iso(r.created_at)!, slot: r.slot,
-      estimatePaise: r.estimate_paise, totalPaise: r.total_paise ?? undefined, items: its, events, assignments,
+      estimatePaise: r.estimate_paise, totalPaise: r.total_paise ?? undefined, charges: orderCharges(r) ?? undefined, items: its, events, assignments,
       disputeReason: r.dispute_reason ?? undefined, lat: r.lat, lng: r.lng, pincode: r.pincode ?? undefined, zoneId: r.zone_id ?? undefined,
       zoneName: r.zone_name ?? undefined, zoneWhy: r.zone_why, handledBy: r.handled_by, needsAdmin: r.needs_admin,
       priceQuotedAt: iso(r.price_quoted_at)!, hubNote: r.hub_note ?? undefined, resolution: r.resolution ?? undefined,

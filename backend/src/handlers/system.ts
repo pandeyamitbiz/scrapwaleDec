@@ -67,6 +67,11 @@ export const system: Record<string, Handler> = {
     s = { ...s };
     for (const k of ['trial_days', 'grace_days', 'price_hold_min', 'shortlist_size', 'max_split_vendors']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]), `${k.replaceAll('_', ' ')} must be a whole number.`);
     for (const k of ['match_radius_km', 'customer_wait_s']) if (s[k] !== undefined) need(/^\d+$/.test(s[k]) && +s[k] > 0, `${k.replaceAll('_', ' ')} must be a whole number above 0.`);
+    for (const k of ['min_order_value', 'pickup_charge', 'other_charge']) if (s[k] !== undefined) {
+      s[k] = String(s[k]).trim() || '0';
+      need(/^\d{1,6}$/.test(s[k]), `${k.replaceAll('_', ' ')} must be whole rupees. Use 0 to turn it off.`);
+    }
+    if (s.other_charge_label !== undefined) s.other_charge_label = String(s.other_charge_label).trim().slice(0, 40);
     if (s.shortlist_size !== undefined) need(+s.shortlist_size >= 1 && +s.shortlist_size <= 5, 'Shortlist size must be 1 to 5.');
     if (s.max_split_vendors !== undefined) need(+s.max_split_vendors >= 1 && +s.max_split_vendors <= 5, 'Max vendors per split order must be 1 to 5.');
     if (s.admin_whatsapp !== undefined) s.admin_whatsapp = s.admin_whatsapp.trim() ? waPhone(s.admin_whatsapp) : '';

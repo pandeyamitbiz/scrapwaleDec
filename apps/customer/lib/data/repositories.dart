@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_api.dart';
+import 'charges.dart';
 import 'models.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -249,7 +250,10 @@ final phoneProvider = NotifierProvider<PhoneController, String>(PhoneController.
 
 /// Scrap types with our prices, per profile.
 class CatalogState {
-  const CatalogState({this.household = const [], this.industry = const [], this.pincode = ''});
+  const CatalogState({this.household = const [], this.industry = const [], this.pincode = '', this.charges = const ChargeRule()});
+
+  /// Minimum order value and what a smaller order is charged.
+  final ChargeRule charges;
   final List<ScrapType> household, industry;
 
   /// The pincode the prices were fetched for. Empty means the range across all zones.
@@ -281,9 +285,10 @@ class CatalogController extends Notifier<CatalogState> {
           ),
     ];
     rememberScrapTypes(types);
+    final charges = ChargeRule.fromJson(r['charges'] as Json?);
     state = p == Profile.industry
-        ? CatalogState(household: state.household, industry: types, pincode: pin)
-        : CatalogState(household: types, industry: state.industry, pincode: pin);
+        ? CatalogState(household: state.household, industry: types, pincode: pin, charges: charges)
+        : CatalogState(household: types, industry: state.industry, pincode: pin, charges: charges);
   }
 }
 

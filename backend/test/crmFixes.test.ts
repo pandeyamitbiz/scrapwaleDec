@@ -5,12 +5,14 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildApp } from '../src/app.js';
+import { signAccess } from '../src/appAuth.js';
 import { pool, tx } from '../src/db.js';
 import { settle } from '../src/payments.js';
 import { phoneDigits } from '../src/rpc.js';
 import { requiredDocs } from '../src/vendor/kycGaps.js';
 import { sweepSubscriptions } from '../src/vendor/common.js';
 import { settleSetupFee } from '../src/vendor/setupFee.js';
+import { createOrder } from '../src/matching.js';
 import { addVendor, reset } from './fixture.js';
 
 let app: FastifyInstance, admin: string, ops: string, mkt: string;
@@ -198,12 +200,54 @@ describe('editing a customer', () => {
     const log = (await pool.query(`select target from audit_log where action = 'Customer details edited'`)).rows[0].target;
     expect(log).toContain('name: Asha to Asha Rao'); expect(log).not.toContain('91111');
   });
-  it('refuses taken numbers, bad values, no reason and roles without the permission', async () => {
+  it('refuses taken numbers, bad values and roles without the permission', async () => {
     await addVendor('V1'); await pool.query(`update vendors set phone = '+91 9811111111'`);
     const code = async (patch: object, who = admin) => (await rpc(who, 'customers.update', 'C1', patch)).statusCode;
-    for (const p of [{ phone: '9811111111' }, { phone: '9000000002' }, { phone: '12345' }, { name: ' ' }, { city: 'Nowhere' }, { status: 'Suspended' }, { status: 'Gone' }, {}]) expect(await code(p), JSON.stringify(p)).toBe(400);
+    for (const p of [{ phone: '9811111111' }, { phone: '9000000002' }, { phone: '12345' }, { name: ' ' }, { city: 'Nowhere' }, { status: 'Suspended' }, {}]) expect(await code(p), JSON.stringify(p)).toBe(400);
     expect(await code({ name: 'New' }, ops)).toBe(403);
-    expect(await code({ status: 'Suspended', reason: 'fraud' })).toBe(200);
-    expect((await ok('customers.list', { ...P, filters: { status: 'Suspended' } })).total).toBe(1);
+  });
+});
+
+describe('blocking a customer', () => {
+  it('stops both profiles and the sign-in, needs a reason, and can be undone', async () => {
+    await pool.query(`insert into users (id, phone) values ('U1','919000000001')`);
+    await pool.query(`update customers set user_id = 'U1' where id = 'C1'`);
+    await pool.query(`insert into customers (id, name, phone, segment, city, user_id) values ('C3','Asha Ltd','+91 90000 00001','Industry','Delhi','U1')`);
+    await pool.query(`insert into refresh_tokens (id, user_id, app, token_hash, expires_at) values ('T1','U1','customer','h',now() + interval '9 days')`);
+    await order('SW-1', 'C3', '+91 90000 00001'); await pool.query(`update orders set status = 'Searching'`);
+    const auth = { authorization: `Bearer ${signAccess({ userId: 'U1', phone: '919000000001', app: 'customer' })}` };
+    const book = () => app.inject({ method: 'POST', url: '/v1/customer/orders', headers: auth, payload: { segment: 'Household', addressId: 'x', items: [{ subtypeId: 'iron', kg: 1 }] } });
+    expect((await rpc(admin, 'customers.setBlocked', 'C1', true, ' ')).statusCode).toBe(400);
+    expect((await rpc(ops, 'customers.setBlocked', 'C1', true, 'x')).statusCode).toBe(403);
+    expect((await rpc(admin, 'customers.setBlocked', 'C1', false)).statusCode).toBe(400);
+    expect(await ok('customers.setBlocked', 'C1', true, 'Abusive calls')).toEqual({ openOrders: 1 });
+    const list = await ok('customers.list', { ...P, filters: { status: 'Suspended' } });
+    expect(list.rows.map((c: any) => [c.id, c.blockedReason, c.blockedBy]).sort()).toEqual([['C1', 'Abusive calls', expect.any(String)], ['C3', 'Abusive calls', expect.any(String)]]);
+    expect((await pool.query(`select status from users where id = 'U1'`)).rows[0].status).toBe('Blocked');
+    expect((await pool.query('select revoked_at from refresh_tokens')).rows[0].revoked_at).not.toBeNull();
+    expect((await book()).json().code).toBe('suspended'); // even while the old sign-in is still valid
+    await ok('customers.setBlocked', 'C3', false);
+    expect((await pool.query('select distinct status, blocked_reason from customers')).rows).toEqual([{ status: 'Active', blocked_reason: null }]);
+    expect((await pool.query(`select status from users where id = 'U1'`)).rows[0].status).toBe('Active');
+    expect((await book()).json().code).not.toBe('suspended');
+  });
+});
+
+describe('pickup charge in the CRM', () => {
+  it('saves the rule, shows it to the customer app, and re-applies it when a review corrects the weights', async () => {
+    for (const bad of ['-1', '1.5', 'abc']) expect((await rpc(admin, 'settings.save', { min_order_value: bad })).statusCode).toBe(400);
+    await ok('settings.save', { min_order_value: '100', pickup_charge: '30', other_charge: '', other_charge_label: ' Loading ' });
+    await pool.query(`insert into users (id, phone) values ('U1','919000000001')`);
+    const auth = { authorization: `Bearer ${signAccess({ userId: 'U1', phone: '919000000001', app: 'customer' })}` };
+    expect((await app.inject({ method: 'GET', url: '/v1/customer/catalog?segment=Household', headers: auth })).json().charges).toEqual({ minOrderPaise: 10000, pickupPaise: 3000, otherPaise: 0, otherLabel: 'Loading' });
+    await addVendor('V1');
+    const id = await tx((db) => createOrder(db, { customerId: 'C1', pincode: '110085', lat: 28.5, lng: 77.0, items: [{ subtypeId: 'iron', estKg: 5 }] }));
+    expect((await ok('orders.get', id)).charges).toMatchObject({ valuePaise: 5000, pickupPaise: 3000 });
+    const a = (await pool.query(`update order_assignments set status = 'Accepted' where order_id = $1 returning id`, [id])).rows[0].id;
+    await pool.query(`insert into vendor_trips (assignment_id, stage, total_paise) values ($1,'done',12000)`, [a]);
+    await pool.query(`update orders set status = 'Disputed', total_paise = 12000 where id = $1`, [id]);
+    await ok('orders.resolveDispute', id, 'Set corrected weights', 'reweighed', [{ actualKg: 8, ratePaise: 1000 }]);
+    expect(await ok('orders.get', id)).toMatchObject({ status: 'Completed', totalPaise: 5000, charges: { valuePaise: 8000, pickupPaise: 3000 } });
+    expect((await pool.query('select total_paise, pickup_charge_paise from vendor_trips')).rows[0]).toEqual({ total_paise: 5000, pickup_charge_paise: 3000 });
   });
 });

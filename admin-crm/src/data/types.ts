@@ -15,7 +15,11 @@ export interface OrderAssignment { id: number; vendorId: string; vendor: string;
 export interface Order {
   id: string; customer: string; customerId: string; phone: string; segment: Segment;
   city: string; area: string; status: OrderStatus; vendorId?: string; vendor?: string;
-  createdAt: string; slot: string; estimatePaise: number; totalPaise?: number;
+  createdAt: string; slot: string; estimatePaise: number;
+  /** What the customer receives, after charges. */
+  totalPaise?: number;
+  /** Set when a minimum order value applied to this order. The vendor keeps the charges. Zero amounts mean the order met the minimum. */
+  charges?: { minOrderPaise: number; valuePaise: number; pickupPaise: number; otherPaise: number; otherLabel: string };
   items: OrderItem[]; events: OrderEvent[]; disputeReason?: string;
   /** Pickup pin and the price zone it was given. Rates above are a snapshot of this zone's price at booking. */
   lat: number; lng: number; pincode?: string; zoneId?: string; zoneName?: string; zoneWhy: string;
@@ -112,9 +116,11 @@ export interface Customer {
   orders: number; kyc: KycStatus | 'NA'; joinedAt: string; status: 'Active' | 'Suspended';
   /** Fixed 4-digit PIN the customer gives the vendor to complete an order. */
   pin: string;
+  /** Set while status is Suspended, which the CRM shows as Blocked. */
+  blockedReason?: string; blockedBy?: string; blockedAt?: string;
 }
-/** Fields an admin can change on a customer. Leave a key out to keep it. `reason` is needed to suspend. */
-export interface CustomerPatch { name?: string; phone?: string; city?: string; status?: 'Active' | 'Suspended'; reason?: string }
+/** Fields an admin can change on a customer. Leave a key out to keep it. */
+export interface CustomerPatch { name?: string; phone?: string; city?: string }
 /** A vendor or customer who has ratings, for the filter boxes. */
 export interface RatingPerson { id: string; name: string; last4: string; ratings: number }
 export interface Subtype { id: string; name: string; active?: boolean; unit?: string }

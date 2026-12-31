@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 
 import 'account_data.dart';
 import 'auth_api.dart';
+import 'charges.dart';
 import 'location_proof.dart';
 import 'models.dart';
 import 'repositories.dart';
@@ -424,6 +425,8 @@ Pickup pickupFromJson(Json p) {
     lng: (p['lng'] as num?)?.toDouble(),
     items: items.map((i) => '${i['subtype']} ~${_kg(i['estKg'])} ${_unitName(i['unit'])}').join(', '),
     price: rupees(_rupees(p['totalPaise'] ?? p['estimatePaise'])),
+    charges: Charges.fromJson(p['charges'] as Json?),
+    chargeRule: ChargeRule.fromJson(p['chargeRule'] as Json?),
     when: _when(p),
     status: status,
     lines: [
@@ -530,6 +533,7 @@ class ApiHomeRepository implements HomeRepository {
       area: '${o['area']} ${o['pincode'] ?? ''}'.trim(),
       distanceKm: (o['distanceKm'] as num?)?.toDouble(),
       estimate: _rupees(o['estimatePaise']),
+      charges: Charges.fromJson(o['charges'] as Json?),
       items: _list(o['items']).map((i) => '${i['subtype']} ~${_kg(i['estKg'])} ${_unitName(i['unit'])}').join(', '),
       industry: o['segment'] == 'Industry',
       secondsLeft: o['secondsLeft'] as int,

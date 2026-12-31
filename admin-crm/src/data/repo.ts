@@ -90,6 +90,8 @@ export interface Repo {
     list(p: ListParams): Promise<Page<Customer>>;
     /** Changes only the fields given. A new mobile number moves the person's sign-in, both profiles and open orders. Needs customers.edit. Audited. */
     update(id: string, patch: CustomerPatch): Promise<void>;
+    /** Blocks or unblocks the person (both profiles and their sign-in). A reason is needed to block. Returns how many pickups are still open. Audited. */
+    setBlocked(id: string, blocked: boolean, reason?: string): Promise<{ openOrders: number }>;
     /** Gives the customer a new random 4-digit order PIN (shared by both profiles of one number). The old PIN stops working at once. */
     resetPin(customerId: string): Promise<{ pin: string }>;
   };

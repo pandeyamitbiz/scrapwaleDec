@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { chargeFor, chargeView, orderRule } from '../charges.js';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { OPEN_STATES, addEvent, createOrder, matchOrder } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
@@ -42,6 +43,10 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
   const left = searching && !adminReview && o.wait_ends_at ? Math.max(0, Math.ceil((new Date(o.wait_ends_at).getTime() - Date.now()) / 1000)) : null;
   const total = o.wait_ends_at ? Math.round((new Date(o.wait_ends_at).getTime() - new Date(o.created_at).getTime()) / 1000) : null;
   const photos = (await db.query(photoSql, [o.id])).rows.map((r) => r.id as string);
+  // Weighed: what the vendors really kept. Before that: what the estimate would mean.
+  const rule = orderRule(o), charge = weighed ? { pickup: o.pickup_charge_paise as number, other: o.other_charge_paise as number } : chargeFor(rule, o.estimate_paise);
+  const value = weighed ? items.reduce((s, i) => s + Math.round((i.actual_kg ?? 0) * i.rate_paise), 0) : o.estimate_paise as number;
+  const est = chargeFor(rule, o.estimate_paise);
   return {
     id: o.id, segment: o.segment, status: appStatus(o.status), raw: o.status, photos,
     waitLeftS: left, waitTotalS: total, adminReview: adminReview || (searching && left === 0),
@@ -50,7 +55,8 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
     address: { id: o.address_id ?? '', label: o.address_label ?? '', line: o.address_line ?? '', area: o.area, pincode: o.pincode ?? '' },
     vendors, vendorPhone, canReschedule: o.status === 'Scheduled', unassigned, needsRates: o.handled_by === 'Admin' && OPEN_STATES.includes(o.status),
     lines: items.map((i) => ({ subtypeId: i.subtype_id, name: i.subtype, category: i.category, kg: i.est_kg, ratePaise: i.rate_paise, unit: i.unit ?? 'kg', actualKg: weighed ? i.actual_kg : null })),
-    estimatePaise: o.estimate_paise, totalPaise: done ? o.total_paise : null,
+    charges: chargeView(rule, value, charge),
+    estimatePaise: o.estimate_paise - est.pickup - est.other, totalPaise: done ? o.total_paise : null,
     canCancel: canCancel(o.status, cancelUntil),
     cancelReason: o.cancel_reason ?? null, cancelNote: o.cancel_note ?? null, rating: stars,
   };
