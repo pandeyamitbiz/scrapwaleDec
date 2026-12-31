@@ -19,7 +19,7 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
     vendorType: r.vendor_type ?? undefined, biz: r.biz_name ?? undefined, upiId: r.upi_id ?? undefined, address: r.address ?? undefined, pincode: r.pincode ?? undefined,
     kyc: r.kyc, kycReason: r.kyc_reason ?? undefined,
     suspended: r.suspended_at ? { reason: r.suspended_reason, by: r.suspended_by, at: iso(r.suspended_at)! } : undefined,
-    online: r.online, sub: r.sub, planName: r.plan_name, planEnds: iso(r.plan_ends), rating: Number(r.rating), completed: r.completed,
+    online: r.online, sub: r.sub, planName: r.plan_name, planEnds: iso(r.plan_ends), trialStartedAt: iso(r.trial_started_at), planStartedAt: iso(r.plan_started_at), rating: Number(r.rating), completed: r.completed,
     cancelRate: r.cancel_rate, categories: cats.rows.filter((c) => c.vendor_id === r.id).map((c) => c.name),
     segments: r.segments, servicePincodes: pins.rows.filter((p) => p.vendor_id === r.id).map((p) => p.pincode),
     joinedAt: iso(r.joined_at)!, lat: r.lat, lng: r.lng,
@@ -27,7 +27,7 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
     kycComplete: r.kyc === 'Pending' || r.kyc === 'Approved', onboardingSkipped: !!r.onboarding_skipped,
     pending: (fee > 0 && !r.setup_fee_paid_at && !r.setup_fee_waived_at) || !(r.kyc === 'Pending' || r.kyc === 'Approved'),
     kycDocs: docs.rows.filter((d) => d.vendor_id === r.id).map((d): KycDoc => ({
-      id: d.id, kind: d.kind, fileName: d.file_name, mime: d.mime, sizeKb: d.size_kb, uploadedAt: iso(d.uploaded_at)!,
+      id: d.id, kind: d.kind, fileName: d.file_name, mime: d.mime, sizeKb: d.size_kb, uploadedAt: iso(d.uploaded_at)!, uploadedBy: d.uploaded_by ?? undefined,
       review: d.review_ok === null ? undefined : { ok: d.review_ok, note: d.review_note ?? undefined, by: d.review_by, at: iso(d.review_at)! },
     })),
   }));

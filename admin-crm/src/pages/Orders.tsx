@@ -15,7 +15,7 @@ export function OrdersPage() {
   const nav = useNavigate();
   const cols: Column<Order>[] = [
     { key: 'id', header: 'Order', sortable: true, render: (o) => <span className="mono">{o.id}</span> },
-    { key: 'customer', header: 'Customer', sortable: true, render: (o) => <>{o.customer}<div className="muted small">{o.segment}</div></> },
+    { key: 'customer', header: 'Customer', sortable: true, render: (o) => <>{o.customer}<div className="muted small">{o.phone} · {o.segment}</div></> },
     { key: 'area', header: 'Area', render: (o) => <>{o.area}<div className="muted small">{o.city} · {o.zoneName ?? 'no zone'}</div></> },
     { key: 'status', header: 'Status', render: (o) => <><OrderBadge s={o.status} />{o.handledBy === 'Admin' && ['Searching', 'NoVendorFound', 'Scheduled'].includes(o.status) && <div><Badge tone="bad">Admin to handle</Badge></div>}</> },
     { key: 'vendor', header: 'Vendor', render: (o) => o.vendor ?? <span className="muted">-</span> },
@@ -26,7 +26,7 @@ export function OrdersPage() {
     <>
       <PageHead title="Orders" sub="Search by order number, customer, vendor or phone" />
       <DataTable name="orders" columns={cols} fetch={(p) => repo.orders.list(p)} onRow={(o) => nav(`/orders/${o.id}`)}
-        searchPlaceholder="Search orders"
+        searchPlaceholder="Customer mobile, name, order ID or area"
         filters={[
           { key: 'status', label: 'Status', options: STATUSES },
           { key: 'segment', label: 'Segment', options: ['Household', 'Industry'] },

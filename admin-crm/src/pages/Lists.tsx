@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import type { AuditEntry, Customer, Deletion, Lead, ListParams, Payment } from '../data/types';
+import type { AuditEntry, Customer, CustomerPatch, Deletion, Lead, ListParams, Payment } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, PageHead } from '../components/ui';
@@ -19,7 +19,51 @@ function PinCell({ c, onReset }: { c: Customer; onReset(): void }) {
   );
 }
 
+/** Admin edits one customer. The mobile number is how they sign in, so changing it is spelled out. */
+function EditCustomerDialog({ c, onDone, onClose }: { c: Customer; onDone(): void; onClose(): void }) {
+  const phone0 = c.phone.replace(/\D/g, '').slice(-10);
+  const [name, setName] = useState(c.name);
+  const [phone, setPhone] = useState(phone0);
+  const [city, setCity] = useState(c.city);
+  const [status, setStatus] = useState(c.status);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const cities = repo.catalog.cities();
+  async function go() {
+    const patch: CustomerPatch = {};
+    if (name.trim() !== c.name) patch.name = name.trim();
+    if (phone.trim() !== phone0) patch.phone = phone.trim();
+    if (city !== c.city) patch.city = city;
+    if (status !== c.status) { patch.status = status; patch.reason = reason.trim(); }
+    if (!Object.keys(patch).length) { setErr('Nothing changed.'); return; }
+    setBusy(true); setErr('');
+    try { await repo.customers.update(c.id, patch); onDone(); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
+  return (
+    <Modal title={`Edit ${c.name}`} onClose={onClose}>
+      <div className="small">{c.id} · {c.segment}. Every change is written to the audit log.</div>
+      <div className="field"><label htmlFor="ec-name">Name</label><input id="ec-name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
+      <div className="field"><label htmlFor="ec-phone">Mobile number (10 digits)</label><input id="ec-phone" className="input mono" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} />
+        <div className="hint">This is how the customer signs in. If you change it, they are signed out and must use the new number. It also changes on their other profile and open orders.</div></div>
+      <div className="field"><label htmlFor="ec-city">City</label>
+        <select id="ec-city" className="input" value={city} onChange={(e) => setCity(e.target.value)}>
+          {!cities.includes(c.city) && <option value={c.city}>{c.city || 'Not set'}</option>}{cities.map((x) => <option key={x}>{x}</option>)}</select></div>
+      <div className="field"><label htmlFor="ec-status">Status</label>
+        <select id="ec-status" className="input" value={status} onChange={(e) => setStatus(e.target.value as Customer['status'])}><option>Active</option><option>Suspended</option></select>
+        <div className="hint">A suspended customer cannot book pickups.</div></div>
+      {status !== c.status && status === 'Suspended' && <div className="field"><label htmlFor="ec-why">Why are you suspending them? (kept in the audit log)</label>
+        <textarea id="ec-why" className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></div>}
+      {err && <div className="banner err" role="alert">{err}</div>}
+      <div className="actions"><button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save'}</button></div>
+    </Modal>
+  );
+}
+
 export function CustomersPage() {
+  const { can } = useAuth();
+  const [edit, setEdit] = useState<Customer | null>(null);
   const [reset, setReset] = useState<Customer | null>(null);
   const [tick, setTick] = useState(0);
   const [newPin, setNewPin] = useState<string | null>(null);
@@ -33,6 +77,7 @@ export function CustomersPage() {
     { key: 'pin', header: 'Order PIN', render: (c) => <PinCell c={c} onReset={() => setReset(c)} /> },
     { key: 'status', header: 'Status', render: (c) => <Badge tone={c.status === 'Active' ? 'good' : 'bad'}>{c.status}</Badge> },
     { key: 'joinedAt', header: 'Joined', sortable: true, render: (c) => <span className="muted small">{when(c.joinedAt)}</span> },
+    ...(can('customers.edit') ? [{ key: 'act', header: '', className: 'right', render: (c: Customer) => <button className="btn sm" aria-label={`Edit ${c.name}`} onClick={() => setEdit(c)}>Edit</button> }] : []),
   ];
   return (
     <>
@@ -43,6 +88,7 @@ export function CustomersPage() {
           { key: 'kyc', label: 'KYC', options: ['Pending', 'Approved', 'Rejected'] },
           { key: 'city', label: 'City', options: repo.catalog.cities() },
         ]} />
+      {edit && <EditCustomerDialog c={edit} onDone={() => setTick((t) => t + 1)} onClose={() => setEdit(null)} />}
       {reset && <ConfirmDialog title={`Give ${reset.name} a new order PIN?`} confirmLabel="Reset PIN"
         body="The old PIN stops working at once. The customer sees the new one in their app. Use this only if the PIN was shared by mistake."
         onConfirm={async () => { const r = await repo.customers.resetPin(reset.id); setNewPin(r.pin); setTick((t) => t + 1); }} onClose={() => setReset(null)} />}
@@ -81,7 +127,7 @@ export function PaymentsPage() {
   );
 }
 
-function InvoiceModal({ paymentId, onClose }: { paymentId: string; onClose(): void }) {
+export function InvoiceModal({ paymentId, onClose }: { paymentId: string; onClose(): void }) {
   const { data, error } = useQuery({ queryKey: ['invoice', paymentId], queryFn: () => repo.payments.invoice(paymentId) });
   const p = data?.payment, v = data?.vendor;
   const base = p ? p.amountPaise - p.gstPaise : 0;
@@ -96,7 +142,7 @@ function InvoiceModal({ paymentId, onClose }: { paymentId: string; onClose(): vo
             <div>GSTIN: {v?.gstin ? <span className="mono">{v.gstin}</span> : <span className="muted">not given</span>}</div></div>
           <table>
             <tbody>
-              <tr><td>{p.plan} plan (before GST)</td><td className="right">{rupees(base)}</td></tr>
+              <tr><td>{p.plan === 'Setup fee' ? 'One-time setup fee' : `${p.plan} plan`} (before GST)</td><td className="right">{rupees(base)}</td></tr>
               <tr><td>CGST 9%</td><td className="right">{rupees(half)}</td></tr>
               <tr><td>SGST 9%</td><td className="right">{rupees(p.gstPaise - half)}</td></tr>
               <tr><td><strong>Total</strong></td><td className="right"><strong>{rupees(p.amountPaise)}</strong></td></tr>

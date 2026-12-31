@@ -16,6 +16,8 @@ export const orders: Record<string, Handler> = {
   'orders.list': h('orders.view', (ctx, p) => paged(ctx, {
     select: 'o.id', from: 'orders o',
     search: ['o.id', 'o.customer', 'o.vendor', 'o.phone', 'o.area', 'o.pincode'],
+    // The number on the order, and the customer's number today if it was changed since.
+    phones: ['o.phone', '(select c.phone from customers c where c.id = o.customer_id)'],
     filters: { status: 'o.status', segment: 'o.segment', city: 'o.city', handledBy: 'o.handled_by', pincode: 'o.pincode' },
     sorts: { createdAt: 'o.created_at', estimatePaise: 'o.estimate_paise', status: 'o.status', id: 'o.id', customer: 'o.customer', area: 'o.area' },
     defaultSort: 'o.created_at desc, o.id desc',

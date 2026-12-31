@@ -1,7 +1,7 @@
 import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
-  Vendor, VendorPatch, VendorPriceRow, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, ItemRequest,
+  Vendor, VendorPatch, VendorPriceRow, VendorTx, CustomerPatch, RatingPerson, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, ItemRequest,
   GeoDistrict, GeoLoadReport, GeoLookup, GeoPincode,
 } from './types';
 
@@ -54,6 +54,10 @@ export interface Repo {
     reviewDoc(vendorId: string, docId: string, ok: boolean | null, note?: string): Promise<void>;
     /** Permanently deletes one wrong KYC file so the vendor can upload it again. Reason required, audited. A pending or approved vendor goes back to Rejected. */
     deleteDoc(vendorId: string, docId: string, reason: string): Promise<void>;
+    /** Staff add or replace one KYC file for the vendor (JPG, PNG or PDF). `kyc` is the state after it: Pending once nothing is missing. Audited. */
+    uploadDoc(vendorId: string, kind: string, file: Blob): Promise<{ kyc: string }>;
+    /** Trial, plan, payment, invoice, coupon and refund log, newest first. Filter: `kind`. Needs payments.view or plans.edit. */
+    transactions(vendorId: string, p: ListParams): Promise<Page<VendorTx>>;
     /** Suspend needs a reason and an Approved vendor. Reinstate needs none. Does not touch the fee plan. */
     setSuspended(id: string, suspended: boolean, reason?: string): Promise<void>;
     /** The pincodes this vendor serves. Matching offers a vendor only orders from these. */
@@ -73,14 +77,19 @@ export interface Repo {
     openDoc(vendorId: string, docId: string): Promise<{ url: string; mime: string; expiresAt: string }>;
   };
   ratings: {
+    /** Filters: report, stars, status, direction, vendorId, customerId. */
     list(p: ListParams): Promise<Page<Rating>>;
+    /** Vendors or customers who have ratings, by name, ID or phone. At most 20, most rated first. */
+    people(kind: 'vendor' | 'customer', q: string): Promise<RatingPerson[]>;
     /** How many ratings each filter option would show, for the filter labels. */
-    counts(): Promise<{ all: number; by: Record<'report' | 'stars' | 'status' | 'direction', Record<string, number>> }>;
+    counts(who?: { vendorId?: string; customerId?: string }): Promise<{ all: number; by: Record<'report' | 'stars' | 'status' | 'direction', Record<string, number>> }>;
     /** keep = dismiss a report; hide-comment = stars stay, words hidden; remove = stars and words out; restore = back to visible. */
     moderate(id: string, action: 'keep' | 'hide-comment' | 'remove' | 'restore', note: string): Promise<void>;
   };
   customers: {
     list(p: ListParams): Promise<Page<Customer>>;
+    /** Changes only the fields given. A new mobile number moves the person's sign-in, both profiles and open orders. Needs customers.edit. Audited. */
+    update(id: string, patch: CustomerPatch): Promise<void>;
     /** Gives the customer a new random 4-digit order PIN (shared by both profiles of one number). The old PIN stops working at once. */
     resetPin(customerId: string): Promise<{ pin: string }>;
   };
@@ -263,11 +272,11 @@ export interface RazorpayStatus { mode: 'test' | 'live'; test: RazorpayModeStatu
 // ---- HTTP client for the admin API ----
 export const API = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8787';
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+async function post<T>(path: string, body: unknown, file?: Blob): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API}${path}`, {
-      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-requested-with': 'scrapwale-admin' }, body: JSON.stringify(body ?? {}),
+      method: 'POST', credentials: 'include', headers: { 'content-type': file ? file.type : 'application/json', 'x-requested-with': 'scrapwale-admin' }, body: file ?? JSON.stringify(body ?? {}),
     });
   } catch {
     throw new Error('Cannot reach the server. Check your internet and try again.');
@@ -294,7 +303,9 @@ export const httpRepo = {
   async logout() { await post('/v1/admin/auth/logout', {}); cityNames = []; },
   dashboard: () => call<Dashboard>('dashboard'),
   health: () => call<Health>('health'),
-  orders: namespace('orders'), vendors: namespace('vendors'), ratings: namespace('ratings'), customers: namespace('customers'),
+  orders: namespace('orders'), vendors: new Proxy({}, { get: (_t, m: string) => (m === 'uploadDoc'
+    ? async (id: string, kind: string, file: Blob) => (await post<{ result: { kyc: string } }>(`/v1/admin/vendors/${encodeURIComponent(id)}/kyc/${kind}`, null, file)).result
+    : (...args: unknown[]) => call(`vendors.${m}`, ...args)) }), ratings: namespace('ratings'), customers: namespace('customers'),
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
   zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
