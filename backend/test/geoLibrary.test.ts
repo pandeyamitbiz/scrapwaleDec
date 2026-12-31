@@ -157,6 +157,15 @@ describe('apps use the library for exact pincode answers', () => {
     await pool.query(`update cities set active = false where name = 'Gurugram'`);
     expect(await resolvePlace(pool, '122018')).toBeNull();
   });
+  it('accepts any pincode of an active city that is not linked to its district yet', async () => {
+    await signIn();
+    await tx((db) => loadDistrict(db, 'Haryana', 'Gurugram', 't'));
+    expect(await resolvePlace(pool, '122018')).toBeNull(); // no such city yet
+    await pool.query(`insert into cities (id, name, active) values ('ggn', 'Gurugram', true)`);
+    expect(await resolvePlace(pool, '122018')).toMatchObject({ city: 'Gurugram', source: 'library' });
+    await pool.query(`update cities set active = false where id = 'ggn'`);
+    expect(await resolvePlace(pool, '122018')).toBeNull();
+  });
   it('saves a customer address in a library pincode and lists district and state for the vendor app', async () => {
     const c = await signIn();
     await rpc(c, 'geo.addCity', { state: 'Haryana', district: 'Gurugram', active: true });
@@ -205,16 +214,16 @@ describe('admins fix the library by hand', () => {
     expect((await pool.query(`select pincode_count from geo_districts where id = 'haryana-gurugram'`)).rows[0].pincode_count).toBe(31);
 
     // Inactive is not served, not accepted for a zone, and not returned by the lookup; the new and moved ones are.
-    expect(await resolvePlace(pool, '122018')).toBeNull();
+    expect(await resolvePlace(pool, '122018')).toMatchObject({ city: 'Gurugram' }); // switched off in the library, city active: still accepted (admin assigns)
     expect(await lookupPincode(pool, '122018')).toEqual([]);
     expect((await rpc(c, 'zones.save', { id: 'ggn-1', city: 'Gurugram', name: 'Old Gurgaon', active: true })).statusCode).toBe(200);
     expect((await rpc(c, 'zones.addPincodes', 'ggn-1', ['122018'])).statusCode).toBe(400);
     expect(await resolvePlace(pool, '122105')).toMatchObject({ city: 'Gurugram', area: 'Tauru' });
     expect(await resolvePlace(pool, '122119')).toMatchObject({ city: 'Gurugram', area: 'Sector 99 New Gurgaon' });
-    // A pincode switched off while still in a zone is not served either
+    // A pincode switched off while still in a zone is still accepted: the order goes to an admin
     await rpc(c, 'zones.addPincodes', 'ggn-1', ['122001']);
     await rpc(c, 'geo.savePincode', { pincode: '122001', districtId: 'haryana-gurugram', area: 'Gurugram City', lat: 28.46, lng: 77.03, active: false, note: 'renamed' }, 'haryana-gurugram');
-    expect(await resolvePlace(pool, '122001')).toBeNull();
+    expect(await resolvePlace(pool, '122001')).toMatchObject({ city: 'Gurugram' });
 
     const log = (await pool.query(`select action, target from audit_log where action like 'Library pincode%' order by id`)).rows.map((x) => x.action);
     expect(log).toEqual(['Library pincode added', 'Library pincode edited', 'Library pincode edited', 'Library pincode deactivated', 'Library pincode deactivated']);
