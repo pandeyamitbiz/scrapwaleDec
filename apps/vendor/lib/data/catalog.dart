@@ -26,6 +26,18 @@ Map<String, List<PinOption>> pinGroups(List<PinOption> pins) {
   return out;
 }
 
+/// The pincodes in the same city as [home]; all of them while no shop pincode is picked yet.
+List<PinOption> sameCity(List<PinOption> pins, String home) {
+  final city = pins.where((p) => p.pincode == home).firstOrNull?.city;
+  return city == null ? pins : pins.where((p) => p.city == city).toList();
+}
+
+/// [picked] without the pincodes outside the city of [home]. The server refuses a vendor in two cities.
+Set<String> inCityOf(List<PinOption> pins, String home, Set<String> picked) {
+  final ok = {for (final p in sameCity(pins, home)) p.pincode};
+  return picked.where(ok.contains).toSet();
+}
+
 /// What can be bought. The API fills it from our catalog; the default is the sample one the mocks and tests use.
 class Catalog {
   const Catalog({this.server = false, this.names = const {}, required this.categories, required this.items, this.pincodes = const []});

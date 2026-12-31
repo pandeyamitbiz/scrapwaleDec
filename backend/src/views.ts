@@ -21,7 +21,7 @@ export async function loadVendors(db: Db, where = 'true', params: unknown[] = []
     suspended: r.suspended_at ? { reason: r.suspended_reason, by: r.suspended_by, at: iso(r.suspended_at)! } : undefined,
     online: r.online, sub: r.sub, planName: r.plan_name, planEnds: iso(r.plan_ends), rating: Number(r.rating), completed: r.completed,
     cancelRate: r.cancel_rate, categories: cats.rows.filter((c) => c.vendor_id === r.id).map((c) => c.name),
-    segments: r.segments, servicePincodes: pins.rows.filter((p) => p.vendor_id === r.id).map((p) => p.pincode),
+    segments: r.segments, locApprox: r.loc_approx, servicePincodes: pins.rows.filter((p) => p.vendor_id === r.id).map((p) => p.pincode),
     joinedAt: iso(r.joined_at)!, lat: r.lat, lng: r.lng,
     setupFee: { amount: fee, paid: !!(r.setup_fee_paid_at || r.setup_fee_waived_at), paidAt: iso(r.setup_fee_paid_at), waived: !r.setup_fee_paid_at && !!r.setup_fee_waived_at },
     kycComplete: r.kyc === 'Pending' || r.kyc === 'Approved', onboardingSkipped: !!r.onboarding_skipped,

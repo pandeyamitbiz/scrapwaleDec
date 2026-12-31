@@ -7,7 +7,7 @@ import { profileRoutes } from './profile.js';
 import { supportPhone } from '../support.js';
 import { notificationRoutes } from '../notifications/routes.js';
 
-export { releaseScheduled } from './orders.js';
+export { matchUnmatched, releaseScheduled } from './orders.js';
 
 /** Everything under /v1/customer. Registered as a plugin, so the sign-in check and the file parser stay inside it. */
 export async function customerApi(app: FastifyInstance) {

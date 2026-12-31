@@ -28,8 +28,8 @@ Migrations also create the default roles and settings. No demo data is loaded.
 - Staff permissions come from the database on every call, never from the cookie.
 
 ## Matching (src/matching.ts)
-1. Order pincode must be in an active pincode in an active zone, with a zone price for every item. Otherwise the order goes to an admin.
-2. Candidates: KYC approved, not suspended, plan Active / Trial / Grace / Free (a lapsed vendor gets no new offers but keeps orders already assigned), online, accepts the segment, serves the order pincode. Nearest shop first (haversine; PostGIS is not required).
+1. The order's city must be active. The order is saved first and matched right after, in its own transaction; if matching fails the order stays and the 15 s tick tries again. Zones only set prices.
+2. Candidates (`vendorsInRange`, the one place this is decided): same city as the order, shop within `match_radius_km` (default 5, straight line) of the customer's map pin, KYC approved, not suspended, plan Active / Trial / Grace / Free (a lapsed vendor gets no new offers but keeps orders already assigned), online, accepts the segment. Nearest shop first. The vendor's service pincodes do not matter here. An admin can also pick a vendor beyond the radius, never one of another city.
 3. The nearest `shortlist_size` (default 3) are the shortlist. One vendor who buys ALL items gets the offer (shortlist first).
 4. If nobody buys everything, split greedily across up to `max_split_vendors` (default 3): the vendor covering the most uncovered items, nearest on ties.
 5. Items nobody covers stay with an admin (`needs_admin`).

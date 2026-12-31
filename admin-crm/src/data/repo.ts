@@ -56,13 +56,13 @@ export interface Repo {
     deleteDoc(vendorId: string, docId: string, reason: string): Promise<void>;
     /** Suspend needs a reason and an Approved vendor. Reinstate needs none. Does not touch the fee plan. */
     setSuspended(id: string, suspended: boolean, reason?: string): Promise<void>;
-    /** The pincodes this vendor serves. Matching offers a vendor only orders from these. */
     /** Edit any vendor detail. Only the fields given change; each change is audited old to new. Needs vendors.edit. Phone must be a free 10 digit number. */
     update(id: string, patch: VendorPatch): Promise<Vendor>;
     /** Set (paise) or clear (null) the vendor's own price per item. Audited. */
     setPriceList(id: string, rows: { subtypeId: string; paise: number | null }[]): Promise<void>;
     /** Support override: take a vendor online or offline. */
     setOnline(id: string, online: boolean): Promise<void>;
+    /** The pincodes this vendor says they serve, all in the shop's city. The radius, not this list, decides who gets an order. */
     setServicePincodes(id: string, pincodes: string[]): Promise<void>;
     setCategories(id: string, categoryNames: string[]): Promise<void>;
     /** Marks the one-time setup fee as handled by hand (paid offline, or forgiven). Audited. */
@@ -101,13 +101,15 @@ export interface Repo {
     saveCategory(c: { id: string; name: string; active?: boolean }): Promise<void>;
     saveSubtype(catId: string, s: { id: string; name: string; active?: boolean; unit?: string }): Promise<void>;
     saveCity(c: City): Promise<void>;
-    /** Only a city nothing uses. Otherwise the error says what uses it. */
+    /** Deletes the city with its zones, pincodes and prices. Refused while a vendor has a shop there or a pickup is open. */
     deleteCity(id: string): Promise<void>;
   };
   /** Zones are price groups; each pincode belongs to one. */
   zones: {
     list(): Promise<Zone[]>;
     save(z: Zone, copyPricesFrom?: string): Promise<void>;
+    /** Deletes the zone and its prices. Its pincodes move to `moveTo` (same city) or are deleted too. */
+    delete(id: string, moveTo?: string | null): Promise<void>;
     /** Zones are built from library pincodes of the zone's city district. Area and centre come from the library; a pincode in another zone moves here. */
     addPincodes(zoneId: string, pincodes: string[]): Promise<{ added: number; moved: number; same: number; movedFrom: string[]; approxCentre: string[] }>;
   };
@@ -131,10 +133,12 @@ export interface Repo {
   };
   pincodes: {
     list(p: ListParams): Promise<Page<Pincode>>;
-    save(p: Pincode): Promise<void>;
+    /** `isNew` refuses a pincode that is already in a zone. */
+    save(p: Pincode, isNew?: boolean): Promise<void>;
+    delete(pincode: string): Promise<void>;
     /** CSV header: pincode,city,area,lat,lng,zone. Nothing is saved if any row is wrong. `dryRun` checks only. */
     importCsv(csv: string, dryRun: boolean): Promise<{ added: number; updated: number; errors: string[]; saved: boolean }>;
-    /** Try a pincode: its zone, and which vendors serve it. */
+    /** Try a pincode: its zone, and which vendors are in range of its centre. */
     resolve(pincode: string): Promise<ZoneResolution>;
   };
   /** Vendor subscription coupons: free subscription time, made by marketing. No customer coupons exist. */

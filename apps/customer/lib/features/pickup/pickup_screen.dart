@@ -11,10 +11,23 @@ import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/load_states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/auth_api.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../home/common.dart';
 import 'slots.dart';
+
+/// Marks a failure on our side, which has its own text.
+const kServerTrouble = 'server';
+
+/// What to tell the customer when a pickup could not be placed: the server's own reason when it refused,
+/// [kServerTrouble] when it broke, and empty when it could not be reached (check your internet).
+String placeError(Object e) {
+  if (e is! ApiException) return kServerTrouble;
+  if (e.status == 0) return '';
+  if (e.status >= 500 || e.message.isEmpty) return kServerTrouble;
+  return e.message;
+}
 
 enum _Step { scrap, addr, when, rev, gate }
 
@@ -35,6 +48,12 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   bool _sched = false;
   int _day = 0, _slot = -1;
   bool _placing = false, _fail = false;
+
+  /// Why the server said no, in its own words. Empty when it could not be reached.
+  String _failWhy = '';
+
+  /// Vendors in range, per address id. Filled in the background as addresses are picked.
+  final Map<String, Nearby> _near = {};
 
   /// Kept for the whole screen so a retry after a lost reply never books the pickup twice.
   final String _requestId = newRequestId();
@@ -69,7 +88,36 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         .where((a) => a.profile == cs.active)
         .toList();
     _addrId = list.isEmpty ? null : list.first.id;
+    _lookNear();
     _loadCatalog();
+  }
+
+  /// Looks up vendors around the picked address without holding anything up. Booking works the same if it fails.
+  Future<void> _lookNear() async {
+    final id = _addrId;
+    if (id == null) return;
+    try {
+      final n = await ref.read(addressesProvider.notifier).nearby(id);
+      if (mounted) setState(() => _near[id] = n);
+    } catch (_) {}
+  }
+
+  Widget _nearLine() {
+    final n = _near[_addrId];
+    if (n == null) return const SizedBox.shrink();
+    final some = n.vendors > 0;
+    return Padding(
+      padding: const EdgeInsets.only(top: Sp.s3),
+      child: MessageBanner(
+        kind: n.served ? MsgKind.info : MsgKind.warning,
+        icon: LucideIcons.truck,
+        body: !n.served
+            ? ref.t('rpNearOff')
+            : some
+            ? ref.t(n.vendors == 1 ? 'rpNear1' : 'rpNearN', {'a': n.vendors, 'b': n.nearestKm ?? 0})
+            : ref.t('rpNear0'),
+      ),
+    );
   }
 
   /// Prices for the first saved address's zone, or the range across zones when there is none yet.
@@ -193,6 +241,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
         _addrId = a.id;
         _err = '';
       });
+      _lookNear();
     }
   }
 
@@ -218,11 +267,12 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
             slotLabel: _sched ? _whenTxt() : null,
             slotAt: _sched ? slotStart(_day, _slot) : null,
           );
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           _placing = false;
           _fail = true;
+          _failWhy = placeError(e);
         });
       }
       return;
@@ -517,10 +567,13 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
               title: a.label,
               titleSuffix: a.isDefault ? ref.t('rpDef') : null,
               subtitle: '${a.line}, ${a.area}',
-              onTap: () => setState(() {
-                _addrId = a.id;
-                _err = '';
-              }),
+              onTap: () {
+                setState(() {
+                  _addrId = a.id;
+                  _err = '';
+                });
+                _lookNear();
+              },
                 ),
                 // Change the address without leaving the booking.
                 Padding(
@@ -531,13 +584,17 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
                     label: ref.t('adEdit'),
                     onTap: () async {
                       final r = await context.push<Address>('/add-address', extra: a);
-                      if (r != null && mounted) setState(() => _addrId = r.id);
+                      if (r != null && mounted) {
+                        setState(() => _addrId = r.id);
+                        _lookNear();
+                      }
                     },
                   ),
                 ),
               ],
             ),
           ),
+        _nearLine(),
         Padding(
           padding: const EdgeInsets.only(top: Sp.s3),
           child: InkWell(
@@ -735,7 +792,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           MessageBanner(
             kind: MsgKind.error,
             title: ref.t('rpPlaceErrT'),
-            body: ref.t('rpPlaceErrB'),
+            body: _failWhy.isEmpty ? ref.t('rpPlaceErrB') : _failWhy == kServerTrouble ? ref.t('rpPlaceErrS') : _failWhy,
           )
         else
           MessageBanner(kind: MsgKind.info, body: ref.t('rpPay')),

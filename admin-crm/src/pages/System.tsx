@@ -64,7 +64,7 @@ const FIELDS: { key: string; label: string; hint: string; section: string }[] = 
   { key: 'grace_days', label: 'Grace period (days)', hint: 'After expiry the vendor can still work this long.', section: 'fees' },
   { key: 'reminder_days', label: 'Reminders (days before)', hint: 'Comma separated. 0 means on the day.', section: 'fees' },
   { key: 'price_hold_min', label: 'Price hold (minutes)', hint: 'A price shown to a customer is kept this long. If they place the order later, it is re-quoted at the current price.', section: 'orders' },
-  { key: 'match_radius_km', label: 'Match radius (km)', hint: 'Automatic matching offers a pickup only to vendors this close to the customer. Further away needs an admin.', section: 'orders' },
+  { key: 'match_radius_km', label: 'Match radius (km)', hint: 'Automatic matching offers a pickup only to vendors this close: straight line from the customer pin to the shop pin, same city. Further away needs an admin.', section: 'orders' },
   { key: 'customer_wait_s', label: 'Customer wait (seconds)', hint: 'How long the customer app counts down while we find a vendor. After this the pickup goes to an admin. 600 is 10 minutes.', section: 'orders' },
   { key: 'radius_steps_km', label: 'Radius steps (km)', hint: 'Comma separated, widest last.', section: 'orders' },
   { key: 'max_offers_per_step', label: 'Max offers per step', hint: '', section: 'orders' },

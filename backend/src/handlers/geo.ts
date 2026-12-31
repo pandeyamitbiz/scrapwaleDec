@@ -1,4 +1,5 @@
 import { audit, tx } from '../db.js';
+import { tidy } from './catalog.js';
 import { h, need, paged, type Ctx, type Handler } from '../rpc.js';
 import { getSecret } from '../secrets.js';
 import { loadDistrict, lookupPincode, resolveDistrict, type LoadReport } from '../geo/library.js';
@@ -71,14 +72,14 @@ export const geo: Record<string, Handler> = {
   }, p)),
   /** Library pincodes, a page at a time. Search: pincode, area, district, state. Filters: state, districtId, origin, active, manual ('true' / 'false'). */
   'geo.pincodes': h([...VIEW], (ctx, p) => paged(ctx, {
-    select: `gp.*, d.name as district, s.name as state, r.name as region, z.zone_id, z.zone_name, c.name as city`,
+    select: `gp.*, (select string_agg(od.name, ', ' order by od.name) from geo_pincodes og join geo_districts od on od.id = og.district_id where og.pincode = gp.pincode and og.district_id <> gp.district_id and og.active) as also_in, d.name as district, s.name as state, r.name as region, z.zone_id, z.zone_name, c.name as city`,
     from: `geo_pincodes gp join geo_districts d on d.id = gp.district_id join geo_states s on s.id = d.state_id left join geo_regions r on r.id = gp.region_id
            left join cities c on c.district_id = d.id
            left join lateral (select p.zone_id, zz.name as zone_name from pincodes p join zones zz on zz.id = p.zone_id where p.pincode = gp.pincode) z on true`,
     search: ['gp.pincode', 'gp.area', 'd.name', 's.name'], filters: { state: 's.name', districtId: 'gp.district_id', origin: 'gp.origin', active: 'gp.active::text', manual: 'gp.manual::text' },
     sorts: { pincode: 'gp.pincode', area: 'gp.area', district: 'd.name', state: 's.name' }, defaultSort: 's.name, d.name, gp.pincode',
     map: (rows) => rows.map((r) => ({
-      id: `${r.pincode}|${r.district_id}`, pincode: r.pincode, area: r.area, district: r.district, districtId: r.district_id, state: r.state, region: r.region ?? '',
+      id: `${r.pincode}|${r.district_id}`, pincode: r.pincode, area: r.area, district: r.district, districtId: r.district_id, state: r.state, region: r.region ?? '', alsoIn: r.also_in ?? null,
       division: r.division ?? '', lat: r.lat, lng: r.lng, offices: r.offices, delivery: r.delivery, origin: r.origin, note: r.note ?? '',
       active: r.active, manual: r.manual, movedFrom: r.moved_from ?? null, updatedBy: r.updated_by ?? null, updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
       city: r.city ?? null, zoneId: r.zone_id ?? null, zoneName: r.zone_name ?? null,
@@ -117,7 +118,7 @@ export const geo: Record<string, Handler> = {
     if (!(await ctx.db.query('select 1 from geo_districts where id = $1', [districtId])).rowCount) report = await loadDistrict(ctx.db, c.state, c.district, ctx.actor);
     const taken = await cityFor(ctx, districtId);
     need(!taken, `${d.name} is already the city ${taken?.name}.`);
-    const name = (c.name ?? '').trim() || d.name;
+    const name = tidy(c.name) || d.name;
     const same = (await ctx.db.query('select id, district_id from cities where lower(name) = lower($1)', [name])).rows[0];
     need(!same || !same.district_id, `The city ${name} is already linked to another district.`);
     if (same) await ctx.db.query('update cities set district_id = $2, active = $3 where id = $1', [same.id, districtId, !!c.active]);
