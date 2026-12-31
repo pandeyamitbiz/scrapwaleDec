@@ -10,7 +10,7 @@ import { DOC_KINDS, syncDocs } from '../vendor/profile.js';
 import { newId, sweepSubscriptions } from '../vendor/common.js';
 import { phoneLabel } from '../customer/common.js';
 import { logVendorTx } from '../ledger.js';
-import type { CustomerPatch, RatingPerson, Vendor, VendorPriceRow, VendorTx } from '../../../admin-crm/src/data/types.js';
+import type { CustomerPatch, CustomerTx, RatingPerson, Vendor, VendorPriceRow, VendorTx } from '../../../admin-crm/src/data/types.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
 const UPI = /^[\w.\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/;
@@ -129,7 +129,7 @@ export const vendors: Record<string, Handler> = {
     sorts: { at: 'at', amountPaise: 'amount_paise' }, defaultSort: 'at desc, id desc',
     map: (rows) => rows.map((r): VendorTx => ({
       id: r.id, at: iso(r.at)!, kind: r.kind, plan: r.plan ?? undefined, amountPaise: r.amount_paise ?? undefined, gstPaise: r.gst_paise ?? undefined, paymentId: r.payment_id ?? undefined,
-      invoice: r.invoice ?? undefined, method: r.method ?? undefined, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at), actor: r.actor, note: r.note || undefined })),
+      invoice: r.invoice ?? undefined, method: r.method ?? undefined, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at), actor: r.actor, note: r.note || undefined, orderId: r.order_id ?? undefined })),
   }, p)),
   'vendors.setSuspended': h('vendors.kyc', async (ctx, id: string, suspended: boolean, reason?: string) => {
     const v = await getVendor(ctx.db, id);
@@ -391,6 +391,13 @@ export const ratings: Record<string, Handler> = {
 };
 
 export const customers: Record<string, Handler> = {
+  /** Coupons applied and bonuses earned by one customer, newest first. */
+  'customers.transactions': h('customers.view', (ctx, id: string, p): Promise<{ rows: CustomerTx[]; total: number }> => paged(ctx, {
+    select: '*', from: 'customer_transactions', where: ['customer_id = $1'], params: [id], search: ['coupon_code', 'order_id', 'note'], filters: { kind: 'kind' },
+    sorts: { at: 'at', amountPaise: 'amount_paise' }, defaultSort: 'at desc, id desc',
+    map: (rows) => rows.map((r): CustomerTx => ({ id: r.id, at: iso(r.at)!, kind: r.kind, orderId: r.order_id ?? undefined, couponCode: r.coupon_code ?? undefined,
+      amountPaise: r.amount_paise ?? undefined, vendorId: r.vendor_id ?? undefined, actor: r.actor, note: r.note || undefined })),
+  }, p)),
   'customers.list': h('customers.view', (ctx, p) => paged(ctx, {
     select: '*', from: 'customers', search: ['id', 'name', 'phone'], phones: ['phone'], filters: { segment: 'segment', city: 'city', kyc: 'kyc', status: 'status' },
     sorts: { name: 'name', orders: 'orders', joinedAt: 'joined_at', city: 'city' }, defaultSort: 'joined_at desc, id',

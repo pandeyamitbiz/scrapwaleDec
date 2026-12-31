@@ -65,7 +65,7 @@ export async function loadOrders(db: Db, ids: string[], withEvents: boolean): Pr
     return {
       id, customer: r.customer, customerId: r.customer_id, phone: r.phone, segment: r.segment, city: r.city, area: r.area, status: r.status,
       vendorId: r.vendor_id ?? undefined, vendor: r.vendor ?? undefined, createdAt: iso(r.created_at)!, slot: r.slot,
-      estimatePaise: r.estimate_paise, totalPaise: r.total_paise ?? undefined, charges: orderCharges(r) ?? undefined, items: its, events, assignments,
+      estimatePaise: r.estimate_paise, totalPaise: r.total_paise ?? undefined, charges: orderCharges(r) ?? undefined, couponCode: r.coupon_code ?? undefined, bonusPaise: r.coupon_code ? r.bonus_paise : undefined, bonusSettled: r.coupon_code ? r.bonus_settled : undefined, items: its, events, assignments,
       disputeReason: r.dispute_reason ?? undefined, lat: r.lat, lng: r.lng, pincode: r.pincode ?? undefined, zoneId: r.zone_id ?? undefined,
       zoneName: r.zone_name ?? undefined, zoneWhy: r.zone_why, handledBy: r.handled_by, needsAdmin: r.needs_admin,
       priceQuotedAt: iso(r.price_quoted_at)!, hubNote: r.hub_note ?? undefined, resolution: r.resolution ?? undefined,

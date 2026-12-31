@@ -41,7 +41,7 @@ const NAV: NavItem[] = [
   { to: '/library', label: 'Pincode library', perm: 'pricing.edit', group: 'Catalog' },
   { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
   { to: '/subscriptions', label: 'Vendor subscriptions', perm: 'plans.edit', group: 'Money' },
-  { to: '/coupons', label: 'Vendor coupons', perm: 'coupons.manage', group: 'Money' },
+  { to: '/coupons', label: 'Coupons', perm: 'coupons.manage', group: 'Money' },
   { to: '/payments', label: 'Payments', perm: 'payments.view', group: 'Money' },
   { to: '/templates', label: 'Notification templates', perm: 'templates.edit', group: 'Inbox' },
   { to: '/leads', label: 'Website leads', perm: 'leads.view', group: 'Inbox' },

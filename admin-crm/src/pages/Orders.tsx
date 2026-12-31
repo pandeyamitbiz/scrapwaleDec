@@ -81,6 +81,7 @@ export function OrderDetailPage() {
               <dt>Vendor</dt><dd>{o.vendorId ? <Link to={`/vendors/${o.vendorId}`}>{o.vendor}</Link> : <span className="muted">Not assigned</span>}{o.assignments.filter((a) => a.status === 'Accepted').length > 1 && <span className="hint"> split pickup</span>}</dd>
               <dt>Placed</dt><dd>{when(o.createdAt)}</dd>
               <dt>Estimate</dt><dd>{rupees(o.estimatePaise)}</dd>
+              {o.couponCode && <><dt>Customer coupon</dt><dd><span className="mono">{o.couponCode}</span> {o.bonusPaise ? <>bonus {rupees(o.bonusPaise)} <span className="hint">paid by the vendor on top of the scrap money{o.bonusSettled ? '' : ', not final until the pickup is done'}</span></> : <span className="hint">{o.bonusSettled ? 'not earned, the scrap did not meet the coupon' : 'no bonus yet, decided when the scrap is weighed'}</span>}</dd></>}
               {o.charges && (o.charges.pickupPaise + o.charges.otherPaise > 0 ? <>
                 <dt>Scrap value</dt><dd>{rupees(o.charges.valuePaise)} <span className="hint">below the minimum of {rupees(o.charges.minOrderPaise)}</span></dd>
                 <dt>Pickup charge</dt><dd>− {rupees(o.charges.pickupPaise)} <span className="hint">kept by the vendor</span></dd>

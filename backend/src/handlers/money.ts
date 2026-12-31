@@ -94,6 +94,22 @@ export const money: Record<string, Handler> = {
     await logVendorTx(ctx.db, { vendorId, kind: 'trial_extended', actor: ctx.actor, plan: 'Trial', startsAt: from, endsAt: to, note: `+${days} days: ${reason.trim()}` });
     await audit(ctx.db, ctx.actor, 'Trial extended', `${vendorId}: +${days} days, now ends ${to.toISOString().slice(0, 10)}, ${reason.trim()}`);
   }),
+  /** Adds days to a paid plan. A lapsed vendor starts again from today. Trial has its own button (extendTrial). */
+  'plans.extendSubscription': h('plans.edit', async (ctx, vendorId: string, days: number, reason: string) => {
+    const v = (await ctx.db.query('select * from vendors where id = $1 for update', [vendorId])).rows[0]; if (!v) throw notFound(vendorId);
+    need(v.sub !== 'Trial', 'This vendor is in Trial. Use Extend trial.');
+    need(v.sub !== 'Free', 'This vendor is on the free tier and has no plan to extend.');
+    need(v.kyc === 'Approved', 'Only an approved vendor can get more subscription time.');
+    need(Number.isInteger(days) && days >= 1 && days <= 365, 'Extend by a whole number of days, 1 to 365.');
+    need(reason?.trim(), 'Give a reason. It is kept in the audit log.');
+    const running = v.plan_ends && new Date(v.plan_ends) > new Date();
+    const from = running ? new Date(v.plan_ends) : new Date();
+    const to = new Date(from.getTime() + days * 86400000);
+    // A plan still running keeps its start date; a lapsed one starts again now.
+    await ctx.db.query(`update vendors set plan_ends = $2, sub = 'Active', plan_started_at = case when $3 then coalesce(plan_started_at, now()) else now() end where id = $1`, [vendorId, to, !!running && v.sub === 'Active']);
+    await logVendorTx(ctx.db, { vendorId, kind: 'plan_extended', actor: ctx.actor, plan: v.plan_name, startsAt: from, endsAt: to, note: `+${days} days: ${reason.trim()}` });
+    await audit(ctx.db, ctx.actor, 'Subscription extended', `${vendorId}: +${days} days, now ends ${to.toISOString().slice(0, 10)}, ${reason.trim()}`);
+  }),
 
   'payments.list': h('payments.view', (ctx, p) => {
     const where: string[] = [], params: unknown[] = [];

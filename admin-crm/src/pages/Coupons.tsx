@@ -4,9 +4,21 @@ import { repo } from '../data/repo';
 import type { Coupon } from '../data/types';
 import { when } from '../format';
 import { Badge, ErrorBox, Modal, PageHead, Skeleton } from '../components/ui';
+import { CustomerCoupons } from './CustomerCoupons';
 
-/** Vendor subscription coupons: free subscription time. Scrapwale has no customer coupons. */
+/** Two kinds: vendor coupons (free subscription time) and customer coupons (a bonus the vendor pays the customer). */
 export function CouponsPage() {
+  const [tab, setTab] = useState<'vendor' | 'customer'>('vendor');
+  return <>
+    <div className="row" role="tablist" style={{ marginBottom: 8 }}>
+      <button role="tab" aria-selected={tab === 'vendor'} className={`btn ${tab === 'vendor' ? 'primary' : ''}`} onClick={() => setTab('vendor')}>Vendor coupons</button>
+      <button role="tab" aria-selected={tab === 'customer'} className={`btn ${tab === 'customer' ? 'primary' : ''}`} onClick={() => setTab('customer')}>Customer coupons</button>
+    </div>
+    {tab === 'vendor' ? <VendorCoupons /> : <><PageHead title="Customer coupons" sub="A bonus on top of the scrap money, paid to the customer by the vendor" /><CustomerCoupons /></>}
+  </>;
+}
+
+function VendorCoupons() {
   const qc = useQueryClient();
   const [edit, setEdit] = useState<Coupon | null>(null);
   const [give, setGive] = useState<Coupon | null>(null);

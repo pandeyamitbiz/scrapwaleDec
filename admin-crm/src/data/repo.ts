@@ -1,7 +1,7 @@
 import type { OrderProof, PickupPhoto,
   AuditEntry, Category, City, NotificationTemplate, Role, Customer, Dashboard, Deletion, FeePlan, PlanUsage, Health, Lead, ListParams, Order,
   InvoiceView, Page, CopyPricesResult, PriceChange, Segment, CorrectedLine, DisputeOutcome, EligibleVendor, Payment, PriceMatrix, Rating, Settings, Staff, StaffMember, AuditFilterOptions,
-  Vendor, VendorPatch, VendorPriceRow, VendorTx, CustomerPatch, RatingPerson, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, ItemRequest,
+  Vendor, VendorPatch, VendorPriceRow, VendorTx, CustomerPatch, RatingPerson, Zone, Pincode, ZoneResolution, Coupon, CouponRedemption, CustomerCoupon, CustomerCouponUse, CustomerTx, ItemRequest,
   GeoDistrict, GeoLoadReport, GeoLookup, GeoPincode,
 } from './types';
 
@@ -87,6 +87,8 @@ export interface Repo {
   };
   customers: {
     list(p: ListParams): Promise<Page<Customer>>;
+    /** Coupons applied and bonuses earned by one customer, newest first. Filter: kind. */
+    transactions(customerId: string, p: ListParams): Promise<Page<CustomerTx>>;
     /** Changes only the fields given. A new mobile number moves the person's sign-in, both profiles and open orders. Needs customers.edit. Audited. */
     update(id: string, patch: CustomerPatch): Promise<void>;
     /** Blocks or unblocks the person (both profiles and their sign-in). A reason is needed to block. Returns how many pickups are still open. Audited. */
@@ -158,6 +160,12 @@ export interface Repo {
     redeemFor(couponId: string, vendorId: string): Promise<{ endsAt: string; freeDays: number }>;
     redemptions(couponId?: string): Promise<CouponRedemption[]>;
   };
+  /** Customer bonus coupons (permission coupons.manage). Used up only when a pickup is completed. */
+  customerCoupons: {
+    list(): Promise<CustomerCoupon[]>;
+    save(c: Pick<CustomerCoupon, 'id' | 'code' | 'bonusPaise' | 'minValuePaise' | 'categoryIds' | 'maxUses' | 'validTo' | 'active' | 'note'>): Promise<void>;
+    uses(couponId?: string): Promise<CustomerCouponUse[]>;
+  };
   templates: { list(): Promise<NotificationTemplate[]>; save(t: NotificationTemplate): Promise<void> };
   roles: { list(): Promise<Role[]>; save(r: Role): Promise<void>; /** Roles are switched off, never deleted. Refused while active staff hold the role. */ setActive(id: string, active: boolean): Promise<void> };
   plans: {
@@ -172,6 +180,8 @@ export interface Repo {
     changeVendorPlan(vendorId: string, planId: string, reason: string): Promise<void>;
     /** Adds 1 to 90 days to a vendor who is in Trial. Needs a reason. Not allowed in any other plan state. */
     extendTrial(vendorId: string, days: number, reason: string): Promise<void>;
+    /** Adds 1 to 365 days to a paid plan (Active or Grace), or restarts a lapsed one from today. Not for Trial or Free. Needs a reason; logged as a transaction. */
+    extendSubscription(vendorId: string, days: number, reason: string): Promise<void>;
   };
   payments: {
     /** Filters: status, plan (a fee plan name), from and to (yyyy-mm-dd, both days included). */
@@ -310,7 +320,7 @@ export const httpRepo = {
     ? async (id: string, kind: string, file: Blob) => (await post<{ result: { kyc: string } }>(`/v1/admin/vendors/${encodeURIComponent(id)}/kyc/${kind}`, null, file)).result
     : (...args: unknown[]) => call(`vendors.${m}`, ...args)) }), ratings: namespace('ratings'), customers: namespace('customers'),
   catalog: new Proxy({ cities: () => cityNames } as object, { get: (t, m: string) => (m === 'cities' ? (t as any).cities : (...args: unknown[]) => call(`catalog.${m}`, ...args)) }),
-  zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), templates: namespace('templates'), roles: namespace('roles'),
+  zones: namespace('zones'), pincodes: namespace('pincodes'), coupons: namespace('coupons'), customerCoupons: namespace('customerCoupons'), templates: namespace('templates'), roles: namespace('roles'),
   plans: namespace('plans'), payments: namespace('payments'), leads: namespace('leads'), deletions: namespace('deletions'), staff: namespace('staff'),
   audit: namespace('audit'), itemRequests: namespace('itemRequests'), settings: namespace('settings'), secrets: namespace('secrets'), razorpay: namespace('razorpay'), notifications: namespace('notifications'), alerts: namespace('alerts'), prices: namespace('prices'), vrates: namespace('vrates'), geo: namespace('geo'),
 } as unknown as Repo;

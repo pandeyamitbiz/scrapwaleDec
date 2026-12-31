@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { chargeFor, chargeView, orderRule } from '../charges.js';
+import { couponForBooking, ruleText } from '../bonus.js';
 import { HttpError, bad, pool, tx, type Db } from '../db.js';
 import { OPEN_STATES, addEvent, createOrder, matchOrder, radiusKm, unmatchedOrders, vendorsInRange } from '../matching.js';
 import { emitToVendor } from '../notifications/emit.js';
@@ -48,6 +49,7 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
   const rule = orderRule(o), charge = weighed ? { pickup: o.pickup_charge_paise as number, other: o.other_charge_paise as number } : chargeFor(rule, o.estimate_paise);
   const value = weighed ? items.reduce((s, i) => s + Math.round((i.actual_kg ?? 0) * i.rate_paise), 0) : o.estimate_paise as number;
   const est = chargeFor(rule, o.estimate_paise);
+  const couponRule = o.coupon_id ? await ruleText(db, (await db.query('select * from customer_coupons where id = $1', [o.coupon_id])).rows[0]) : null;
   return {
     id: o.id, segment: o.segment, status: appStatus(o.status), raw: o.status, photos,
     waitLeftS: left, waitTotalS: total, adminReview: adminReview || (searching && left === 0),
@@ -57,7 +59,8 @@ export async function orderView(db: Db, o: any, cancelUntil: string) {
     vendors, vendorPhone, canReschedule: o.status === 'Scheduled', unassigned, needsRates: o.handled_by === 'Admin' && OPEN_STATES.includes(o.status),
     lines: items.map((i) => ({ subtypeId: i.subtype_id, name: i.subtype, category: i.category, kg: i.est_kg, ratePaise: i.rate_paise, unit: i.unit ?? 'kg', actualKg: weighed ? i.actual_kg : null })),
     charges: chargeView(rule, value, charge),
-    estimatePaise: o.estimate_paise - est.pickup - est.other, totalPaise: done ? o.total_paise : null,
+    coupon: o.coupon_code ? { code: o.coupon_code, rule: couponRule, bonusPaise: weighed ? o.bonus_paise : null, earned: done ? o.bonus_paise > 0 : null } : null,
+    estimatePaise: o.estimate_paise - est.pickup - est.other, totalPaise: done ? o.total_paise : null, receivesPaise: done ? o.total_paise + o.bonus_paise : null,
     canCancel: canCancel(o.status, cancelUntil),
     cancelReason: o.cancel_reason ?? null, cancelNote: o.cancel_note ?? null, rating: stars,
   };
@@ -162,17 +165,32 @@ export function orderRoutes(app: FastifyInstance) {
     const city = await bookingCity(db, addr);
     if (!city) throw new HttpError(422, 'We are not taking pickups at this address right now.', 'not_served');
 
+    // A coupon is checked now, so the customer knows before booking. It is used up only when the pickup is completed.
+    const couponCode = text(b.couponCode, 30);
+    const coupon = couponCode ? await couponForBooking(db, couponCode, profile.id) : null;
     const id = await createOrder(db as any, {
       customerId: profile.id, items, pincode: addr.pincode, city, area: addr.area ?? undefined, lat: addr.lat, lng: addr.lng, slot: slot?.label, actor: 'Customer', matchNow: false,
     });
     await db.query(
       `update orders set slot_at = $2, address_id = $3, address_label = $4, address_line = $5, client_ref = $6 where id = $1`,
       [id, slot?.at ?? null, addr.id, addr.label, addr.line, ref]);
+    if (coupon) {
+      await db.query('update orders set coupon_id = $2, coupon_code = $3 where id = $1', [id, coupon.id, coupon.code]);
+      await db.query(`insert into customer_transactions (customer_id, kind, order_id, coupon_code, actor, note) values ($1,'coupon_applied',$2,$3,'Customer',$4)`, [profile.id, id, coupon.code, await ruleText(db, coupon)]);
+    }
     return { id, fresh: !slot };
    });
    if (fresh) await tx((db) => matchOrder(db, id)).catch((e) => req.log.error({ err: e, order: id }, 'matching failed, will be retried'));
    return orderView(pool, (await pool.query('select * from orders where id = $1', [id])).rows[0], await cancelUntil(pool));
   });
+
+  /** Is this coupon good for me right now, and what is it worth? The app calls it when the customer types a code. Nothing is used up. */
+  app.post('/v1/customer/coupons/check', async (req) => tx(async (db) => {
+    const b = body(req);
+    const profile = await requireProfile(db, req, segmentOf(b.segment));
+    const c = await couponForBooking(db, text(b.code, 30), profile.id);
+    return { code: c.code, bonusPaise: c.bonus_paise, minValuePaise: c.min_value_paise, rule: await ruleText(db, c) };
+  }));
 
   app.post('/v1/customer/orders/:id/cancel', async (req) => tx(async (db) => {
     const o = await own(db, req);
