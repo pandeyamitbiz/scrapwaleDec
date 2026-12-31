@@ -40,37 +40,40 @@ export function ChangePlanDialog({ vendor, onClose, onDone }: { vendor: Vendor; 
   );
 }
 
-/** Adds days to a trial. Only a vendor in Trial can be extended. */
-export function ExtendTrialDialog({ vendor, onClose, onDone }: { vendor: Vendor; onClose(): void; onDone(): Promise<unknown> | void }) {
-  const [days, setDays] = useState('7');
+/** Adds days to a trial (only a vendor in Trial) or to a paid plan (Active, Grace or lapsed). Each one is logged as a transaction. */
+export function ExtendTrialDialog({ vendor, onClose, onDone, paid = false }: { vendor: Vendor; onClose(): void; onDone(): Promise<unknown> | void; paid?: boolean }) {
+  const [days, setDays] = useState(paid ? '30' : '7');
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const n = Number(days);
+  const n = Number(days), max = paid ? 365 : 90, what = paid ? 'subscription' : 'trial';
   async function go() {
-    if (!/^\d+$/.test(days.trim())) return setErr('Days must be a whole number, 1 to 90.');
+    if (!/^\d+$/.test(days.trim())) return setErr(`Days must be a whole number, 1 to ${max}.`);
     setBusy(true); setErr('');
-    try { await repo.plans.extendTrial(vendor.id, n, reason); await onDone(); onClose(); }
+    try { await (paid ? repo.plans.extendSubscription : repo.plans.extendTrial)(vendor.id, n, reason); await onDone(); onClose(); }
     catch (e) { setErr((e as Error).message); setBusy(false); }
   }
-  const newEnd = vendor.planEnds && Number.isInteger(n) && n > 0 ? new Date(+new Date(vendor.planEnds) + n * 86400000).toISOString() : null;
+  const running = !!vendor.planEnds && +new Date(vendor.planEnds) > Date.now();
+  const base = running || !paid ? vendor.planEnds : new Date().toISOString();
+  const newEnd = base && Number.isInteger(n) && n > 0 ? new Date(+new Date(base) + n * 86400000).toISOString() : null;
   return (
-    <Modal title={`Extend trial for ${vendor.shop}`} onClose={onClose}>
-      <p className="small">Trial now ends {vendor.planEnds ? day(vendor.planEnds) : 'on an unknown date'}.{newEnd && <> It will end <b>{day(newEnd)}</b>.</>}</p>
-      <div className="field"><label htmlFor="et-days">Extra days (1 to 90)</label>
+    <Modal title={`Extend ${what} for ${vendor.shop}`} onClose={onClose}>
+      <p className="small">{paid && !running ? <>The plan ended {vendor.planEnds ? day(vendor.planEnds) : 'on an unknown date'}. Extra days count from today and the vendor gets pickups again.</>
+        : <>The {what} now ends {vendor.planEnds ? day(vendor.planEnds) : 'on an unknown date'}.</>}{newEnd && <> It will end <b>{day(newEnd)}</b>.</>}</p>
+      <div className="field"><label htmlFor="et-days">Extra days (1 to {max})</label>
         <input id="et-days" className="input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} autoFocus /></div>
-      <div className="field"><label htmlFor="et-why">Reason (kept in the audit log)</label>
+      <div className="field"><label htmlFor="et-why">Reason (kept in the audit log and the vendor's transactions)</label>
         <textarea id="et-why" className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
       {err && <div className="banner err" role="alert">{err}</div>}
       <div className="actions"><button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Extend trial'}</button></div>
+        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : `Extend ${what}`}</button></div>
     </Modal>
   );
 }
 
 export function SubscriptionsPage() {
   const qc = useQueryClient();
-  const [dlg, setDlg] = useState<{ kind: 'plan' | 'trial'; v: Vendor } | null>(null);
+  const [dlg, setDlg] = useState<{ kind: 'plan' | 'trial' | 'paid'; v: Vendor } | null>(null);
   const plans = useQuery({ queryKey: ['plans'], queryFn: () => repo.plans.list() });
   const usage = useQuery({ queryKey: ['plan-usage'], queryFn: () => repo.plans.usage() });
   const refresh = () => qc.invalidateQueries();
@@ -86,6 +89,8 @@ export function SubscriptionsPage() {
         <button className="btn sm" disabled={v.sub === 'Free'} onClick={() => setDlg({ kind: 'plan', v })} aria-label={`Change plan for ${v.shop}`}>Change plan</button>
         <button className="btn sm" disabled={v.sub !== 'Trial' || (v.kyc !== 'Approved' && !v.trialStartedAt)} title={v.sub !== 'Trial' ? 'Only vendors in Trial can be extended' : v.kyc !== 'Approved' && !v.trialStartedAt ? 'The trial starts when KYC is approved' : undefined}
           onClick={() => setDlg({ kind: 'trial', v })} aria-label={`Extend trial for ${v.shop}`}>Extend trial</button>
+        <button className="btn sm" disabled={v.sub === 'Trial' || v.sub === 'Free' || v.kyc !== 'Approved'} title={v.sub === 'Trial' ? 'In Trial: use Extend trial' : v.sub === 'Free' ? 'The free tier has no plan to extend' : v.kyc !== 'Approved' ? 'Only an approved vendor' : undefined}
+          onClick={() => setDlg({ kind: 'paid', v })} aria-label={`Extend subscription for ${v.shop}`}>Extend subscription</button>
       </div>) },
   ];
   const names = (plans.data ?? []).map((p) => p.name);
@@ -105,6 +110,7 @@ export function SubscriptionsPage() {
         ]} />
       {dlg?.kind === 'plan' && <ChangePlanDialog vendor={dlg.v} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg?.kind === 'trial' && <ExtendTrialDialog vendor={dlg.v} onClose={() => setDlg(null)} onDone={refresh} />}
+      {dlg?.kind === 'paid' && <ExtendTrialDialog paid vendor={dlg.v} onClose={() => setDlg(null)} onDone={refresh} />}
     </>
   );
 }

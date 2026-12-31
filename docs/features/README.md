@@ -14,3 +14,4 @@ One file per feature: `docs/features/<feature-slug>.md` (10–20 lines). Written
 - [CRM vendor transactions and fixes](crm-vendor-transactions.md): transaction log, true plan dates, admin KYC upload, rating filters, customer edit; built, not deployed
 - [Pickup charge and customer block](pickup-charge-and-customer-block.md): minimum order value, what the vendor keeps, blocking a customer
 - [City, zone, pincode and 5 km radius](city-radius-matching.md): who gets an order, one city per vendor, delete rules; built, not deployed
+- [Customer coupons, extensions, transactions](customer-coupons-and-extensions.md): vendor-paid customer bonus, extend trial/subscription, customer log; built, not deployed, apps not done

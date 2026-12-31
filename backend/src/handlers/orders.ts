@@ -1,4 +1,5 @@
 import { chargeFor, orderRule } from '../charges.js';
+import { refreshBonus, settleBonus } from '../bonus.js';
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Handler } from '../rpc.js';
 import { radiusM } from '../vendor/proof.js';
@@ -137,6 +138,8 @@ export const orders: Record<string, Handler> = {
     }
     const resolution = { outcome, note, by: ctx.actor, at: new Date().toISOString(), totalBeforePaise: before, totalPaise: total };
     await ctx.db.query(`update orders set status = 'Completed', total_paise = $2, resolution = $3 where id = $1`, [id, total, JSON.stringify(resolution)]);
+    await refreshBonus(ctx.db, id);
+    await settleBonus(ctx.db, id, ctx.actor);
     await addEvent(ctx.db, id, `Dispute resolved: ${outcome}`, ctx.actor, note);
     await audit(ctx.db, ctx.actor, 'Dispute resolved', `${id}: ${outcome}${outcome === 'Set corrected weights' ? `, total now ${total}` : ''}`);
   }),

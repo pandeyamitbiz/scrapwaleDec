@@ -19,6 +19,8 @@ export interface Order {
   /** What the customer receives, after charges. */
   totalPaise?: number;
   /** Set when a minimum order value applied to this order. The vendor keeps the charges. Zero amounts mean the order met the minimum. */
+  /** The customer's bonus coupon. The vendor pays the bonus with the scrap money. Settled = the pickup is done and the coupon is used up. */
+  couponCode?: string; bonusPaise?: number; bonusSettled?: boolean;
   charges?: { minOrderPaise: number; valuePaise: number; pickupPaise: number; otherPaise: number; otherLabel: string };
   items: OrderItem[]; events: OrderEvent[]; disputeReason?: string;
   /** Pickup pin and the price zone it was given. Rates above are a snapshot of this zone's price at booking. */
@@ -98,11 +100,11 @@ export interface Vendor {
   /** True while the vendor gets no new orders: setup fee unpaid, or KYC not sent. */
   pending: boolean;
 }
-export type VendorTxKind = 'trial_started' | 'trial_extended' | 'plan_paid' | 'setup_fee_paid' | 'setup_fee_waived' | 'payment_failed' | 'refund' | 'coupon' | 'plan_changed' | 'plan_grace' | 'plan_expired';
+export type VendorTxKind = 'trial_started' | 'trial_extended' | 'plan_extended' | 'plan_paid' | 'setup_fee_paid' | 'setup_fee_waived' | 'payment_failed' | 'refund' | 'coupon' | 'plan_changed' | 'plan_grace' | 'plan_expired' | 'customer_bonus';
 /** One line of a vendor's transaction log. `startsAt` to `endsAt` is the time it covers. */
 export interface VendorTx {
   id: number; at: string; kind: VendorTxKind; plan?: string; amountPaise?: number; gstPaise?: number; paymentId?: string; invoice?: string; method?: string;
-  startsAt?: string; endsAt?: string; actor: string; note?: string;
+  startsAt?: string; endsAt?: string; actor: string; note?: string; orderId?: string;
 }
 /** Fields an admin can change on a vendor. Leave a key out to keep it. */
 export interface VendorPatch {
@@ -168,6 +170,14 @@ export interface Coupon {
   id: string; code: string; kind: 'vendor_subscription'; freeDays: number; maxUses: number; used: number;
   validFrom: string; validTo?: string; active: boolean; note: string; createdBy: string; createdAt: string;
 }
+/** A bonus coupon for customers: extra money the vendor pays the customer with the scrap money. Scrapwale pays nothing. */
+export interface CustomerCoupon {
+  id: string; code: string; bonusPaise: number; minValuePaise: number; categoryIds: string[]; categories: string[]; maxUses: number; used: number; inUse: number;
+  validFrom: string; validTo?: string; active: boolean; note: string; createdBy: string; createdAt: string;
+}
+export interface CustomerCouponUse { id: number; couponCode: string; customerId: string; customer: string; orderId: string; bonusPaise: number; at: string }
+export type CustomerTxKind = 'coupon_applied' | 'coupon_not_earned' | 'bonus_earned';
+export interface CustomerTx { id: number; at: string; kind: CustomerTxKind; orderId?: string; couponCode?: string; amountPaise?: number; vendorId?: string; actor: string; note?: string }
 export interface CouponRedemption { id: number; couponCode: string; vendorId: string; vendor: string; at: string; by: string; endsBefore?: string; endsAfter: string }
 /** One row of a vendor's own price list, with what we pay-out price is in the vendor's first service pincode zone. */
 export interface VendorPriceRow { subtypeId: string; category: string; subtype: string; vendorPaise?: number; ourPaise?: number }

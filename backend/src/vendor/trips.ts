@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bad, HttpError, pool, tx, type Db } from '../db.js';
 import { addEvent, matchOrder, respondOffer, setting } from '../matching.js';
 import { chargeFor, chargeView, orderRule, restOfOrder } from '../charges.js';
+import { refreshBonus, settleBonus } from '../bonus.js';
 import { nearOrder } from './proof.js';
 import { emitToCustomerOf } from '../notifications/emit.js';
 import { body, requireCanReceive, requireVendor, sweepSubscriptions, text } from './common.js';
@@ -60,6 +61,8 @@ async function view(db: Db, a: any, o: any, t: any) {
     slot: o.slot, createdAt: new Date(o.created_at).toISOString(),
     estimatePaise: sent ? worth('est_kg') : pays, totalPaise: sent ? pays : null,
     charges: chargeView(rule, value, charge),
+    // Extra money from the customer's coupon. The vendor pays it with the scrap money; it is known once the scrap is weighed.
+    bonusPaise: t?.bonus_paise ?? 0, bonusCode: o.coupon_code ?? null,
     // Lets the app work out the charge while the vendor is still typing weights.
     chargeRule: { minOrderPaise: rule.minPaise, pickupPaise: rule.pickupPaise, otherPaise: rule.otherPaise, restPaise: rest },
     items: items.map((i) => ({ idx: i.idx, subtypeId: i.subtype_id, categoryId: i.category_id, category: i.category, subtype: i.subtype, estKg: i.est_kg, actualKg: weighed ? i.actual_kg : null, ratePaise: i.rate_paise, unit: i.unit })),
@@ -83,6 +86,7 @@ async function syncOrder(db: Db, orderId: string) {
   const total = status === 'Completed' ? sum('total_paise') : null;
   await db.query('update orders set status = $2, total_paise = coalesce($3, total_paise), pickup_charge_paise = $4, other_charge_paise = $5 where id = $1', [orderId, status, total, sum('pickup'), sum('other')]);
   const type = ({ Enroute: 'order.enroute', Arrived: 'order.arrived', Verifying: 'order.verifying', Completed: 'order.completed' } as const)[status as 'Enroute'];
+  if (status === 'Completed' && o.status !== 'Completed') await settleBonus(db, orderId, 'System');
   if (type && status !== o.status) await emitToCustomerOf(db, orderId, type, status);
 }
 
@@ -214,6 +218,7 @@ export function tripRoutes(app: FastifyInstance) {
     await setStage(db, a.id, 'verifying', total - kept);
     await db.query('update vendor_trips set pickup_charge_paise = $2, other_charge_paise = $3 where assignment_id = $1', [a.id, c.pickup, c.other]);
     await addEvent(db, o.id, `${v.shop} weighed the scrap`, `vendor ${v.id}`, kept ? `₹${total / 100}, minus charges ₹${kept / 100}, customer gets ₹${(total - kept) / 100}` : `₹${total / 100}`);
+    await refreshBonus(db, o.id);
     await syncOrder(db, o.id);
   });
 

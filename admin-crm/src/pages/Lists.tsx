@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '../data/repo';
 import { useAuth } from '../auth';
-import type { AuditEntry, Customer, CustomerPatch, Deletion, Lead, ListParams, Payment } from '../data/types';
+import type { AuditEntry, Customer, CustomerPatch, CustomerTx, CustomerTxKind, Deletion, Lead, ListParams, Payment } from '../data/types';
 import { ago, rupees, when } from '../format';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, ConfirmDialog, ErrorBox, KycBadge, Modal, PageHead } from '../components/ui';
@@ -59,6 +60,7 @@ export function CustomersPage() {
   const [block, setBlock] = useState<Customer | null>(null);
   const [openLeft, setOpenLeft] = useState<{ c: Customer; n: number } | null>(null);
   const [reset, setReset] = useState<Customer | null>(null);
+  const [txs, setTxs] = useState<Customer | null>(null);
   const [tick, setTick] = useState(0);
   const [newPin, setNewPin] = useState<string | null>(null);
   const cols: Column<Customer>[] = [
@@ -71,6 +73,7 @@ export function CustomersPage() {
     { key: 'pin', header: 'Order PIN', render: (c) => <PinCell c={c} onReset={() => setReset(c)} /> },
     { key: 'status', header: 'Status', render: (c) => <><Badge tone={c.status === 'Active' ? 'good' : 'bad'}>{c.status === 'Active' ? 'Active' : 'Blocked'}</Badge>{c.blockedReason && <div className="muted small" title={c.blockedAt && `${c.blockedBy ?? ''} ${when(c.blockedAt)}`}>{c.blockedReason}</div>}</> },
     { key: 'joinedAt', header: 'Joined', sortable: true, render: (c) => <span className="muted small">{when(c.joinedAt)}</span> },
+    { key: 'tx', header: '', className: 'right', render: (c) => <button className="btn sm" aria-label={`Transactions of ${c.name}`} onClick={() => setTxs(c)}>Transactions</button> },
     ...(can('customers.edit') ? [{ key: 'act', header: '', className: 'right', render: (c: Customer) => <div className="row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
       <button className="btn sm" aria-label={`Edit ${c.name}`} onClick={() => setEdit(c)}>Edit</button>
       <button className={`btn sm ${c.status === 'Active' ? 'danger' : ''}`} aria-label={`${c.status === 'Active' ? 'Block' : 'Unblock'} ${c.name}`} onClick={() => setBlock(c)}>{c.status === 'Active' ? 'Block' : 'Unblock'}</button></div> }] : []),
@@ -93,12 +96,33 @@ export function CustomersPage() {
           onConfirm={async () => { await repo.customers.setBlocked(block.id, false); setTick((t) => t + 1); }} onClose={() => setBlock(null)} />)}
       {openLeft && <Modal title={`${openLeft.c.name} is blocked`} onClose={() => setOpenLeft(null)}>
         <p>{openLeft.n} open {openLeft.n === 1 ? 'pickup is' : 'pickups are'} still running. Search {openLeft.c.phone} in Orders to cancel {openLeft.n === 1 ? 'it' : 'them'}. If a pickup goes ahead, the customer cannot see their PIN in the app, so show it from this page.</p></Modal>}
+      {txs && <CustomerTransactions customer={txs} onClose={() => setTxs(null)} />}
       {edit && <EditCustomerDialog c={edit} onDone={() => setTick((t) => t + 1)} onClose={() => setEdit(null)} />}
       {reset && <ConfirmDialog title={`Give ${reset.name} a new order PIN?`} confirmLabel="Reset PIN"
         body="The old PIN stops working at once. The customer sees the new one in their app. Use this only if the PIN was shared by mistake."
         onConfirm={async () => { const r = await repo.customers.resetPin(reset.id); setNewPin(r.pin); setTick((t) => t + 1); }} onClose={() => setReset(null)} />}
       {newPin && <Modal title="New order PIN" onClose={() => setNewPin(null)}><p className="mono" style={{ fontSize: 28 }}>{newPin}</p><p className="hint">The customer now sees this PIN in the app.</p></Modal>}
     </>
+  );
+}
+
+const CTX_LABEL: Record<CustomerTxKind, string> = { coupon_applied: 'Coupon added to a pickup', coupon_not_earned: 'Coupon not earned', bonus_earned: 'Bonus earned' };
+
+/** Coupons a customer added to pickups, and the bonuses they earned (paid to them by the vendor). */
+function CustomerTransactions({ customer, onClose }: { customer: Customer; onClose(): void }) {
+  const cols: Column<CustomerTx>[] = [
+    { key: 'at', header: 'Date', sortable: true, render: (t) => <span className="small">{when(t.at)}</span> },
+    { key: 'kind', header: 'What happened', render: (t) => <><Badge tone={t.kind === 'bonus_earned' ? 'good' : t.kind === 'coupon_not_earned' ? 'warn' : 'info'}>{CTX_LABEL[t.kind]}</Badge>{t.note && <div className="muted small">{t.note}</div>}</> },
+    { key: 'couponCode', header: 'Coupon', render: (t) => t.couponCode ? <span className="mono">{t.couponCode}</span> : <span className="muted">-</span> },
+    { key: 'orderId', header: 'Pickup', render: (t) => t.orderId ? <Link to={`/orders/${t.orderId}`}>{t.orderId}</Link> : <span className="muted">-</span> },
+    { key: 'amountPaise', header: 'Bonus', sortable: true, className: 'right', render: (t) => t.amountPaise === undefined ? <span className="muted">-</span> : rupees(t.amountPaise) },
+  ];
+  return (
+    <Modal title={`Transactions of ${customer.name}`} onClose={onClose}>
+      <DataTable name={`customer-tx-${customer.id}`} columns={cols} fetch={(p) => repo.customers.transactions(customer.id, p)} searchPlaceholder="Search coupon or pickup"
+        filters={[{ key: 'kind', label: 'Type', options: Object.keys(CTX_LABEL), labels: CTX_LABEL }]} empty="No coupons used yet." />
+      <div className="actions"><button className="btn" onClick={onClose}>Close</button></div>
+    </Modal>
   );
 }
 

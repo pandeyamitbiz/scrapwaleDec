@@ -282,11 +282,11 @@ function StarsHistogram({ rows }: { rows: Rating[] }) {
 }
 
 const TX_LABEL: Record<VendorTxKind, string> = {
-  trial_started: 'Trial started', trial_extended: 'Trial extended', plan_paid: 'Plan payment', setup_fee_paid: 'Setup fee payment', setup_fee_waived: 'Setup fee waived',
+  trial_started: 'Trial started', trial_extended: 'Trial extended', plan_extended: 'Subscription extended', customer_bonus: 'Customer bonus paid', plan_paid: 'Plan payment', setup_fee_paid: 'Setup fee payment', setup_fee_waived: 'Setup fee waived',
   payment_failed: 'Payment failed', refund: 'Refund', coupon: 'Coupon used', plan_changed: 'Plan changed', plan_grace: 'Plan ended, grace days', plan_expired: 'Plan expired',
 };
 const TX_KINDS = Object.keys(TX_LABEL) as VendorTxKind[];
-const txTone = (k: VendorTxKind) => (k === 'plan_paid' || k === 'setup_fee_paid' ? 'good' : k === 'payment_failed' || k === 'plan_expired' ? 'bad' : k === 'refund' || k === 'plan_grace' ? 'warn' : 'info');
+const txTone = (k: VendorTxKind) => (k === 'plan_paid' || k === 'setup_fee_paid' ? 'good' : k === 'payment_failed' || k === 'plan_expired' ? 'bad' : k === 'refund' || k === 'plan_grace' ? 'warn' : k === 'customer_bonus' ? 'mute' : 'info');
 
 /** Every trial, plan, payment, invoice, coupon and refund event of one vendor. */
 function TransactionLog({ vendor }: { vendor: Vendor }) {
@@ -294,7 +294,7 @@ function TransactionLog({ vendor }: { vendor: Vendor }) {
   const [invoice, setInvoice] = useState<string | null>(null);
   const cols: Column<VendorTx>[] = [
     { key: 'at', header: 'Date', sortable: true, render: (t) => <>{day(t.at)}<div className="muted small">{when(t.at).split(', ').pop()}</div></> },
-    { key: 'kind', header: 'What happened', render: (t) => <><Badge tone={txTone(t.kind)}>{TX_LABEL[t.kind]}</Badge>{t.note && <div className="muted small">{t.note}</div>}</> },
+    { key: 'kind', header: 'What happened', render: (t) => <><Badge tone={txTone(t.kind)}>{TX_LABEL[t.kind]}</Badge>{t.note && <div className="muted small">{t.note}</div>}{t.orderId && <div className="small"><Link to={`/orders/${t.orderId}`}>{t.orderId}</Link></div>}</> },
     { key: 'plan', header: 'Plan', render: (t) => t.plan ?? <span className="muted">-</span> },
     { key: 'amountPaise', header: 'Amount', sortable: true, className: 'right', render: (t) => t.amountPaise === undefined ? <span className="muted">-</span>
       : <>{t.kind === 'refund' ? '−' : ''}{rupees(t.amountPaise)}{t.gstPaise !== undefined && <div className="muted small">GST {rupees(t.gstPaise)}</div>}</> },
@@ -451,7 +451,7 @@ export function VendorDetailPage() {
   const { id = '' } = useParams();
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [dlg, setDlg] = useState<'approve' | 'reject' | 'take' | 'suspend' | 'reinstate' | 'plan' | 'trial' | 'waive' | null>(null);
+  const [dlg, setDlg] = useState<'approve' | 'reject' | 'take' | 'suspend' | 'reinstate' | 'plan' | 'trial' | 'paid' | 'waive' | null>(null);
   const [doc, setDoc] = useState<KycDoc | null>(null);
   const [flag, setFlag] = useState<KycDoc | null>(null);
   const [del, setDel] = useState<KycDoc | null>(null);
@@ -538,6 +538,7 @@ export function VendorDetailPage() {
           {can('plans.edit') && <div className="row" style={{ marginTop: 12 }}>
             <button className="btn sm" disabled={v.sub === 'Free'} onClick={() => setDlg('plan')}>Change plan</button>
             <button className="btn sm" disabled={v.sub !== 'Trial' || (v.kyc !== 'Approved' && !v.trialStartedAt)} title={v.sub !== 'Trial' ? 'Only vendors in Trial can be extended' : v.kyc !== 'Approved' && !v.trialStartedAt ? 'The trial starts when KYC is approved' : undefined} onClick={() => setDlg('trial')}>Extend trial</button>
+            <button className="btn sm" disabled={v.sub === 'Trial' || v.sub === 'Free' || v.kyc !== 'Approved'} title={v.sub === 'Trial' ? 'In Trial: use Extend trial' : v.sub === 'Free' ? 'The free tier has no plan to extend' : v.kyc !== 'Approved' ? 'Only an approved vendor' : undefined} onClick={() => setDlg('paid')}>Extend subscription</button>
           </div>}
           <h2 style={{ marginTop: 16 }}>Performance</h2>
           <dl className="kv">
@@ -551,6 +552,7 @@ export function VendorDetailPage() {
 
       {dlg === 'plan' && <ChangePlanDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
       {dlg === 'trial' && <ExtendTrialDialog vendor={v} onClose={() => setDlg(null)} onDone={done} />}
+      {dlg === 'paid' && <ExtendTrialDialog paid vendor={v} onClose={() => setDlg(null)} onDone={done} />}
       <VendorTabs vendor={v} tab={tab} setTab={setTab} />
       {upOpen && <UploadDocDialog vendor={v} onDone={done} onClose={() => setUpOpen(false)} />}
       {editOpen && <EditDetailsDialog vendor={v} onDone={done} onClose={() => setEditOpen(false)} />}
