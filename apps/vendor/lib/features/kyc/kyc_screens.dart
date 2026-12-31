@@ -224,7 +224,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                   label: '${p.pincode} ${p.area}',
                   selected: d.pincode == p.pincode,
                   // The shop's own pincode is served unless unticked below.
-                  onTap: () => ref.read(draftProvider.notifier).update((s) => s.copyWith(pincode: p.pincode, servicePins: {...s.servicePins, p.pincode})),
+                  onTap: () => ref.read(draftProvider.notifier).update((s) => s.copyWith(pincode: p.pincode, servicePins: inCityOf(catalog.pincodes, p.pincode, {...s.servicePins, p.pincode}))),
                 ),
             ]),
             ],
@@ -232,8 +232,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             const SizedBox(height: Sp.s4),
             Text(ref.ta('pinsL'), style: context.tt.labelMedium),
             const SizedBox(height: Sp.s2),
-            for (final g in pinGroups(catalog.pincodes).entries) ...[
-              if (pinGroups(catalog.pincodes).length > 1)
+            // A vendor works in one city: only the pincodes of the shop's own city.
+            for (final g in pinGroups(sameCity(catalog.pincodes, d.pincode)).entries) ...[
+              if (pinGroups(sameCity(catalog.pincodes, d.pincode)).length > 1)
                 Padding(padding: const EdgeInsets.only(top: Sp.s2, bottom: Sp.s1), child: Text(g.key, style: context.tt.labelSmall)),
             Wrap(spacing: Sp.s2, runSpacing: Sp.s2, children: [
               for (final p in g.value)
@@ -290,7 +291,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final catalog = ref.read(catalogProvider);
     var unserved = false;
     if (catalog.server && d.pincode.isNotEmpty) {
-      final next = d.withMapPincode({for (final p in catalog.pincodes) p.pincode});
+      final mapped = d.withMapPincode({for (final p in catalog.pincodes) p.pincode});
+      final next = mapped.copyWith(servicePins: inCityOf(catalog.pincodes, mapped.pincode, mapped.servicePins));
       unserved = next.pincode.isEmpty;
       ref.read(draftProvider.notifier).update((_) => next);
     }

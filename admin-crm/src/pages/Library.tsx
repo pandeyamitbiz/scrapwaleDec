@@ -132,7 +132,7 @@ export function CitiesPage() {
       </div>
       {edit && <CityDialog city={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onDone={refresh} />}
       {del && <ConfirmDialog title={`Delete ${del.name}?`} danger confirmLabel="Delete city"
-        body={<>This removes the city for good. It only works when no zones, pincodes, vendors, customers, addresses or orders use it. If something does, you will be told what, and can switch the city to Inactive instead.</>}
+        body={<>This deletes {del.name} with all its zones, pincodes and prices, for good. Customers there can no longer book. Finished orders are kept. It is refused while a vendor has a shop there or a pickup is still open; you can switch the city to Inactive instead.</>}
         onConfirm={async () => { await repo.catalog.deleteCity(del.id); await refresh(); }} onClose={() => setDel(null)} />}
     </>
   );
@@ -166,7 +166,7 @@ export function LibraryPage() {
   const pcols: Column<GeoPincode>[] = [
     { key: 'pincode', header: 'Pincode', sortable: true, render: (p) => <span className="mono">{p.pincode}</span> },
     { key: 'area', header: 'Area (main post office)', sortable: true, render: (p) => <>{p.area}<div className="muted small">{p.offices} post offices{p.delivery ? '' : ', no delivery'}</div></> },
-    { key: 'district', header: 'District', sortable: true, render: (p) => p.district },
+    { key: 'district', header: 'District', sortable: true, render: (p) => <>{p.district}{p.alsoIn && <div className="muted small">Also listed in {p.alsoIn}</div>}</> },
     { key: 'state', header: 'State', sortable: true, render: (p) => <>{p.state}<div className="muted small">{p.region}</div></> },
     { key: 'zone', header: 'Zone', render: (p) => p.zoneName ? p.zoneName : <span className="muted small">{p.city ? 'Not in a zone' : 'No city'}</span> },
     { key: 'origin', header: 'Source', render: (p) => <>{p.origin === 'inferred' ? <span title={p.note}><Badge tone="warn">Check</Badge></span> : p.origin === 'manual' ? <Badge tone="info">Added by hand</Badge> : <Badge tone="good">India Post</Badge>}

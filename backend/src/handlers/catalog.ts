@@ -1,8 +1,7 @@
 import { audit, bad, notFound } from '../db.js';
 import { h, paged, need, type Ctx, type Handler } from '../rpc.js';
 import { loadVendors, pincodeFromRow } from '../views.js';
-import { km } from '../geo.js';
-import { CAN_RECEIVE, setting } from '../matching.js';
+import { radiusKm, setting, vendorsInRange } from '../matching.js';
 import type { Category, Zone, ZoneResolution } from '../../../admin-crm/src/data/types.js';
 
 const UNITS = ['kg', 'ton', 'pc', 'nos', 'pair', 'set', 'dozen', 'm', 'ft', 'l'];
@@ -18,6 +17,26 @@ export async function setCell(ctx: Ctx, sub: string, zone: string, seg: string, 
   return old;
 }
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** One spelling: no double or outer spaces, so "New  Delhi" and "New Delhi" are the same name. */
+export const tidy = (s: string | undefined) => (s ?? '').trim().replace(/\s+/g, ' ');
+
+/** Stops a delete while vendors have their shop there or a pickup there is still open. `vendorWhere` is on vendors v, `orderWhere` on orders. */
+async function needFree(ctx: Ctx, what: string, vendorWhere: string | null, orderWhere: string | null, args: any[]) {
+  if (vendorWhere) {
+    const vs = (await ctx.db.query(`select v.shop from vendors v where ${vendorWhere} order by v.shop`, args)).rows.map((r) => r.shop as string);
+    need(!vs.length, `${what} cannot be deleted: ${vs.length === 1 ? 'a vendor has a shop' : `${vs.length} vendors have their shop`} there (${vs.slice(0, 3).join(', ')}${vs.length > 3 ? ', ...' : ''}). Change the shop pincode of ${vs.length === 1 ? 'that vendor' : 'those vendors'} first, or switch it to Inactive.`);
+  }
+  if (orderWhere) {
+    const os = (await ctx.db.query(`select id from orders where ${orderWhere} and status not in ('Completed','Cancelled') order by created_at`, args)).rows.map((r) => r.id as string);
+    need(!os.length, `${what} cannot be deleted: ${os.length} ${os.length === 1 ? 'pickup is' : 'pickups are'} still open there (${os.slice(0, 3).join(', ')}${os.length > 3 ? ', ...' : ''}). Finish or cancel ${os.length === 1 ? 'it' : 'them'} first, or switch it to Inactive.`);
+  }
+}
+/** Deletes zone pincodes and takes them off vendors' lists. Returns how many. */
+async function dropPincodes(ctx: Ctx, where: string, args: any[]): Promise<number> {
+  await ctx.db.query(`delete from vendor_service_pincodes where pincode in (select pincode from pincodes where ${where})`, args);
+  return (await ctx.db.query(`delete from pincodes where ${where}`, args)).rowCount ?? 0;
+}
 
 async function zoneList(ctx: Ctx): Promise<Zone[]> {
   const { rows } = await ctx.db.query('select z.*, (select count(*) from pincodes p where p.zone_id = z.id)::int as n from zones z order by z.city, z.name');
@@ -108,42 +127,42 @@ export const catalog: Record<string, Handler> = {
     await auditStatus(ctx, 'Scrap item', `${cat.name} / ${name}`, was?.active, s.active ?? true);
   }),
   'catalog.saveCity': h('catalog.edit', async (ctx, c: { id: string; name: string; active: boolean }) => {
-    const name = c.name?.trim(); need(name, 'Give the city a name.');
+    const name = tidy(c.name); need(name, 'Give the city a name.');
     need(!(await ctx.db.query('select 1 from cities where id <> $1 and lower(name) = lower($2)', [c.id, name])).rowCount, 'This city already exists.');
-    const was = (await ctx.db.query('select active from cities where id = $1', [c.id])).rows[0] as { active: boolean } | undefined; const had = !!was;
-    if (had) await ctx.db.query('update cities set name = $2, active = $3 where id = $1', [c.id, name, c.active]);
+    const was = (await ctx.db.query('select name, active from cities where id = $1', [c.id])).rows[0] as { name: string; active: boolean } | undefined; const had = !!was;
+    if (had) {
+      await ctx.db.query('update cities set name = $2, active = $3 where id = $1', [c.id, name, c.active]);
+      // Zones and pincodes follow a new name by themselves. These hold it as text, and matching compares it.
+      if (was!.name !== name) for (const t of ['vendors', 'customers', 'customer_addresses', 'orders', 'leads']) await ctx.db.query(`update ${t} set city = $2 where city = $1`, [was!.name, name]);
+    }
     else await ctx.db.query('insert into cities (id, name, active) values ($1,$2,$3)', [c.id, name, c.active]);
     await audit(ctx.db, ctx.actor, had ? 'City edited' : 'City added', name);
     await auditStatus(ctx, 'City', name, was?.active, c.active);
   }),
 
-  /** Delete a city only when nothing uses it. Otherwise say what uses it, so the admin can switch it off instead. */
+  /**
+   * Delete a city with its zones, pincodes and prices. Refused while a vendor has a shop there or a pickup is still open.
+   * Finished orders, customers and saved addresses keep the city's name as text. The India Post library is not touched.
+   */
   'catalog.deleteCity': h('catalog.edit', async (ctx, id: string) => {
-    const city = (await ctx.db.query('select * from cities where id = $1', [id])).rows[0];
+    const city = (await ctx.db.query('select * from cities where id = $1 for update', [id])).rows[0];
     if (!city) throw notFound(id);
-    const uses: [string, string][] = [
-      ['zones', 'select count(*)::int n from zones where city = $1'],
-      ['pincodes', 'select count(*)::int n from pincodes where city = $1'],
-      ['vendors', 'select count(*)::int n from vendors where city = $1'],
-      ['customers', 'select count(*)::int n from customers where city = $1'],
-      ['orders', 'select count(*)::int n from orders where city = $1'],
-      ['saved addresses', 'select count(*)::int n from customer_addresses where city = $1'],
-      ['leads', 'select count(*)::int n from leads where city = $1'],
-    ];
-    const used: string[] = [];
-    for (const [label, q] of uses) { const n = (await ctx.db.query(q, [city.name])).rows[0].n as number; if (n > 0) used.push(`${n} ${label}`); }
-    need(!used.length, `${city.name} cannot be deleted: it still has ${used.join(', ')}. Switch the city to Inactive instead.`);
+    await needFree(ctx, city.name, 'v.city = $1', 'city = $1', [city.name]);
+    const pins = await dropPincodes(ctx, 'city = $1', [city.name]);
+    await ctx.db.query('delete from prices where zone_id in (select id from zones where city = $1)', [city.name]);
+    const zones = (await ctx.db.query('delete from zones where city = $1', [city.name])).rowCount;
     await ctx.db.query('delete from cities where id = $1', [id]);
-    await audit(ctx.db, ctx.actor, 'City deleted', city.name);
+    await audit(ctx.db, ctx.actor, 'City deleted', `${city.name}${zones || pins ? `, with ${zones} zones and ${pins} pincodes` : ''}`);
   }),
 
   // ---- zones (price groups) and pincodes (the service unit) ----
   'zones.list': h(['pricing.edit', 'vendors.view'], (ctx) => zoneList(ctx)),
   'zones.save': h('pricing.edit', async (ctx, z: Zone, copyFrom?: string) => {
-    const name = z.name?.trim(); need(name, 'Give the zone a name.');
+    const name = tidy(z.name); need(name, 'Give the zone a name.');
     need((await ctx.db.query('select 1 from cities where name = $1', [z.city])).rowCount, 'Pick a city.');
     need(!(await ctx.db.query('select 1 from zones where id <> $1 and city = $2 and lower(name) = lower($3)', [z.id, z.city, name])).rowCount, 'This city already has a zone with that name.');
-    const was = (await ctx.db.query('select active from zones where id = $1', [z.id])).rows[0] as { active: boolean } | undefined; const had = !!was;
+    const was = (await ctx.db.query('select city, active from zones where id = $1', [z.id])).rows[0] as { city: string; active: boolean } | undefined; const had = !!was;
+    need(!was || was.city === z.city, `This zone belongs to ${was?.city}. A zone cannot move to another city: make a new one there.`);
     if (had) await ctx.db.query('update zones set city = $2, name = $3, active = $4 where id = $1', [z.id, z.city, name, z.active]);
     else {
       await ctx.db.query('insert into zones (id, city, name, active) values ($1,$2,$3,$4)', [z.id, z.city, name, z.active]);
@@ -153,11 +172,41 @@ export const catalog: Record<string, Handler> = {
     await audit(ctx.db, ctx.actor, had ? 'Zone edited' : 'Zone added', `${z.city} / ${name}${copyFrom ? `, prices copied from ${copyFrom}` : ''}`);
     await auditStatus(ctx, 'Zone', `${z.city} / ${name}`, was?.active, z.active);
   }),
+  /** Delete a zone and its prices. Its pincodes move to another zone of the city (`moveTo`), or are deleted with it. */
+  'zones.delete': h('pricing.edit', async (ctx, id: string, moveTo?: string | null) => {
+    const zone = (await ctx.db.query('select * from zones where id = $1 for update', [id])).rows[0];
+    if (!zone) throw notFound(id);
+    let pins = 0;
+    if (moveTo) {
+      const to = (await ctx.db.query('select city from zones where id = $1 and id <> $2', [moveTo, id])).rows[0];
+      need(to && to.city === zone.city, `Pick another zone of ${zone.city}.`);
+      await needFree(ctx, zone.name, null, 'zone_id = $1', [id]);
+      pins = (await ctx.db.query('update pincodes set zone_id = $2 where zone_id = $1', [id, moveTo])).rowCount ?? 0;
+    } else {
+      await needFree(ctx, zone.name, 'v.pincode in (select pincode from pincodes where zone_id = $1)', 'zone_id = $1', [id]);
+      pins = await dropPincodes(ctx, 'zone_id = $1', [id]);
+    }
+    await ctx.db.query('delete from prices where zone_id = $1', [id]);
+    await ctx.db.query('delete from zones where id = $1', [id]);
+    await audit(ctx.db, ctx.actor, 'Zone deleted', `${zone.city} / ${zone.name}: ${pins} pincodes ${moveTo ? `moved to ${moveTo}` : 'deleted with it'}`);
+  }),
+  /** Delete a pincode from its zone. It stays in the India Post library, so it can be added again, and its city still takes orders from it. */
+  'pincodes.delete': h('pricing.edit', async (ctx, pincode: string) => {
+    const p = (await ctx.db.query('select * from pincodes where pincode = $1 for update', [String(pincode)])).rows[0];
+    if (!p) throw notFound(pincode);
+    await needFree(ctx, `Pincode ${p.pincode}`, 'v.pincode = $1', null, [p.pincode]);
+    await dropPincodes(ctx, 'pincode = $1', [p.pincode]);
+    await audit(ctx.db, ctx.actor, 'Pincode deleted', `${p.pincode} ${p.area}, ${p.city}`);
+  }),
   'pincodes.list': h(['pricing.edit', 'vendors.view'], (ctx, p) => paged(ctx, {
     select: '*', from: 'pincodes', search: ['pincode', 'area'], filters: { city: 'city', zoneId: 'zone_id', active: 'active' },
     sorts: { pincode: 'pincode', area: 'area', city: 'city' }, defaultSort: 'city, pincode', map: (rows) => rows.map(pincodeFromRow),
   }, p)),
-  'pincodes.save': h('pricing.edit', async (ctx, p: { pincode: string; city: string; area: string; lat: number; lng: number; zoneId: string; active: boolean }) => {
+  'pincodes.save': h('pricing.edit', async (ctx, p: { pincode: string; city: string; area: string; lat: number; lng: number; zoneId: string; active: boolean }, isNew?: boolean) => {
+    if (isNew) {
+      const has = (await ctx.db.query('select p.city, z.name from pincodes p join zones z on z.id = p.zone_id where p.pincode = $1', [p.pincode])).rows[0];
+      need(!has, `Pincode ${p.pincode} is already in ${has?.city} / ${has?.name}. A pincode can be in one zone only: edit that one.`);
+    }
     const was = (await ctx.db.query('select active from pincodes where pincode = $1', [p.pincode])).rows[0] as { active: boolean } | undefined;
     await savePincode(ctx, p);
     await audit(ctx.db, ctx.actor, 'Pincode saved', `${p.pincode} ${p.area}, ${p.city}`);
@@ -174,12 +223,15 @@ export const catalog: Record<string, Handler> = {
       const cells = l.split(',').map((x) => x.trim()); const row = Object.fromEntries(head.map((c, k) => [c, cells[k] ?? '']));
       return { n: i + 2, row };
     });
+    const seen = new Set<string>();
     await ctx.db.query('savepoint imp');
     for (const { n, row } of parsed) {
       try {
         const zone = (await ctx.db.query('select id from zones where city = $1 and lower(name) = lower($2)', [row.city, row.zone])).rows[0];
         need(zone, `no zone "${row.zone}" in ${row.city}`);
-        const existed = (await ctx.db.query('select 1 from pincodes where pincode = $1', [row.pincode])).rowCount;
+        const existed = (await ctx.db.query('select city from pincodes where pincode = $1', [row.pincode])).rows[0];
+        need(!seen.has(row.pincode), `pincode ${row.pincode} is in the file twice`); seen.add(row.pincode);
+        need(!existed || existed.city === row.city, `pincode ${row.pincode} is already in ${existed?.city}`);
         await savePincode(ctx, { pincode: row.pincode, city: row.city, area: row.area, lat: Number(row.lat), lng: Number(row.lng), zoneId: zone.id, active: true });
         if (existed) updated++; else added++;
       } catch (e) { errors.push(`Row ${n}: ${(e as Error).message}`); }
@@ -188,16 +240,16 @@ export const catalog: Record<string, Handler> = {
     await audit(ctx.db, ctx.actor, 'Pincodes imported', `${added} added, ${updated} changed`);
     return { added, updated, errors, saved: true };
   }),
-  /** Try a pincode: its zone, and which vendors serve it and could take an order now (nearest the pincode centre first). */
+  /** Try a pincode: its zone, and which vendors are in range of its centre and could take an order now, nearest first. */
   'pincodes.resolve': h(['pricing.edit', 'orders.view'], async (ctx, pincode: string): Promise<ZoneResolution> => {
     const row = (await ctx.db.query('select * from pincodes where pincode = $1', [String(pincode).trim()])).rows[0];
     const holdMin = await setting(ctx.db, 'price_hold_min', 30);
     if (!row) return { why: `Pincode ${pincode} is not in any zone. An order from here goes to an admin.`, holdMin, vendors: [] };
     const zone = (await zoneList(ctx)).find((z) => z.id === row.zone_id);
-    const vs = await loadVendors(ctx.db,
-      `v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($1) and exists (select 1 from vendor_service_pincodes sp where sp.vendor_id = v.id and sp.pincode = $2)`, [CAN_RECEIVE, row.pincode]);
+    const near = await vendorsInRange(ctx.db, row, { maxKm: await radiusKm(ctx.db) });
+    const vs = await loadVendors(ctx.db, 'v.id = any($1)', [near.map((n) => n.id)]);
     const why = !row.active ? `Pincode ${row.pincode} is switched off.` : !zone?.active ? `Zone ${zone?.name} is switched off.` : `Pincode ${row.pincode} (${row.area}) is in zone ${zone?.name}.`;
-    return { pincode: pincodeFromRow(row), zone, why, holdMin, vendors: vs.map((vendor) => ({ vendor, km: Math.round(km(vendor, row) * 10) / 10 })).sort((a, b) => a.km - b.km) };
+    return { pincode: pincodeFromRow(row), zone, why, holdMin, vendors: near.map((n) => ({ vendor: vs.find((v) => v.id === n.id)!, km: Math.round(n.km * 10) / 10 })) };
   }),
 };
 
@@ -212,6 +264,12 @@ async function savePincode(ctx: Ctx, p: { pincode: string; city: string; area: s
   need(Number.isFinite(p.lat) && p.lat >= 6 && p.lat <= 38 && Number.isFinite(p.lng) && p.lng >= 68 && p.lng <= 98, 'Centre must be a real latitude and longitude in India.');
   const z = (await ctx.db.query('select city from zones where id = $1', [p.zoneId])).rows[0];
   need(z, 'Pick a zone.'); need(z.city === p.city, `Zone ${p.zoneId} belongs to ${z?.city}, not ${p.city}.`);
+  const cur = (await ctx.db.query('select city from pincodes where pincode = $1', [p.pincode])).rows[0];
+  if (cur && cur.city !== p.city) {
+    await needFree(ctx, `Pincode ${p.pincode}`, 'v.pincode = $1', null, [p.pincode]).catch((e) => { throw bad((e as Error).message.replace('be deleted', `move to ${p.city}`).replace(', or switch it to Inactive', '')); });
+    // Vendors of the old city cannot serve it any more: one vendor, one city.
+    await ctx.db.query('delete from vendor_service_pincodes sp using vendors v where v.id = sp.vendor_id and sp.pincode = $1 and v.city <> $2', [p.pincode, p.city]);
+  }
   // A city linked to a library district takes only that district's India Post pincodes. Rows saved before the link keep working.
   const district = (await ctx.db.query('select c.district_id, d.name from cities c join geo_districts d on d.id = c.district_id where c.name = $1', [p.city])).rows[0];
   if (district) {

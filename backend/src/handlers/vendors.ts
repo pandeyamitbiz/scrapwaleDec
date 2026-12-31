@@ -182,19 +182,19 @@ export const vendors: Record<string, Handler> = {
       next.pincode = pin;
       next.city = p.city;
       // The hub position follows the pincode centre unless a map position is given too.
-      if (patch.lat === undefined && patch.lng === undefined) { next.lat = p.lat; next.lng = p.lng; }
+      if (pin !== cur.pincode && patch.lat === undefined && patch.lng === undefined) { next.lat = p.lat; next.lng = p.lng; next.loc_approx = true; }
     }
     if (patch.lat !== undefined || patch.lng !== undefined) {
       const lat = Number(patch.lat ?? cur.lat), lng = Number(patch.lng ?? cur.lng);
       need(Number.isFinite(lat) && lat >= 6 && lat <= 38 && Number.isFinite(lng) && lng >= 68 && lng <= 98, 'The shop location must be a point in India.');
-      next.lat = lat; next.lng = lng;
+      next.lat = lat; next.lng = lng; next.loc_approx = false;
     }
     const vt = next.vendor_type ?? cur.vendor_type ?? 'Individual', seg: string[] = next.segments ?? cur.segments;
     need(!(vt === 'Individual' && seg.includes('Industry')), 'Only a Business vendor can buy from industry.');
     need(vt !== 'Business' || (next.biz_name ?? cur.biz_name), 'Enter the business name for a Business vendor.');
 
     const labels: Record<string, string> = { shop: 'shop', owner: 'owner', phone: 'phone', city: 'city', gstin: 'GSTIN', upi_id: 'UPI', address: 'address', pincode: 'pincode',
-      biz_name: 'business name', vendor_type: 'type', segments: 'buys from', lat: 'latitude', lng: 'longitude' };
+      biz_name: 'business name', vendor_type: 'type', segments: 'buys from', lat: 'latitude', lng: 'longitude', loc_approx: 'location is approximate' };
     const secret = new Set(['phone', 'gstin', 'upi_id']);
     const changes: string[] = [];
     for (const [k, nv] of Object.entries(next)) {
@@ -205,6 +205,11 @@ export const vendors: Record<string, Handler> = {
     need(changes.length, 'Nothing changed.');
     const keys = Object.keys(next);
     await ctx.db.query(`update vendors set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where id = $1`, [id, ...keys.map((k) => next[k])]);
+    // One vendor, one city: moving the shop to another city drops the service pincodes of the old one.
+    if (next.city) {
+      const gone = (await ctx.db.query('delete from vendor_service_pincodes sp using pincodes p where sp.vendor_id = $1 and p.pincode = sp.pincode and p.city <> $2 returning sp.pincode', [id, next.city])).rows;
+      if (gone.length) changes.push(`service pincodes of the old city removed: ${gone.map((r) => r.pincode).join(', ')}`);
+    }
     await audit(ctx.db, ctx.actor, 'Vendor details edited', `${id}: ${changes.join('; ')}`);
     return getVendor(ctx.db, id);
   }),
@@ -242,13 +247,15 @@ export const vendors: Record<string, Handler> = {
     await ctx.db.query('update vendors set online = $2 where id = $1', [id, !!online]);
     await audit(ctx.db, ctx.actor, online ? 'Vendor set online by admin' : 'Vendor set offline by admin', id);
   }),
-  /** Which pincodes this vendor serves. Matching only offers a vendor orders from these pincodes. */
+  /** The pincodes this vendor says they serve, all in the shop's city. For prices and records: the radius decides who is offered an order. */
   'vendors.setServicePincodes': h(['vendors.edit', 'vendors.kyc'], async (ctx, id: string, pincodes: string[]) => {
     const v = await getVendor(ctx.db, id);
     const list = [...new Set((pincodes ?? []).map((p) => String(p).trim()).filter(Boolean))];
-    const known = (await ctx.db.query('select pincode from pincodes where pincode = any($1)', [list])).rows.map((r) => r.pincode);
-    const unknown = list.filter((p) => !known.includes(p));
+    const known = (await ctx.db.query('select pincode, city from pincodes where pincode = any($1)', [list])).rows;
+    const unknown = list.filter((p) => !known.some((r) => r.pincode === p));
     need(!unknown.length, `Not a known pincode: ${unknown.slice(0, 5).join(', ')}. Add it under Pincodes first.`);
+    const other = known.filter((r) => r.city !== v.city);
+    need(!other.length, `This vendor's shop is in ${v.city}. A vendor works in one city only: remove ${other.slice(0, 5).map((r) => `${r.pincode} (${r.city})`).join(', ')}.`);
     await ctx.db.query('delete from vendor_service_pincodes where vendor_id = $1', [id]);
     for (const p of list) await ctx.db.query('insert into vendor_service_pincodes (vendor_id, pincode) values ($1,$2)', [id, p]);
     const added = list.filter((p) => !v.servicePincodes.includes(p)).length, removed = v.servicePincodes.filter((p) => !list.includes(p)).length;

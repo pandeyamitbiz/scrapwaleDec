@@ -291,13 +291,13 @@ function DispatchDialog({ order, onDone, onClose }: { order: Order; onDone(): Pr
   const open = order.items.map((_, i) => i).filter((i) => !order.assignments.some((a) => a.status === 'Accepted' && a.itemIdx.includes(i)));
   return (
     <Modal title="Send to a vendor" onClose={onClose}>
-      <div className="hint">Listed: approved, not suspended, plan can take orders (trial and grace count), accepts {order.segment}, {order.zoneId ? `serves pincode ${order.pincode}` : `is in ${order.city} (this pickup is outside every zone, so any pincode will do)`}, and buys at least one item still waiting. Nearest shop first. If nobody buys everything, send some items to one vendor, then the rest to another.</div>
-      {error ? <ErrorBox error={error} /> : !data ? <Skeleton n={3} /> : data.length === 0 ? <div className="banner info">No eligible vendor serves this pincode for these items. Add the pincode to a vendor on their page, or call a vendor.</div> : (
+      <div className="hint">Listed: approved, not suspended, plan can take orders (trial and grace count), accepts {order.segment}, and buys at least one item still waiting. Nearest shop first, in any city; you can pick one outside the match radius. If nobody buys everything, send some items to one vendor, then the rest to another.</div>
+      {error ? <ErrorBox error={error} /> : !data ? <Skeleton n={3} /> : data.length === 0 ? <div className="banner info">No vendor can take these items right now.</div> : (
         <div className="stack" style={{ maxHeight: 280, overflow: 'auto', gap: 4 }} role="radiogroup" aria-label="Vendors">
           {data.map((v) => (
             <label key={v.id} className="row card" style={{ padding: 8, cursor: 'pointer', borderColor: pick === v.id ? 'var(--color-primary)' : undefined }}>
               <input type="radio" name="v" checked={pick === v.id} onChange={() => choose(v)} />
-              <span className="grow">{v.shop}<div className="muted small">{v.owner} · ★ {v.rating} · {v.distanceKm.toFixed(1)} km away · {v.coversAll ? 'buys all items' : `buys ${v.coversIdx.length} of ${open.length} items`}</div></span>
+              <span className="grow">{v.shop}<div className="muted small">{v.owner} · ★ {v.rating} · {v.city} · {v.distanceKm.toFixed(1)} km away{!v.inRadius && ' (outside the match radius)'}{v.locApprox && ' (shop not pinned, rough)'} · {v.coversAll ? 'buys all items' : `buys ${v.coversIdx.length} of ${open.length} items`}</div></span>
               <span className={`badge ${v.online ? 'good' : 'mute'}`}>{v.online ? 'Online' : 'Offline'}</span>
             </label>
           ))}

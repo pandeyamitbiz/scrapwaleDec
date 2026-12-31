@@ -240,11 +240,16 @@ describe('status instead of delete', () => {
     expect(acts).toEqual(expect.arrayContaining(['Role deactivated: Marketing', 'Role activated: Marketing', 'City deactivated: Delhi', 'Category deactivated: Paper', 'Pincode deactivated: 110085 Rohini 8']));
   });
 
-  it('deletes a city only when nothing uses it', async () => {
+  it('deletes a city with its zones, but not while a vendor has a shop there', async () => {
     const c = await signIn('admin@t.test');
+    await addVendor('V1');
     const used = await rpc(c, 'catalog.deleteCity', 'delhi');
     expect(used.statusCode).toBe(400);
-    expect(used.json().error ?? used.body).toMatch(/cannot be deleted.*zones/);
+    expect(used.json().message).toMatch(/cannot be deleted: a vendor has a shop there \(Shop V1\)/);
+    await pool.query('delete from vendors');
+    expect((await rpc(c, 'catalog.deleteCity', 'delhi')).statusCode).toBe(200);
+    for (const t of ['zones', 'pincodes', 'prices']) expect((await pool.query(`select 1 from ${t}`)).rowCount).toBe(0);
+    await pool.query('delete from audit_log');
     expect((await rpc(c, 'catalog.saveCity', { id: 'oops', name: 'Oops', active: true })).statusCode).toBe(200);
     expect((await rpc(c, 'catalog.deleteCity', 'oops')).statusCode).toBe(200);
     expect((await pool.query(`select 1 from cities where id = 'oops'`)).rowCount).toBe(0);

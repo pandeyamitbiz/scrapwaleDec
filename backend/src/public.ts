@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { HttpError, pool } from './db.js';
-import { CAN_RECEIVE } from './matching.js';
+import { radiusKm, vendorsInRange } from './matching.js';
 import { resolvePlace } from './customer/locale.js';
 
 /** Public, no-login endpoints used by the landing site (scrapwale.tech). Read-only except the vendor interest form. */
@@ -26,9 +26,9 @@ export function registerPublic(app: FastifyInstance) {
     // Any pincode in an active city is accepted, known or not. With no vendor yet it shows as coming soon and orders go to an admin.
     const place = await resolvePlace(pool, pin, at);
     if (!place) return { pincode: pin, status: 'not_served' };
-    const has = place.known && (await pool.query(
-      `select 1 from vendors v join vendor_service_pincodes sp on sp.vendor_id = v.id
-        where sp.pincode = $1 and v.kyc = 'Approved' and v.suspended_at is null and v.sub = any($2) limit 1`, [pin, CAN_RECEIVE])).rowCount;
+    // Served = a vendor in range of the map pin, or of the middle of the pincode when there is no pin.
+    const point = at && Number.isFinite(at.lat) && Number.isFinite(at.lng) ? at : place.lat !== null && place.lng !== null ? { lat: place.lat, lng: place.lng } : null;
+    const has = !!point && (await vendorsInRange(pool, point, { maxKm: await radiusKm(pool) })).length > 0;
     return { pincode: pin, area: place.source === 'guess' ? place.city : place.area, city: place.city, district: place.district, state: place.state, status: has ? 'served' : 'coming_soon' };
   });
 

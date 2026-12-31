@@ -38,7 +38,7 @@ describe('access', () => {
     expect((await app.inject({ method: 'GET', url: '/v1/vendor/me', headers: auth(PHONE, 'customer') })).statusCode).toBe(403);
   });
   it('one vendor cannot read or answer another vendor\'s offer', async () => {
-    await vendor('A', PHONE); await vendor('B', OTHER, { offsetLat: 0.05 });
+    await vendor('A', PHONE); await vendor('B', OTHER, { offsetLat: 0.04 });
     await order();
     const id = await offerId();
     expect((await post(`offers/${id}/accept`, {}, OTHER)).statusCode).toBe(404);
@@ -146,7 +146,7 @@ describe('a pickup', () => {
     expect((await get('me')).json().today).toEqual({ pickups: 1, paidPaise: 6000 });
   });
   it('a declined or released pickup goes to the next vendor', async () => {
-    await vendor('A', PHONE); await vendor('B', OTHER, { offsetLat: 0.05 });
+    await vendor('A', PHONE); await vendor('B', OTHER, { offsetLat: 0.04 });
     await order();
     await post(`offers/${await offerId()}/decline`);
     const second = await offerId(OTHER);

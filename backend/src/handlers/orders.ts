@@ -4,7 +4,7 @@ import { h, paged, need, type Handler } from '../rpc.js';
 import { radiusM } from '../vendor/proof.js';
 import { dataUrl } from '../vendor/files.js';
 import { loadOrders, loadVendors, iso } from '../views.js';
-import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, refreshOrder } from '../matching.js';
+import { OPEN_STATES, addEvent, adminAssign, adminUnassign, candidatesFor, matchOrder, radiusKm, refreshOrder } from '../matching.js';
 import type { CorrectedLine, DisputeOutcome, EligibleVendor } from '../../../admin-crm/src/data/types.js';
 
 const getOrder = async (db: any, id: string, events = true) => {
@@ -52,13 +52,14 @@ export const orders: Record<string, Handler> = {
     return { url: await dataUrl(r.path, r.mime), mime: r.mime };
   }),
 
-  /** Vendors who may take part or all of this order, nearest first. Admins see offline vendors too. */
+  /** Vendors who may take part or all of the order, nearest first, whatever their city. Admins see offline vendors and those outside the radius too. */
   'orders.eligibleVendors': h('orders.dispatch', async (ctx, id: string): Promise<EligibleVendor[]> => {
     const o = await getOrder(ctx.db, id, false);
     const pending = o.items.map((_, i) => i).filter((i) => !o.assignments.some((a) => ['Accepted'].includes(a.status) && a.itemIdx.includes(i)));
-    const cands = await candidatesFor(ctx.db, id, pending, { onlineOnly: false, adminOutsideZones: true });
+    const cands = await candidatesFor(ctx.db, id, pending, { onlineOnly: false });
+    const radius = await radiusKm(ctx.db);
     const vs = await loadVendors(ctx.db, 'v.id = any($1)', [cands.map((c) => c.vendorId)]);
-    return cands.map((c) => ({ ...vs.find((v) => v.id === c.vendorId)!, distanceKm: c.km, coversIdx: c.covers, coversAll: pending.every((i) => c.covers.includes(i)) }));
+    return cands.map((c) => ({ ...vs.find((v) => v.id === c.vendorId)!, distanceKm: c.km, coversIdx: c.covers, coversAll: pending.every((i) => c.covers.includes(i)), inRadius: c.km <= radius }));
   }),
   /** Gives every item that still has no vendor to one vendor. */
   'orders.dispatch': h('orders.dispatch', async (ctx, id: string, vendorId: string) => {

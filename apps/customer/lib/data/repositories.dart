@@ -294,6 +294,14 @@ class CatalogController extends Notifier<CatalogState> {
 
 final catalogProvider = NotifierProvider<CatalogController, CatalogState>(CatalogController.new);
 
+/// How many vendors can come to an address now, and how far the nearest one is.
+class Nearby {
+  const Nearby({required this.served, required this.vendors, this.nearestKm});
+  final bool served;
+  final int vendors;
+  final double? nearestKm;
+}
+
 /// Saved addresses, kept apart per profile.
 class AddressesController extends Notifier<List<Address>> {
   CustomerApi get _api => ref.read(customerApiProvider);
@@ -385,6 +393,12 @@ class AddressesController extends Notifier<List<Address>> {
   Future<void> remove(String id) async {
     await _api.post('addresses/$id/delete');
     await load();
+  }
+
+  /// Vendors in range of a saved address right now. Asked for in the background when an address is picked.
+  Future<Nearby> nearby(String id) async {
+    final r = await _api.get('addresses/$id/nearby');
+    return Nearby(served: r['served'] == true, vendors: r['vendors'] as int? ?? 0, nearestKm: (r['nearestKm'] as num?)?.toDouble());
   }
 
   void clear() => state = const [];

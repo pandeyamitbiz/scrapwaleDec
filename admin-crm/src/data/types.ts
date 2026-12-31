@@ -46,7 +46,7 @@ export interface DisputeResolution { outcome: DisputeOutcome; note: string; by: 
 /** One corrected order line: actual kg and rate per kg (paise), in the same order as `Order.items`. */
 export interface CorrectedLine { actualKg: number; ratePaise: number }
 /** A vendor who may take an order, with straight-line distance from the pickup pin, and which order items they cover. */
-export type EligibleVendor = Vendor & { distanceKm: number; coversIdx: number[]; coversAll: boolean };
+export type EligibleVendor = Vendor & { distanceKm: number; coversIdx: number[]; coversAll: boolean; /** Within the match radius setting. */ inRadius: boolean };
 /** A file the vendor uploaded for KYC. The file itself is private; the CRM asks for a short-lived link each time. */
 export interface KycDoc { id: string; kind: string; fileName: string; mime: string; sizeKb: number; uploadedAt: string; /** Staff member who uploaded it for the vendor. */ uploadedBy?: string; review?: DocReview }
 /** The reviewer's verdict on one KYC file. `ok: false` means the vendor must upload a new photo; `note` says why. */
@@ -89,7 +89,7 @@ export interface Vendor {
   /** Set by the first KYC approval, never before it. Empty for older vendors with no record. */ trialStartedAt?: string;
   /** When the paid (or coupon) plan running now started. */ planStartedAt?: string;
   rating: number; completed: number; cancelRate: number;
-  categories: string[]; segments: Segment[]; servicePincodes: string[]; joinedAt: string;
+  categories: string[]; segments: Segment[]; servicePincodes: string[]; joinedAt: string; /** The shop was never pinned on the map: lat/lng is the middle of its pincode. */ locApprox?: boolean;
   /** Hub (shop) location */ lat: number; lng: number;
   /** One-time setup fee. `amount` is the current fee in rupees; paid is also true when an admin waived it (or the vendor joined before the fee). */
   setupFee: { amount: number; paid: boolean; paidAt?: string; waived: boolean };
@@ -147,7 +147,7 @@ export interface GeoDistrict {
 export interface GeoPincode {
   id: string; pincode: string; area: string; district: string; districtId: string; state: string; region: string; division: string;
   lat: number | null; lng: number | null; offices: number; delivery: boolean; origin: 'indiapost' | 'inferred' | 'manual'; note: string;
-  city: string | null; zoneId: string | null; zoneName: string | null;
+  city: string | null; zoneId: string | null; zoneName: string | null; /** Other districts that list this pincode too. */ alsoIn: string | null;
   /** Status, never deleted. `manual` = changed by an admin and kept when India Post data is loaded again. */
   active: boolean; manual: boolean; movedFrom: string | null; updatedBy: string | null; updatedAt: string | null;
 }

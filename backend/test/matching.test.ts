@@ -76,9 +76,9 @@ describe('pincode matching', () => {
     expect((await asg(id)).length).toBe(2);
     expect((await order(id)).needs_admin).toBe(true);
   });
-  it('skips vendors who are offline, suspended, not approved, lapsed, wrong segment or in another pincode', async () => {
+  it('skips vendors who are offline, suspended, not approved, lapsed or of the wrong segment', async () => {
     await addVendor('OFF', { online: false }); await addVendor('SUS', { suspended: true }); await addVendor('PEND', { kyc: 'Pending' });
-    await addVendor('LAPSED', { sub: 'Expired' }); await addVendor('SEG', { segments: ['Household'] }); await addVendor('ELSEWHERE', { pins: ['110086'] });
+    await addVendor('LAPSED', { sub: 'Expired' }); await addVendor('SEG', { segments: ['Household'] });
     const id = await place(['news'], { customerId: 'C2' }); // Industry customer
     expect(await asg(id)).toHaveLength(0);
     expect(await order(id)).toMatchObject({ status: 'NoVendorFound', needs_admin: true });
@@ -125,10 +125,33 @@ describe('pincode matching', () => {
 });
 
 describe('radius', () => {
+  it('decides on its own: a vendor in range gets the offer without having ticked the pincode', async () => {
+    await addVendor('NOPIN', { pins: [] });
+    expect((await asg(await place(['news'])))[0].vendor_id).toBe('NOPIN');
+  });
+  it('crosses city borders: the nearest vendor in range wins whatever the city, and an admin can pick a far one there too', async () => {
+    await addVendor('HOME', { offsetLat: 0.02 });
+    await addVendor('NEXTDOOR', { city: 'Gurugram', offsetLat: 0.001, pins: [] });
+    await addVendor('FARCITY', { city: 'Gurugram', offsetLat: 0.3, pins: [] });
+    const id = await place(['news']);
+    expect((await asg(id))[0].vendor_id).toBe('NEXTDOOR');
+    await tx((db) => respondOffer(db, 1, false, 'Vendor')); await tx((db) => respondOffer(db, 2, false, 'Vendor'));
+    expect((await asg(id)).map((x) => x.vendor_id)).toEqual(['NEXTDOOR', 'HOME']); // FARCITY is outside the radius
+    await tx((db) => adminAssign(db, id, 'FARCITY', [], 'admin@t.test'));
+    expect(await order(id)).toMatchObject({ status: 'Assigned', vendor_id: 'FARCITY' });
+  });
+  it('one offer that cannot be expired does not hold up the others', async () => {
+    await addVendor('A'); await addVendor('B', { offsetLat: 0.02 });
+    const stuck = await place(['news']), ok = await place(['news']);
+    await pool.query(`update orders set status = 'Cancelled' where id = $1`, [stuck]);
+    await pool.query(`update order_assignments set expires_at = now() - interval '1 second'`);
+    await tx((db) => expireOffers(db));
+    expect((await asg(ok)).map((x) => [x.vendor_id, x.status])).toEqual([['A', 'Expired'], ['B', 'Offered']]);
+  });
   it('automatic matching only offers to vendors within the radius, and moves to the next one inside it', async () => {
     await addVendor('NEAR', { offsetLat: 0.02 }); // 2.2 km
-    await addVendor('EDGE', { offsetLat: 0.08 }); // 8.9 km
-    await addVendor('OUT', { offsetLat: 0.15 });  // 16.7 km
+    await addVendor('EDGE', { offsetLat: 0.044 }); // 4.9 km
+    await addVendor('OUT', { offsetLat: 0.046 });  // 5.1 km
     const id = await place(['news']);
     expect((await asg(id))[0].vendor_id).toBe('NEAR');
     await tx((db) => respondOffer(db, 1, false, 'Vendor'));

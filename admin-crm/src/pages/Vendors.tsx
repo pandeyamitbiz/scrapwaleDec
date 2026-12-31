@@ -120,12 +120,15 @@ function RejectDialog({ vendor, draft, onConfirm, onClose }: { vendor: Vendor; d
   );
 }
 
-/** Which pincodes and scrap categories this vendor serves. Matching offers a vendor only orders that fit both. */
+/** The pincodes (of the shop's city) and scrap categories of this vendor. */
 function ServiceDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): Promise<void>; onClose(): void }) {
-  const [city, setCity] = useState(vendor.city);
+  const city = vendor.city;
   const pins = useQuery({ queryKey: ['pincodes-for-vendor', city], queryFn: () => repo.pincodes.list({ page: 1, pageSize: 1000, filters: { city } }) });
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => repo.catalog.categories() });
-  const [sel, setSel] = useState<string[]>(vendor.servicePincodes);
+  const [picked, setSel] = useState<string[] | null>(null);
+  const rows = pins.data?.rows ?? [];
+  // One vendor, one city: anything ticked earlier outside the shop's city is dropped.
+  const sel = picked ?? vendor.servicePincodes.filter((p) => rows.some((r) => r.pincode === p));
   const [catSel, setCatSel] = useState<string[]>(vendor.categories);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -138,26 +141,24 @@ function ServiceDialog({ vendor, onDone, onClose }: { vendor: Vendor; onDone(): 
       await onDone(); onClose();
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
-  const rows = pins.data?.rows ?? [];
   return (
     <Modal title="Service area and categories" onClose={onClose}>
-      <div className="small">An order is offered to this vendor only if its pincode is ticked here and the vendor buys every item you tick below it. Nearest shop first.</div>
-      <div className="field"><label htmlFor="svc-city">Pincodes in</label>
-        <select id="svc-city" className="input" value={city} onChange={(e) => setCity(e.target.value)}>{repo.catalog.cities().map((c) => <option key={c}>{c}</option>)}</select></div>
+      <div className="small">Orders are offered by distance: the customer must be within the match radius of the shop (Settings), in any city or zone. The pincodes are for prices and records, and stay in the shop's city; to change the city, edit the shop pincode.</div>
+      <h2>Pincodes in {city}</h2>
       {pins.error ? <ErrorBox error={pins.error} /> : !pins.data ? <Skeleton n={3} /> : (
         <div className="stack" style={{ maxHeight: 180, overflow: 'auto', gap: 2 }}>
           {rows.length === 0 && <div className="muted small">No pincodes in {city} yet. Add them under Pincodes.</div>}
           {rows.map((p) => <label key={p.pincode} className="row small"><input type="checkbox" checked={sel.includes(p.pincode)} onChange={() => setSel(toggle(sel, p.pincode))} /> <span className="mono">{p.pincode}</span> {p.area}</label>)}
         </div>
       )}
-      <div className="muted small">{sel.length} pincode{sel.length === 1 ? '' : 's'} selected{sel.filter((p) => !rows.some((r) => r.pincode === p)).length > 0 && ' (some are in other cities and are kept)'}.</div>
+      <div className="muted small">{sel.length} pincode{sel.length === 1 ? '' : 's'} selected.</div>
       <div className="field"><label>Scrap categories this vendor buys</label>
         {cats.data ? cats.data.map((c) => <label key={c.id} className="row small"><input type="checkbox" checked={catSel.includes(c.name)} onChange={() => setCatSel(toggle(catSel, c.name))} /> {c.name}</label>) : <Skeleton n={2} />}
       </div>
       {err && <div className="banner err" role="alert">{err}</div>}
       <div className="actions">
         <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" onClick={go} disabled={busy}>{busy ? 'Working...' : 'Save'}</button>
+        <button className="btn primary" onClick={go} disabled={busy || !pins.data}>{busy ? 'Working...' : 'Save'}</button>
       </div>
     </Modal>
   );
@@ -497,12 +498,12 @@ export function VendorDetailPage() {
             <dt>Type</dt><dd>{v.vendorType ?? <span className="muted">Not set</span>}{v.biz ? ` · ${v.biz}` : ''}</dd>
             <dt>UPI</dt><dd>{v.upiId ?? <span className="muted">Not given</span>}</dd>
             <dt>Address</dt><dd>{v.address ?? <span className="muted">Not given</span>}{v.pincode && <span className="muted"> · {v.pincode}</span>}</dd>
-            <dt>Location</dt><dd className="mono small">{v.lat.toFixed(5)}, {v.lng.toFixed(5)}</dd>
+            <dt>Location</dt><dd className="mono small">{v.lat.toFixed(5)}, {v.lng.toFixed(5)}{v.locApprox && <div><Badge tone="warn">Not pinned</Badge> <span className="muted">This is the middle of the pincode, so distances are only rough. Set the real spot with Edit details.</span></div>}</dd>
             <dt>City</dt><dd>{v.city}</dd>
             <dt>GSTIN</dt><dd>{v.gstin ?? <span className="muted">Not given</span>}</dd>
             <dt>Serves</dt><dd>{v.segments.join(' and ')}</dd>
             <dt>Takes</dt><dd>{v.categories.join(', ')}</dd>
-            <dt>Pincodes</dt><dd>{v.servicePincodes.length ? <span className="mono">{v.servicePincodes.join(', ')}</span> : <span className="muted">None. This vendor gets no orders.</span>} {(can('vendors.edit') || can('vendors.kyc')) && <button className="btn sm" onClick={() => setSvcOpen(true)}>Change</button>}</dd>
+            <dt>Pincodes</dt><dd>{v.servicePincodes.length ? <span className="mono">{v.servicePincodes.join(', ')}</span> : <span className="muted">None.</span>} {(can('vendors.edit') || can('vendors.kyc')) && <button className="btn sm" onClick={() => setSvcOpen(true)}>Change</button>}</dd>
             <dt>Joined</dt><dd>{when(v.joinedAt)}</dd>
           </dl>
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 16 }}><h2>KYC files</h2>{can('vendors.kyc') && <button className="btn sm" onClick={() => setUpOpen(true)}>Upload file</button>}</div>
