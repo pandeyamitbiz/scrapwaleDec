@@ -21,3 +21,7 @@ The **vendor** pays it, to the customer, together with the scrap money. Scrapwal
 
 ## Not done yet
 - Customer and vendor Flutter apps: a coupon box when booking, and showing the bonus on the vendor's "pay the customer" screen. Until the vendor app shows `bonusPaise`, vendors will not know to pay it.
+
+## Plans and navigation (added to PR 30)
+- Several subscription plans can be on sale: periods Monthly, Quarterly, Half-yearly, Annual (`PERIOD_MONTHS` in `razorpay.ts`). A vendor holds one plan at a time: while another plan still has time left, checkout is refused with `plan_running` (renewing the same plan is fine). To switch early, an admin uses Change plan. Vendor app: still shows only a yearly flag; it needs to show the new periods.
+- CRM menu groups: Operations, Money (subscriptions, subscription plans, coupons, payments and invoices), Catalog and prices, Areas, Inbox, System.

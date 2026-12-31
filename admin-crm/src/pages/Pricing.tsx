@@ -17,7 +17,7 @@ export function FeePlansPage() {
   if (isLoading || !data) return <Skeleton n={4} />;
   return (
     <>
-      <PageHead title="Vendor fee plans" sub="The only way Scrapwale earns. Change a plan here, no code change needed."
+      <PageHead title="Subscription plans" sub="The only way Scrapwale earns. Put several plans on sale (monthly, quarterly, half-yearly, annual). A vendor holds one plan at a time."
         actions={<><Link className="btn" to="/subscriptions">Vendor subscriptions</Link><button className="btn primary" onClick={() => setEdit({ ...blank, id: `plan-${Date.now()}` })}>New plan</button></>} />
       <div className="tablewrap">
         <table>
@@ -72,7 +72,7 @@ function PlanDialog({ plan, usage, onSave, onClose }: { plan: FeePlan; usage?: P
             <option>Subscription</option><option>One-time</option></select></div>
         <div className="field grow"><label htmlFor="pp">Period</label>
           <select id="pp" className="input" value={p.period} disabled={p.kind === 'One-time'} onChange={(e) => setP({ ...p, period: e.target.value as FeePlan['period'] })}>
-            <option>Monthly</option><option>Annual</option><option>Once</option></select></div>
+            <option>Monthly</option><option>Quarterly</option><option>Half-yearly</option><option>Annual</option><option>Once</option></select></div>
       </div>
       <div className="row">
         <div className="field grow"><label htmlFor="pr">Price in ₹, GST included</label><input id="pr" className="input" inputMode="decimal" value={rupee} onChange={(e) => setRupee(e.target.value)} /></div>

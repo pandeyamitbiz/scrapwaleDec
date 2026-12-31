@@ -59,6 +59,8 @@ export const validWebhook = (raw: Buffer, signature: unknown, webhookSecret: str
 export const gstIncluded = (paise: number) => Math.round((paise * 18) / 118);
 
 /** Calendar months, staying on the last day when the target month is shorter. */
+/** Months a plan period buys. Several plans can be on sale, but a vendor holds one at a time. */
+export const PERIOD_MONTHS: Record<string, number> = { Monthly: 1, Quarterly: 3, 'Half-yearly': 6, Annual: 12 };
 export function addMonths(from: Date, months: number) {
   const d = new Date(from);
   d.setUTCMonth(d.getUTCMonth() + months, 1);

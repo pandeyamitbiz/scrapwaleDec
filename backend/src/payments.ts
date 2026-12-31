@@ -5,7 +5,7 @@ import { config } from './config.js';
 import { audit, bad, HttpError, pool, tx, type Db } from './db.js';
 import { logVendorTx } from './ledger.js';
 import { confirmSetupFee } from './vendor/setupFee.js';
-import { activeKeys, addMonths, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, validWebhook, webhookSecretFor, type Mode } from './razorpay.js';
+import { activeKeys, addMonths, PERIOD_MONTHS, capturePayment, createOrder, fetchPayment, financialYear, gstIncluded, keysFor, razorpayMode, validPayment, validWebhook, webhookSecretFor, type Mode } from './razorpay.js';
 
 export const RAZORPAY_WEBHOOK_PATH = '/v1/webhooks/razorpay';
 
@@ -17,6 +17,9 @@ export async function startCheckout(vendor: any, planId: string) {
   if (vendor.sub === 'Free') throw bad('You are on the free tier, so there is nothing to pay.');
   const plan = (await pool.query(`select * from fee_plans where id = $1 and active and kind = 'Subscription' and price_paise > 0`, [planId])).rows[0];
   if (!plan) throw bad('That plan is no longer available.');
+  // One plan at a time: while another plan still has time left, the vendor can only renew that one. A switch happens after it ends (or an admin changes it).
+  if (['Active', 'Grace'].includes(vendor.sub) && vendor.plan_ends && new Date(vendor.plan_ends) > new Date() && vendor.plan_name !== plan.name)
+    throw new HttpError(409, `You are on the ${vendor.plan_name} plan until ${new Date(vendor.plan_ends).toISOString().slice(0, 10)}. Renew it, or choose another plan after it ends.`, 'plan_running');
   const recent = (await pool.query(`select count(*)::int as n from gateway_orders where vendor_id = $1 and created_at > now() - interval '1 hour'`, [vendor.id])).rows[0].n;
   if (recent >= 10) throw new HttpError(429, 'Too many payment attempts. Please try again in an hour.', 'rate_limited');
   const order = await createOrder(keys, plan.price_paise, `${vendor.id}-${Date.now()}`.slice(0, 40));
@@ -36,7 +39,7 @@ export async function settle(db: Db, orderId: string, paymentId: string) {
   const v = (await db.query('select * from vendors where id = $1 for update', [o.vendor_id])).rows[0];
   const plan = (await db.query('select * from fee_plans where id = $1', [o.plan_id])).rows[0];
   const from = v.plan_ends && new Date(v.plan_ends) > new Date() ? new Date(v.plan_ends) : new Date();
-  const ends = addMonths(from, plan.period === 'Annual' ? 12 : 1);
+  const ends = addMonths(from, PERIOD_MONTHS[plan.period] ?? 1);
   // Test payments move no money, so they never take a number in the GST invoice series.
   const invoice = o.mode === 'live'
     ? `SW/${financialYear(new Date())}/R${String((await db.query(`select nextval('invoice_no_seq') as n`)).rows[0].n).padStart(5, '0')}`

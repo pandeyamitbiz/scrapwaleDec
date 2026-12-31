@@ -28,29 +28,35 @@ import { HealthPage, SettingsPage } from './pages/System';
 
 interface NavItem { to: string; label: string; perm: Permission; group: string; badge?: 'kyc' | 'disputes' | 'reports' }
 const NAV: NavItem[] = [
+  // Day to day
   { to: '/orders', label: 'Orders', perm: 'orders.view', group: 'Operations', badge: 'disputes' },
   { to: '/vendors', label: 'Vendors', perm: 'vendors.view', group: 'Operations', badge: 'kyc' },
-  { to: '/ratings', label: 'Ratings', perm: 'ratings.moderate', group: 'Operations', badge: 'reports' },
   { to: '/customers', label: 'Customers', perm: 'customers.view', group: 'Operations' },
-  { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog' },
-  { to: '/item-requests', label: 'Vendor item requests', perm: 'catalog.edit', group: 'Catalog' },
-  { to: '/pincodes', label: 'Pincodes and zones', perm: 'pricing.edit', group: 'Catalog' },
-  { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog' },
-  { to: '/vendor-rates', label: 'Vendor rates', perm: 'pricing.edit', group: 'Catalog' },
-  { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Catalog' },
-  { to: '/library', label: 'Pincode library', perm: 'pricing.edit', group: 'Catalog' },
-  { to: '/plans', label: 'Vendor fee plans', perm: 'plans.edit', group: 'Money' },
+  { to: '/ratings', label: 'Ratings', perm: 'ratings.moderate', group: 'Operations', badge: 'reports' },
+  // Money: everything Scrapwale earns or gives away
   { to: '/subscriptions', label: 'Vendor subscriptions', perm: 'plans.edit', group: 'Money' },
+  { to: '/plans', label: 'Subscription plans', perm: 'plans.edit', group: 'Money' },
   { to: '/coupons', label: 'Coupons', perm: 'coupons.manage', group: 'Money' },
-  { to: '/payments', label: 'Payments', perm: 'payments.view', group: 'Money' },
-  { to: '/templates', label: 'Notification templates', perm: 'templates.edit', group: 'Inbox' },
+  { to: '/payments', label: 'Payments and invoices', perm: 'payments.view', group: 'Money' },
+  // What we buy, and at what price
+  { to: '/catalog', label: 'Scrap catalog', perm: 'catalog.edit', group: 'Catalog and prices' },
+  { to: '/prices', label: 'Price matrix', perm: 'pricing.edit', group: 'Catalog and prices' },
+  { to: '/vendor-rates', label: 'Vendor rates', perm: 'pricing.edit', group: 'Catalog and prices' },
+  { to: '/item-requests', label: 'Vendor item requests', perm: 'catalog.edit', group: 'Catalog and prices' },
+  // Where we work
+  { to: '/cities', label: 'Cities', perm: 'catalog.edit', group: 'Areas' },
+  { to: '/pincodes', label: 'Pincodes and zones', perm: 'pricing.edit', group: 'Areas' },
+  { to: '/library', label: 'Pincode library', perm: 'pricing.edit', group: 'Areas' },
+  // People writing to us, and what we send
   { to: '/leads', label: 'Website leads', perm: 'leads.view', group: 'Inbox' },
   { to: '/deletions', label: 'Deletion requests', perm: 'deletions.manage', group: 'Inbox' },
-  { to: '/health', label: 'System health', perm: 'health.view', group: 'System' },
-  { to: '/audit', label: 'Audit log', perm: 'audit.view', group: 'System' },
+  { to: '/templates', label: 'Notification templates', perm: 'templates.edit', group: 'Inbox' },
+  // Admin
   { to: '/staff', label: 'Staff', perm: 'roles.edit', group: 'System' },
   { to: '/roles', label: 'Roles', perm: 'roles.edit', group: 'System' },
   { to: '/settings', label: 'Settings', perm: 'settings.edit', group: 'System' },
+  { to: '/audit', label: 'Audit log', perm: 'audit.view', group: 'System' },
+  { to: '/health', label: 'System health', perm: 'health.view', group: 'System' },
 ];
 
 function Guard({ perm, children }: { perm?: Permission; children: ReactNode }) {

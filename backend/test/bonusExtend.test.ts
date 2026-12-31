@@ -153,3 +153,34 @@ describe('extending a subscription', () => {
     expect((await ok('vendors.transactions', 'T', P)).rows.map((r: any) => r.kind)).toContain('trial_extended');
   });
 });
+
+describe('several plans, one per vendor', () => {
+  const plans = () => pool.query(`insert into fee_plans (id, name, kind, period, price_paise, requirement) values
+    ('m','Monthly','Subscription','Monthly',49900,'x'),('q','Quarterly','Subscription','Quarterly',129900,'x'),('h','Half-yearly','Subscription','Half-yearly',239900,'x'),('a','Annual','Subscription','Annual',449900,'x')`);
+  it('each period buys the right number of months', async () => {
+    const { settle } = await import('../src/payments.js'); const { tx } = await import('../src/db.js');
+    await plans();
+    for (const [plan, months] of [['m', 1], ['q', 3], ['h', 6], ['a', 12]] as const) {
+      const vid = `V-${plan}`;
+      await addVendor(vid, { sub: 'Expired' }); await pool.query(`update vendors set plan_ends = now() - interval '1 day' where id = $1`, [vid]);
+      await pool.query(`insert into gateway_orders (id, token, vendor_id, plan_id, amount_paise, mode) values ($1,$1,$3,$2,100,'live')`, [`o-${plan}`, plan, vid]);
+      await tx((db) => settle(db, `o-${plan}`, `pay-${plan}`));
+      const ends = (await pool.query(`select plan_ends from vendors where id = $1`, [vid])).rows[0].plan_ends as Date;
+      expect(Math.round((+ends - Date.now()) / 86400000 / 30.4)).toBe(months);
+    }
+  });
+  it('a vendor cannot start a second plan while one is running', async () => {
+    const { startCheckout } = await import('../src/payments.js'); const { config } = await import('../src/config.js');
+    const t = config.razorpay.test, was = { ...t }; t.keyId = 'rzp_test_x'; t.keySecret = 's';
+    try {
+      await plans(); await addVendor('V1', { sub: 'Active' });
+      const v = async () => (await pool.query(`select * from vendors where id = 'V1'`)).rows[0];
+      await expect(startCheckout(await v(), 'a')).rejects.toMatchObject({ code: 'plan_running' });
+      await expect(startCheckout(await v(), 'q')).rejects.toMatchObject({ code: 'plan_running' });
+    } finally { Object.assign(t, was); }
+  });
+  it('a plan needs a valid period', async () => {
+    expect((await rpc('plans.save', { id: 'x', name: 'Weekly', kind: 'Subscription', period: 'Weekly', pricePaise: 100, requirement: 'Optional', active: true })).statusCode).toBe(400);
+    await ok('plans.save', { id: 'x', name: 'Quarterly', kind: 'Subscription', period: 'Quarterly', pricePaise: 100, requirement: 'Optional', active: true });
+  });
+});

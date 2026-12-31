@@ -194,7 +194,7 @@ export type PriceMatrix = Record<string, number>;
 export interface PriceChange { key: string; at: string; by: string; fromPaise?: number; toPaise: number; how: string; note?: string }
 export interface CopyPricesResult { added: number; updated: number; skipped: number }
 export interface FeePlan {
-  id: string; name: string; kind: 'Subscription' | 'One-time'; period: 'Monthly' | 'Annual' | 'Once';
+  id: string; name: string; kind: 'Subscription' | 'One-time'; period: 'Monthly' | 'Quarterly' | 'Half-yearly' | 'Annual' | 'Once';
   pricePaise: number; requirement: 'Free' | 'Compulsory' | 'Optional'; active: boolean;
 }
 /** How many vendors are on one fee plan, in total and by plan state. Matched by plan name. */

@@ -45,6 +45,7 @@ export const money: Record<string, Handler> = {
   'plans.save': h('plans.edit', async (ctx, p: FeePlan) => {
     need(Number.isInteger(p.pricePaise) && p.pricePaise >= 0, 'Price cannot be negative.');
     need(p.name?.trim(), 'Give the plan a name.');
+    need(p.kind === 'One-time' ? p.period === 'Once' : ['Monthly', 'Quarterly', 'Half-yearly', 'Annual'].includes(p.period), 'Pick a period for this plan.');
     need(!(await ctx.db.query('select 1 from fee_plans where id <> $1 and lower(name) = lower($2)', [p.id, p.name.trim()])).rowCount, 'A plan with this name exists.');
     const old = (await ctx.db.query('select * from fee_plans where id = $1', [p.id])).rows[0];
     if (old) {
