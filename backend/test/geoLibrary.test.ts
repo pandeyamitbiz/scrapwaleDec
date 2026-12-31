@@ -213,7 +213,7 @@ describe('admins fix the library by hand', () => {
     ]);
     expect((await pool.query(`select pincode_count from geo_districts where id = 'haryana-gurugram'`)).rows[0].pincode_count).toBe(31);
 
-    // Inactive is not served, not accepted for a zone, and not returned by the lookup; the new and moved ones are.
+    // Inactive still takes orders, but is not accepted for a zone, and not returned by the lookup; the new and moved ones are.
     expect(await resolvePlace(pool, '122018')).toMatchObject({ city: 'Gurugram' }); // switched off in the library, city active: still accepted (admin assigns)
     expect(await lookupPincode(pool, '122018')).toEqual([]);
     expect((await rpc(c, 'zones.save', { id: 'ggn-1', city: 'Gurugram', name: 'Old Gurgaon', active: true })).statusCode).toBe(200);
