@@ -3,7 +3,7 @@ import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import { config } from './config.js';
 import { HttpError, pool, tx } from './db.js';
-import { changePassword, currentStaff, login, logout, verifyTotpStep } from './auth.js';
+import { changePassword, currentStaff, login, logout } from './auth.js';
 import { orders } from './handlers/orders.js';
 import { vendors, ratings, customers } from './handlers/vendors.js';
 import { catalog } from './handlers/catalog.js';
@@ -52,7 +52,6 @@ export async function buildApp() {
   await app.register(whatsappWebhook);
   app.get('/health', async () => { await pool.query('select 1'); return { ok: true }; });
   app.post('/v1/admin/auth/login', async (req, reply) => { const b = req.body as any; return login(req, reply, b?.email, b?.password); });
-  app.post('/v1/admin/auth/totp', async (req, reply) => { const b = req.body as any; return verifyTotpStep(req, reply, b?.email, b?.code); });
   adminStream(app);
   app.post('/v1/admin/auth/me', async (req) => currentStaff(req));
   app.post('/v1/admin/auth/password', async (req) => { const b = req.body as any; return changePassword(req, b?.current, b?.next); });

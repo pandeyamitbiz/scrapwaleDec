@@ -236,8 +236,8 @@ export const system: Record<string, Handler> = {
     await audit(ctx.db, ctx.actor, active ? 'Role activated' : 'Role deactivated', r.name);
   }),
   'staff.list': h('roles.edit', async (ctx) => (await ctx.db.query('select s.*, r.name as role from staff s join roles r on r.id = s.role_id where $1 or not r.locked order by s.added_at, s.email', [await isSuperActor(ctx)])).rows.map((s) => ({
-    email: s.email, name: s.name, role: s.role, active: s.active, addedAt: iso(s.added_at)!, authenticatorResetAt: iso(s.authenticator_reset_at) }))),
-  /** New staff get a one-time password, shown once. They set up their authenticator app at first sign-in. */
+    email: s.email, name: s.name, role: s.role, active: s.active, addedAt: iso(s.added_at)! }))),
+  /** New staff get a one-time password, shown once. */
   'staff.save': h('roles.edit', async (ctx, s: { email: string; name: string; role: string }): Promise<{ tempPassword?: string }> => {
     const mail = (s.email ?? '').trim().toLowerCase(), nm = (s.name ?? '').trim();
     need(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail), 'Enter a valid work email.'); need(nm, "Enter the staff member's name.");
@@ -283,13 +283,6 @@ export const system: Record<string, Handler> = {
     await ctx.db.query('delete from sessions where email = $1', [cur.email]);
     await audit(ctx.db, ctx.actor, 'Password reset', cur.email);
     return { tempPassword: pw };
-  }),
-  'staff.resetAuthenticator': h('roles.edit', async (ctx, email: string) => {
-    const cur = (await ctx.db.query('select s.email, r.locked from staff s join roles r on r.id = s.role_id where email = $1', [email])).rows[0];
-    if (!cur || (cur.locked && !(await isSuperActor(ctx)))) throw notFound(email);
-    await ctx.db.query('update staff set totp_secret = null, authenticator_reset_at = now() where email = $1', [email]);
-    await ctx.db.query('delete from sessions where email = $1', [email]);
-    await audit(ctx.db, ctx.actor, 'Authenticator reset', `${cur.email}. They set up a new one at next sign-in.`);
   }),
 
   'leads.list': h('leads.view', (ctx, p) => paged(ctx, { select: '*', from: 'leads', search: ['name', 'phone', 'message'], filters: { kind: 'kind', status: 'status', city: 'city' },

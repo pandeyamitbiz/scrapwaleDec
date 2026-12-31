@@ -10,10 +10,6 @@ export const config = {
   cookieDomain: env.COOKIE_DOMAIN || undefined,
   production: env.NODE_ENV === 'production',
   sessionSecret: env.SESSION_SECRET ?? 'dev-only-secret-change-me',
-  /** Dev only: accept this code instead of an authenticator app. Ignored in production. */
-  devFixedTotp: env.NODE_ENV === 'production' ? undefined : env.DEV_FIXED_TOTP,
-  /** Admin sign-in asks for the 6-digit authenticator code only when ADMIN_REQUIRE_TOTP=true. Default off: password only. Read live so tests can switch it. */
-  get requireTotp() { return process.env.ADMIN_REQUIRE_TOTP === 'true'; },
   sessionHours: 12,
   /** Customer and vendor app sign-in. */
   appAuth: {

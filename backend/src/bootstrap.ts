@@ -8,5 +8,5 @@ if (!email || !pw || pw.length < 12) { console.error('Set BOOTSTRAP_EMAIL and BO
 await migrate();
 await pool.query(`insert into staff (email, name, role_id, password_hash) values ($1, 'Super Admin', 'super-admin', $2)
   on conflict (email) do update set password_hash = excluded.password_hash, totp_secret = null, active = true`, [email, await hashPassword(pw)]);
-console.log(`Super Admin ${email} ready. You set up the authenticator app at first sign-in.`);
+console.log(`Super Admin ${email} ready.`);
 await pool.end();

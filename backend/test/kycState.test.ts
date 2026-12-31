@@ -16,7 +16,7 @@ const auth = { authorization: `Bearer ${signAccess({ userId: 'U1', phone: PHONE,
 const cookies = (r: any) => (r.cookies as { name: string; value: string }[]).map((c) => `${c.name}=${c.value}`).join('; ');
 async function signIn(email: string) {
   const l = await app.inject({ method: 'POST', url: '/v1/admin/auth/login', headers: H, payload: { email, password: 'pw-pw-pw-pw' } });
-  return cookies(await app.inject({ method: 'POST', url: '/v1/admin/auth/totp', headers: { ...H, cookie: cookies(l) }, payload: { email, code: '123456' } }));
+  return cookies(l);
 }
 const rpc = (cookie: string, name: string, ...args: unknown[]) => app.inject({ method: 'POST', url: `/v1/admin/rpc/${name}`, headers: { ...H, cookie }, payload: { args } });
 const result = (r: any) => { const j = r.json(); return j && typeof j === 'object' && 'result' in j ? j.result : j; };

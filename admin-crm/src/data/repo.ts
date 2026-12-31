@@ -10,9 +10,8 @@ import type { OrderProof, PickupPhoto,
  * No method takes an actor: the server knows who is calling from the session cookie.
  */
 export interface Repo {
-  login(email: string, password: string): Promise<{ needsTotp: true; enroll?: { secret: string; otpauth: string } } | { needsTotp: false; staff: Staff }>;
+  login(email: string, password: string): Promise<{ staff: Staff }>;
   /** Finishes sign-in. The repo then holds the session The session is an httpOnly cookie set by the server. */
-  verifyTotp(email: string, code: string): Promise<Staff>;
   /** Who is signed in and what they may do right now. Permissions always come from here, never from browser storage. */
   me(): Promise<Staff>;
   logout(): Promise<void>;
@@ -177,7 +176,6 @@ export interface Repo {
     /** A new staff member comes back with a one-time password. Show it once. */
     save(s: { email: string; name: string; role: string }): Promise<{ tempPassword?: string }>;
     setActive(email: string, active: boolean): Promise<void>;
-    resetAuthenticator(email: string): Promise<void>;
     /** Returns a one-time password. Show it once. */
     resetPassword(email: string): Promise<{ tempPassword: string }>;
   };
@@ -288,7 +286,6 @@ const namespace = (prefix: string) => new Proxy({}, { get: (_t, method: string) 
 
 export const httpRepo = {
   login: (email: string, password: string) => post('/v1/admin/auth/login', { email, password }),
-  async verifyTotp(email: string, code: string) { const s = await post<Staff>('/v1/admin/auth/totp', { email, code }); await loadCities(); return s; },
   async me() { const s = await post<Staff>('/v1/admin/auth/me', {}); if (!cityNames.length) await loadCities(); return s; },
   async changePassword(current: string, next: string) { await post('/v1/admin/auth/password', { current, next }); },
   async logout() { await post('/v1/admin/auth/logout', {}); cityNames = []; },
