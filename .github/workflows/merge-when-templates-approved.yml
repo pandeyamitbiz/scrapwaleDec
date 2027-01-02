@@ -1,0 +1,28 @@
+# Asks Meta every 2 hours whether the WhatsApp templates are approved. When all are, merges PR 18, deploys, and switches itself off.
+# Remove this file and its script afterwards.
+name: Merge when WhatsApp templates are approved
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency: merge-when-templates-approved
+jobs:
+  check:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: .github/scripts/merge-when-templates-approved.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: '18'
+          WABA_ID: '2104179473491757'
